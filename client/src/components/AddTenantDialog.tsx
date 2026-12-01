@@ -90,12 +90,14 @@ function defaultUsernameFromEmail(email: string): string {
 
 interface AddTenantDialogProps {
   propertyId: string;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   onSuccess?: () => void;
+  /** Render form inline on a dedicated page instead of a Dialog. */
+  pageMode?: boolean;
 }
 
-export default function AddTenantDialog({ propertyId, children, onSuccess }: AddTenantDialogProps) {
-  const [open, setOpen] = useState(false);
+export default function AddTenantDialog({ propertyId, children, onSuccess, pageMode = false }: AddTenantDialogProps) {
+  const [open, setOpen] = useState(pageMode);
   const [mode, setMode] = useState<"select" | "create">("select");
   const [showPassword, setShowPassword] = useState(false);
   const { toast } = useToast();
@@ -485,11 +487,8 @@ export default function AddTenantDialog({ propertyId, children, onSuccess }: Add
 
   const isSubmitting = createUserMutation.isPending || assignTenantMutation.isPending;
 
-  return (
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className={cn(dialogContentBase, "sm:max-w-[550px]")}>
-        {!isTenantPortalEnabled && !isLoadingModules ? (
+  const formBody = (
+        !isTenantPortalEnabled && !isLoadingModules ? (
           <div className="flex flex-col items-center justify-center py-8 text-center space-y-4">
             <div className="h-12 w-12 rounded-full bg-muted flex items-center justify-center">
               <Users className="h-6 w-6 text-muted-foreground" />
@@ -1028,7 +1027,18 @@ export default function AddTenantDialog({ propertyId, children, onSuccess }: Add
               </Tabs>
             )}
           </>
-        )}
+        )
+  );
+
+  if (pageMode) {
+    return <div className="space-y-4">{formBody}</div>;
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={setOpen}>
+      {children ? <DialogTrigger asChild>{children}</DialogTrigger> : null}
+      <DialogContent className={cn(dialogContentBase, "sm:max-w-[550px]")}>
+        {formBody}
       </DialogContent>
     </Dialog>
   );

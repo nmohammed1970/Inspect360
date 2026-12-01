@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Loader2, Camera, X } from "lucide-react";
+import { Link } from "wouter";
 import { ObjectUploader } from "@/components/ObjectUploader";
 
 interface QuickAddAssetSheetProps {
@@ -190,7 +191,15 @@ export function QuickAddAssetSheet({
         <SheetHeader>
           <SheetTitle>Quick Add Asset</SheetTitle>
           <SheetDescription>
-            Add an asset to the inventory during inspection
+            Add an asset to the inventory during inspection.{" "}
+            <Link
+              href={`/asset-inventory/new${propertyId ? `?propertyId=${propertyId}` : blockId ? `?blockId=${blockId}` : ""}`}
+              onClick={() => onOpenChange(false)}
+              className="text-primary underline-offset-2 hover:underline"
+              data-testid="link-full-asset-form"
+            >
+              Open full form
+            </Link>
           </SheetDescription>
         </SheetHeader>
 

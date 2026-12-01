@@ -37,6 +37,7 @@ import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Loader2, Camera, X, Image as ImageIcon } from "lucide-react";
+import { Link } from "wouter";
 // Removed Uppy - using simple file input instead
 
 interface QuickAddMaintenanceSheetProps {
@@ -308,6 +309,16 @@ export function QuickAddMaintenanceSheet({
         <SheetHeader>
           <SheetTitle>Log Maintenance Issue</SheetTitle>
           <SheetDescription>
+            Quick log during inspection.{" "}
+            <Link
+              href={`/maintenance/new${propertyId ? `?propertyId=${propertyId}` : blockId ? `?blockId=${blockId}` : ""}`}
+              onClick={() => onOpenChange(false)}
+              className="text-primary underline-offset-2 hover:underline"
+              data-testid="link-full-maintenance-form"
+            >
+              Open full form
+            </Link>
+            .{" "}
             {sectionTitle && fieldLabel 
               ? `Log a maintenance issue for ${fieldLabel} in ${sectionTitle}`
               : "Log a maintenance issue found during inspection"}

@@ -1,7 +1,7 @@
 import { useState, useEffect, useRef } from "react";
 import { LIST_PAGE_SIZE, ListPagination, useDebouncedValue } from "@/components/ListPagination";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useSearch, useLocation } from "wouter";
+import { Link, useSearch, useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -464,14 +464,7 @@ export default function Compliance() {
   });
 
   const openEditSheet = (doc: ComplianceDocument) => {
-    setEditingDoc(doc);
-    editForm.reset({
-      documentType: doc.documentType,
-      expiryDate: doc.expiryDate ? new Date(doc.expiryDate.toString()).toISOString().split('T')[0] : undefined,
-      propertyId: doc.propertyId || undefined,
-      blockId: doc.blockId || undefined,
-    });
-    setEditSheetOpen(true);
+    setLocation(`/compliance/${doc.id}/edit`);
   };
 
   // Open document edit sheet when linked with ?documentId=
@@ -618,13 +611,17 @@ export default function Compliance() {
               : "Manage compliance documents and certifications"
         }
         actions={
-        <Dialog open={open} onOpenChange={setOpen}>
-          <DialogTrigger asChild>
+        <>
+        <Link href="/compliance/new">
             <Button className="w-full sm:w-auto shrink-0" data-testid="button-upload-document">
               <Upload className="w-4 h-4 mr-2" />
               <span className="hidden sm:inline">Upload Document</span>
               <span className="sm:hidden">Upload</span>
             </Button>
+        </Link>
+        <Dialog open={open} onOpenChange={setOpen}>
+          <DialogTrigger asChild>
+            <span className="hidden" />
           </DialogTrigger>
           <DialogContent className="max-w-2xl max-h-[min(85vh,calc(100dvh-2rem))] overflow-y-auto">
             <DialogHeader>
@@ -1058,6 +1055,7 @@ export default function Compliance() {
             </Form>
           </DialogContent>
         </Dialog>
+        </>
         }
       />
 

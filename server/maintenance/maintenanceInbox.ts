@@ -171,7 +171,7 @@ export async function buildMaintenanceInbox(input: {
         title: m.title || "Tenant maintenance request",
         subtitle: locationLabel(m),
         createdAt: iso(m.createdAt),
-        href: "/maintenance",
+        href: `/maintenance/${m.id}/edit`,
         meta: {
           priority: m.priority,
           source: m.source,
@@ -185,7 +185,7 @@ export async function buildMaintenanceInbox(input: {
         title: m.title || "Maintenance request",
         subtitle: `${locationLabel(m)} · ${String(m.source || "manual").replace(/_/g, " ")}`,
         createdAt: iso(m.createdAt),
-        href: "/maintenance",
+        href: `/maintenance/${m.id}/edit`,
         meta: {
           priority: m.priority,
           source: m.source,
@@ -254,7 +254,7 @@ export async function buildMaintenanceInbox(input: {
         title: m.title || "Tenant message",
         subtitle: preview || locationLabel(m),
         createdAt: iso(row.createdAt),
-        href: "/maintenance",
+        href: `/maintenance/${mrId}/edit`,
         meta: {
           messagePreview: preview,
           status: m.status,
@@ -282,7 +282,7 @@ export async function buildMaintenanceInbox(input: {
         title: doc.documentName,
         subtitle: `${member} · expired ${formatExpiryLongDate(doc.expiryYmd)}`,
         createdAt: new Date(`${doc.expiryYmd}T12:00:00.000Z`).toISOString(),
-        href: "/team",
+        href: `/team/${doc.userId}/edit`,
         meta: { status: "expired" },
       };
     });

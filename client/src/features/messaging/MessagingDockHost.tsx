@@ -104,7 +104,6 @@ export const MessagingDockHost = () => {
   }
 
   const panelVisible = dock.panelOpen && !dock.panelMinimized;
-  const showFab = !dock.panelOpen;
 
   const openConversation = (id: string) => {
     if (isMobile) {
@@ -266,19 +265,6 @@ export const MessagingDockHost = () => {
           <MessageSquare className="h-4 w-4" />
           <span className="text-sm font-medium">Messages</span>
         </button>
-      )}
-
-      {/* FAB when panel closed */}
-      {showFab && !dock.panelMinimized && (
-        <Button
-          type="button"
-          size="icon"
-          className="fixed bottom-4 right-4 z-[60] h-12 w-12 rounded-full shadow-lg"
-          onClick={() => openMessagingPanel()}
-          data-testid="button-messaging-fab"
-        >
-          <MessageSquare className="h-5 w-5" />
-        </Button>
       )}
 
       {/* Incoming bubbles (desktop) */}

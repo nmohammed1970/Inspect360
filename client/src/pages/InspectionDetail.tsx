@@ -5,9 +5,6 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Textarea } from "@/components/ui/textarea";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -21,10 +18,6 @@ import {
 import { useToast } from "@/hooks/use-toast";
 import { ArrowLeft, Calendar, MapPin, User, CheckCircle, Sparkles, Trash2, Pencil, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
 import { ASSIGNED_INVENTORY_CLERK_LABEL } from "@shared/roleLabels";
 import {
   formatInspectionStatus,
@@ -32,10 +25,9 @@ import {
   inspectionStatusBadgeVariant,
 } from "@shared/inspectionLabels";
 import { useLocale } from "@/contexts/LocaleContext";
-import { LocaleDateInput } from "@/components/LocaleDateInput";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { cn } from "@/lib/utils";
-import { pagePad, dialogContentBase, textBreak } from "@/lib/responsive";
+import { pagePad, textBreak } from "@/lib/responsive";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { LinkedCasesPanel } from "@/components/communications/LinkedCasesPanel";
 import {
@@ -63,8 +55,6 @@ export default function InspectionDetail() {
     : 0;
 
   const [showDeleteDialog, setShowDeleteDialog] = useState(false);
-  const [showEditDialog, setShowEditDialog] = useState(false);
-  const [editAssigneeKind, setEditAssigneeKind] = useState<"" | "team" | "tenant">("");
   const [showCompleteDialog, setShowCompleteDialog] = useState(false);
   const [showSendToTenantDialog, setShowSendToTenantDialog] = useState(false);
   const [pendingCompleteWithAI, setPendingCompleteWithAI] = useState(false);
@@ -298,91 +288,6 @@ export default function InspectionDetail() {
     },
   });
 
-  const { data: clerks = [] } = useQuery<any[]>({
-    queryKey: ["/api/users/clerks"],
-  });
-
-  const { data: propertyTenants = [] } = useQuery<any[]>({
-    queryKey: ["/api/properties", inspection?.propertyId, "tenants"],
-    enabled: !!inspection?.propertyId && tenanciesEnabled,
-  });
-
-  const editTeamAssignees = clerks.map((c: any) => ({
-    ...c,
-    roleLabel: c.role === "contractor" ? "contractor" : "inspector",
-  }));
-  const editTenantAssignees = (propertyTenants || [])
-    .filter((t: any) => t.assignment?.isActive !== false)
-    .map((t: any) => ({
-      ...t,
-      role: "tenant",
-      roleLabel: "tenant",
-    }));
-
-  const editFormSchema = z.object({
-    type: z.enum(["check_in", "check_out", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]),
-    scheduledDate: z.string().min(1, "Scheduled date is required"),
-    inspectorId: z.string().optional(),
-    notes: z.string().optional(),
-  });
-
-  type EditFormData = z.infer<typeof editFormSchema>;
-
-  const editForm = useForm<EditFormData>({
-    resolver: zodResolver(editFormSchema),
-    defaultValues: {
-      type: inspection?.type || "routine",
-      scheduledDate: inspection?.scheduledDate ? new Date(inspection.scheduledDate).toISOString().split("T")[0] : "",
-      inspectorId: inspection?.inspectorId || "",
-      notes: inspection?.notes || "",
-    },
-  });
-
-  const updateInspectionMutation = useMutation({
-    mutationFn: async (data: EditFormData) => {
-      return await apiRequest("PATCH", `/api/inspections/${id}`, {
-        ...data,
-        scheduledDate: data.scheduledDate ? new Date(data.scheduledDate).toISOString() : undefined,
-      });
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/inspections", id] });
-      queryClient.invalidateQueries({ queryKey: ["/api/inspections/my"] });
-      setShowEditDialog(false);
-      toast({
-        title: "Success",
-        description: "Inspection updated successfully",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Error",
-        description: error.message || "Failed to update inspection",
-        variant: "destructive",
-      });
-    },
-  });
-
-  const handleEditSubmit = (data: EditFormData) => {
-    updateInspectionMutation.mutate(data);
-  };
-
-  const openEditDialog = () => {
-    const currentId = inspection?.inspectorId || "";
-    const isTenantAssignee = !!currentId && editTenantAssignees.some((t) => t.id === currentId);
-    const isTeamAssignee = !!currentId && editTeamAssignees.some((c) => c.id === currentId);
-    editForm.reset({
-      type: inspection?.type || "routine",
-      scheduledDate: inspection?.scheduledDate ? new Date(inspection.scheduledDate).toISOString().split("T")[0] : "",
-      inspectorId: currentId,
-      notes: inspection?.notes || "",
-    });
-    setEditAssigneeKind(
-      isTenantAssignee ? "tenant" : isTeamAssignee || !inspection?.propertyId ? "team" : "",
-    );
-    setShowEditDialog(true);
-  };
-
   const handleDeleteInspection = () => {
     deleteInspectionMutation.mutate();
   };
@@ -470,9 +375,11 @@ export default function InspectionDetail() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle>Inspection Information</CardTitle>
-            <Button variant="ghost" size="icon" onClick={openEditDialog} data-testid="button-edit-inspection">
-              <Pencil className="w-4 h-4" />
-            </Button>
+            <Link href={`/inspections/${id}/edit`}>
+              <Button variant="ghost" size="icon" data-testid="button-edit-inspection">
+                <Pencil className="w-4 h-4" />
+              </Button>
+            </Link>
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex items-center justify-between">
@@ -700,188 +607,6 @@ export default function InspectionDetail() {
         onConfirm={handleDeleteInspection}
       />
 
-      {/* Edit Inspection Dialog */}
-      <Dialog open={showEditDialog} onOpenChange={setShowEditDialog}>
-        <DialogContent className={cn(dialogContentBase, "max-w-lg")}>
-          <DialogHeader>
-            <DialogTitle>Edit Inspection</DialogTitle>
-            <DialogDescription>
-              Update the inspection details below
-            </DialogDescription>
-          </DialogHeader>
-          <Form {...editForm}>
-            <form onSubmit={editForm.handleSubmit(handleEditSubmit)} className="space-y-4">
-              <FormField
-                control={editForm.control}
-                name="type"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Inspection Type</FormLabel>
-                    <Select onValueChange={field.onChange} value={field.value}>
-                      <FormControl>
-                        <SelectTrigger data-testid="select-edit-type">
-                          <SelectValue placeholder="Select type" />
-                        </SelectTrigger>
-                      </FormControl>
-                      <SelectContent>
-                        <SelectItem value="check_in">Check In</SelectItem>
-                        <SelectItem value="check_out">Check Out</SelectItem>
-                        <SelectItem value="routine">Routine</SelectItem>
-                        <SelectItem value="maintenance">Maintenance</SelectItem>
-                        <SelectItem value="esg_sustainability_inspection">ESG Sustainability Inspection</SelectItem>
-                        <SelectItem value="fire_hazard_assessment">Fire Hazard Assessment</SelectItem>
-                        <SelectItem value="maintenance_inspection">Maintenance Inspection</SelectItem>
-                        <SelectItem value="damage">Damage</SelectItem>
-                        <SelectItem value="emergency">Emergency</SelectItem>
-                        <SelectItem value="safety_compliance">Safety & Compliance</SelectItem>
-                        <SelectItem value="compliance_regulatory">Compliance / Regulatory</SelectItem>
-                        <SelectItem value="pre_purchase">Pre-Purchase</SelectItem>
-                        <SelectItem value="specialized">Specialized</SelectItem>
-                      </SelectContent>
-                    </Select>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <FormField
-                control={editForm.control}
-                name="scheduledDate"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Scheduled Date</FormLabel>
-                    <FormControl>
-                      <LocaleDateInput
-                        value={field.value}
-                        onChange={(ymd) => field.onChange(ymd ?? "")}
-                        onBlur={field.onBlur}
-                        name={field.name}
-                        ref={field.ref}
-                        data-testid="input-edit-date"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <div className="space-y-3 rounded-lg border border-border/70 p-3">
-                <div className="space-y-1.5">
-                  <FormLabel>Assign to</FormLabel>
-                  <Select
-                    value={editAssigneeKind || undefined}
-                    onValueChange={(value: "team" | "tenant") => {
-                      setEditAssigneeKind(value);
-                      editForm.setValue("inspectorId", "");
-                    }}
-                  >
-                    <SelectTrigger data-testid="select-edit-assignee-kind">
-                      <SelectValue placeholder="Choose role" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="team">Inspector / maintenance</SelectItem>
-                      {inspection?.propertyId && (
-                        <SelectItem
-                          value="tenant"
-                          disabled={editTenantAssignees.length === 0}
-                        >
-                          Tenant
-                          {editTenantAssignees.length === 0
-                            ? " (none on this property)"
-                            : ""}
-                        </SelectItem>
-                      )}
-                    </SelectContent>
-                  </Select>
-                </div>
-
-                {editAssigneeKind ? (
-                  <FormField
-                    control={editForm.control}
-                    name="inspectorId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>
-                          {editAssigneeKind === "tenant"
-                            ? "Select tenant"
-                            : "Select inspector / maintenance"}
-                        </FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || ""}>
-                          <FormControl>
-                            <SelectTrigger data-testid="select-edit-clerk">
-                              <SelectValue
-                                placeholder={
-                                  editAssigneeKind === "tenant"
-                                    ? "Select tenant"
-                                    : "Select team member"
-                                }
-                              />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {(editAssigneeKind === "tenant"
-                              ? editTenantAssignees
-                              : editTeamAssignees
-                            ).map((assignee: any) => (
-                              <SelectItem key={assignee.id} value={assignee.id}>
-                                {assignee.firstName && assignee.lastName
-                                  ? `${assignee.firstName} ${assignee.lastName}`
-                                  : assignee.email || assignee.username}
-                                {assignee.roleLabel && editAssigneeKind === "team"
-                                  ? ` (${assignee.roleLabel})`
-                                  : ""}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                ) : null}
-              </div>
-
-              <FormField
-                control={editForm.control}
-                name="notes"
-                render={({ field }) => (
-                  <FormItem>
-                    <FormLabel>Notes</FormLabel>
-                    <FormControl>
-                      <Textarea
-                        {...field}
-                        placeholder="Add any notes about this inspection..."
-                        className="resize-none"
-                        rows={3}
-                        data-testid="input-edit-notes"
-                      />
-                    </FormControl>
-                    <FormMessage />
-                  </FormItem>
-                )}
-              />
-
-              <DialogFooter>
-                <Button
-                  type="button"
-                  variant="outline"
-                  onClick={() => setShowEditDialog(false)}
-                  data-testid="button-cancel-edit"
-                >
-                  Cancel
-                </Button>
-                <Button
-                  type="submit"
-                  disabled={updateInspectionMutation.isPending}
-                  data-testid="button-save-edit"
-                >
-                  {updateInspectionMutation.isPending ? "Saving..." : "Save Changes"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </Form>
-        </DialogContent>
-      </Dialog>
     </div>
   );
 }

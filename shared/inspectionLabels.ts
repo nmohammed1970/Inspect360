@@ -26,6 +26,7 @@ export function formatEnumLabel(value: string | null | undefined): string {
 const INSPECTION_TYPE_LABELS: Record<string, string> = {
   check_in: "Check-in",
   check_out: "Check-out",
+  hmo: "HMO",
   routine: "Routine",
   maintenance: "Maintenance",
   esg_sustainability_inspection: "ESG Sustainability Inspection",

@@ -54,6 +54,17 @@ import BlockDetail from "@/pages/BlockDetail";
 import BlockTenants from "@/pages/BlockTenants";
 import Settings from "@/pages/Settings";
 import AssetInventory from "@/pages/AssetInventory";
+import AssetInventoryFormPage from "@/pages/AssetInventoryFormPage";
+import PropertyFormPage from "@/pages/PropertyFormPage";
+import BlockFormPage from "@/pages/BlockFormPage";
+import InspectionFormPage from "@/pages/InspectionFormPage";
+import ComparisonFormPage from "@/pages/ComparisonFormPage";
+import MaintenanceFormPage from "@/pages/MaintenanceFormPage";
+import ContactFormPage from "@/pages/ContactFormPage";
+import TeamMemberFormPage from "@/pages/TeamMemberFormPage";
+import TenantFormPage from "@/pages/TenantFormPage";
+import ComplianceFormPage from "@/pages/ComplianceFormPage";
+import CommunityDiscussionFormPage from "@/pages/CommunityDiscussionFormPage";
 import InspectionTemplates from "@/pages/InspectionTemplates";
 import InspectionCapture from "@/pages/InspectionCapture";
 import InspectionReview from "@/pages/InspectionReview";
@@ -782,6 +793,8 @@ function AppContent() {
                     <Route path="/settings" component={Settings} />
                   </>
                 )}
+                <Route path="/blocks/new" component={BlockFormPage} />
+                <Route path="/blocks/:id/edit" component={BlockFormPage} />
                 <Route path="/blocks/:id/tenants">
                   {() => (
                     <CompanyModuleRoute module="tenancies">
@@ -791,6 +804,15 @@ function AppContent() {
                 </Route>
                 <Route path="/blocks/:id" component={BlockDetail} />
                 <Route path="/blocks" component={Blocks} />
+                <Route path="/properties/new" component={PropertyFormPage} />
+                <Route path="/properties/:id/edit" component={PropertyFormPage} />
+                <Route path="/properties/:propertyId/tenants/new">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <TenantFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/properties/:id/tenants">
                   {() => (
                     <CompanyModuleRoute module="tenancies">
@@ -809,11 +831,27 @@ function AppContent() {
                 <Route path="/properties" component={Properties} />
                 <Route path="/credits" component={Credits} />
                 <Route path="/profile" component={Profile} />
-                <Route path="/inspections" component={Inspections} />
+                <Route path="/inspections/new" component={InspectionFormPage} />
+                <Route path="/inspections/:id/edit" component={InspectionFormPage} />
                 <Route path="/inspections/:id/capture" component={InspectionCapture} />
                 <Route path="/inspections/:id/review" component={InspectionReview} />
                 <Route path="/inspections/:id/report" component={InspectionReport} />
                 <Route path="/inspections/:id" component={InspectionDetail} />
+                <Route path="/inspections" component={Inspections} />
+                <Route path="/compliance/new">
+                  {() => (
+                    <CompanyModuleRoute module="compliance">
+                      <ComplianceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/compliance/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="compliance">
+                      <ComplianceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/compliance">
                   {() => (
                     <CompanyModuleRoute module="compliance">
@@ -885,6 +923,20 @@ function AppContent() {
                   {() => (
                     <CompanyModuleRoute module="maintenance">
                       <MaintenanceFinance />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/maintenance/new">
+                  {() => (
+                    <CompanyModuleRoute module="maintenance">
+                      <MaintenanceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/maintenance/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="maintenance">
+                      <MaintenanceFormPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -972,12 +1024,19 @@ function AppContent() {
                 <Route path="/reports/portfolio" component={PortfolioReport} />
                 <Route path="/reports/property-history" component={PropertyHistoryReport} />
                 <Route path="/reports" component={Reports} />
+                <Route path="/comparisons/new" component={ComparisonFormPage} />
                 <Route path="/comparisons/:id" component={ComparisonReportDetail} />
                 <Route path="/comparisons" component={ComparisonReports} />
                 <Route path="/messages/:conversationId" component={MessagesPage} />
                 <Route path="/messages" component={MessagesPage} />
+                <Route path="/team/new" component={TeamMemberFormPage} />
+                <Route path="/team/:id/edit" component={TeamMemberFormPage} />
                 <Route path="/team" component={Team} />
+                <Route path="/contacts/new" component={ContactFormPage} />
+                <Route path="/contacts/:id/edit" component={ContactFormPage} />
                 <Route path="/contacts" component={Contacts} />
+                <Route path="/asset-inventory/new" component={AssetInventoryFormPage} />
+                <Route path="/asset-inventory/:id/edit" component={AssetInventoryFormPage} />
                 <Route path="/asset-inventory" component={AssetInventory} />
                 <Route path="/inspection-templates">
                   {(params) => <InspectionTemplates />}
@@ -988,6 +1047,13 @@ function AppContent() {
                 <Route path="/billing" component={Billing} />
                 <Route path="/pricing" component={Pricing} />
                 <Route path="/marketplace" component={Marketplace} />
+                <Route path="/community-moderation/new">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <CommunityDiscussionFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/community-moderation">
                   {() => (
                     <CompanyModuleRoute module="tenancies">

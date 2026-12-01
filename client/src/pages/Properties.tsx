@@ -16,7 +16,6 @@ import { FiltersSection } from "@/components/FiltersSection";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { CardQuickActions } from "@/components/CardQuickActions";
 import type { CardQuickAction } from "@/components/CardQuickActions";
-import { PropertyFormDialog } from "@/components/PropertyFormDialog";
 import { PageHeader } from "@/components/PageHeader";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -48,8 +47,6 @@ export default function Properties() {
   const urlBlockId = new URLSearchParams(searchParams).get("blockId");
   const { rentalsEnabled, complianceEnabled, maintenanceEnabled } = useCompanyModules();
   
-  const [dialogOpen, setDialogOpen] = useState(false);
-  const [editingProperty, setEditingProperty] = useState<any | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [filterTags, setFilterTags] = useState<Tag[]>([]);
   const [propertyToDelete, setPropertyToDelete] = useState<any | null>(null);
@@ -158,15 +155,7 @@ export default function Properties() {
     },
   });
 
-  const handleOpenCreate = () => {
-    setEditingProperty(null);
-    setDialogOpen(true);
-  };
-
-  const handleOpenEdit = (property: any) => {
-    setEditingProperty(property);
-    setDialogOpen(true);
-  };
+  const createHref = urlBlockId ? `/properties/new?blockId=${urlBlockId}` : "/properties/new";
 
   if (isLoading) {
     return (
@@ -197,25 +186,14 @@ export default function Properties() {
             : "Manage your building portfolio"
         }
         actions={
-          <Button
-            data-testid="button-create-property"
-            onClick={handleOpenCreate}
-          >
-            <Plus className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2" />
-            <span className="hidden sm:inline">Add Property</span>
-            <span className="sm:hidden">Add</span>
-          </Button>
+          <Link href={createHref}>
+            <Button data-testid="button-create-property">
+              <Plus className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2" />
+              <span className="hidden sm:inline">Add Property</span>
+              <span className="sm:hidden">Add</span>
+            </Button>
+          </Link>
         }
-      />
-
-      <PropertyFormDialog
-        open={dialogOpen}
-        onOpenChange={(open) => {
-          setDialogOpen(open);
-          if (!open) setEditingProperty(null);
-        }}
-        property={editingProperty}
-        defaultBlockId={urlBlockId}
       />
 
       {properties.length > 0 && (
@@ -326,19 +304,19 @@ export default function Properties() {
                         <span className="truncate">{property.name}</span>
                       </div>
                       <div className="flex items-center gap-0.5 shrink-0">
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8"
-                          onClick={(e) => {
-                            e.preventDefault();
-                            e.stopPropagation();
-                            handleOpenEdit(property);
-                          }}
-                          data-testid={`button-edit-property-${property.id}`}
+                        <Link
+                          href={`/properties/${property.id}/edit`}
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <Pencil className="h-4 w-4" />
-                        </Button>
+                          <Button
+                            size="icon"
+                            variant="ghost"
+                            className="h-8 w-8"
+                            data-testid={`button-edit-property-${property.id}`}
+                          >
+                            <Pencil className="h-4 w-4" />
+                          </Button>
+                        </Link>
                         {(() => {
                           const deleteBlockedReason = getPropertyDeleteBlockReason(property);
                           const deleteDisabled = !!deleteBlockedReason;

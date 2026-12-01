@@ -139,7 +139,7 @@ export function AppSidebar() {
       roles: ["owner", "compliance"],
     },
     {
-      title: "HMO portfolio",
+      title: "HMO Portfolio",
       url: "/hmo",
       icon: Shield,
       roles: ["owner", "compliance", "clerk"],
@@ -199,7 +199,7 @@ export function AppSidebar() {
 
   const financeItems: MenuItem[] = [
     {
-      title: "Rent management",
+      title: "Rent Management",
       url: "/rent",
       icon: PoundSterling,
       roles: ["owner", "clerk"],

@@ -1,30 +1,25 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useState, useMemo, useEffect, useRef } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useSearch, Link } from "wouter";
+import { useSearch, Link, useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger, DialogFooter } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/hooks/useAuth";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { extractFileUrlFromUploadResponse, cn } from "@/lib/utils";
 import { useLocale } from "@/contexts/LocaleContext";
-import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download, Loader2, Sparkles } from "lucide-react";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
+import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { AssetInventory, Property, Block } from "@shared/schema";
 import { formatPropertyLocationLabel, formatBlockLocationLabel } from "@shared/locationLabels";
 import { Badge } from "@/components/ui/badge";
-import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
-import { LocaleDateInput } from "@/components/LocaleDateInput";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
+import { SearchableSelect } from "@/components/SearchableSelect";
 import { FiltersSection } from "@/components/FiltersSection";
-import { pagePad, dialogContentBase, formGrid2, dialogFooterSticky, cardGrid } from "@/lib/responsive";
+import { pagePad, cardGrid } from "@/lib/responsive";
 import { ListPagination } from "@/components/ListPagination";
 import { PageHeader } from "@/components/PageHeader";
 import {
@@ -83,16 +78,6 @@ const normalizePhotoUrl = (url: string | null | undefined): string | null => {
   return `/${trimmedUrl.replace(/^\/+/, "")}`;
 };
 
-const roundToTwoDecimals = (value: number): number => Math.round(value * 100) / 100;
-
-const getYearsUsed = (datePurchased: Date | string | null | undefined): number => {
-  if (!datePurchased) return 0;
-  const purchasedAt = new Date(datePurchased);
-  if (Number.isNaN(purchasedAt.getTime())) return 0;
-
-  const years = Math.floor((Date.now() - purchasedAt.getTime()) / (1000 * 60 * 60 * 24 * 365));
-  return Math.max(0, years);
-};
 
 /** Filename segment of an object path is clearly an image */
 const IMAGE_OBJECT_SEGMENT_EXT_RE = /\.(jpe?g|png|gif|webp|svg|bmp|ico|tiff?|heic|avif)$/i;
@@ -132,8 +117,8 @@ const getAssetDocumentDownloadName = (url: string): string => {
 };
 
 export default function AssetInventory() {
+  const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const { user } = useAuth();
   const locale = useLocale();
   const searchParams = useSearch();
   const urlParams = new URLSearchParams(searchParams);
@@ -141,8 +126,6 @@ export default function AssetInventory() {
   const propertyIdFromUrl = urlParams.get("propertyId");
   const assetIdFromUrl = urlParams.get("assetId");
   
-  const [isDialogOpen, setIsDialogOpen] = useState(false);
-  const [editingAsset, setEditingAsset] = useState<AssetInventory | null>(null);
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
   const [page, setPage] = useState(1);
@@ -152,11 +135,8 @@ export default function AssetInventory() {
   const [filterPropertyBlock, setFilterPropertyBlock] = useState<string>("all");
   /** Internal "Specific location" text saved on assets (not addresses) */
   const [filterSpecificLocation, setFilterSpecificLocation] = useState<string>("all");
-  const [uploadedPhotos, setUploadedPhotos] = useState<string[]>([]);
   const [assetToDelete, setAssetToDelete] = useState<AssetInventory | null>(null);
 
-  // Form state
-  const [formData, setFormData] = useState<Partial<AssetInventory>>({});
 
   const pageSize = 24;
 
@@ -208,10 +188,6 @@ export default function AssetInventory() {
     placeholderData: (previous) => previous,
   });
 
-  const { data: linkedAsset } = useQuery<AssetInventory>({
-    queryKey: ["/api/asset-inventory", assetIdFromUrl],
-    enabled: Boolean(assetIdFromUrl),
-  });
 
   // Fetch properties
   const { data: properties } = useQuery<Property[]>({
@@ -237,120 +213,11 @@ export default function AssetInventory() {
     }
   }, [blockIdFromUrl, propertyIdFromUrl]);
 
-  // Open asset dialog when linked with ?assetId=
-  const openedAssetIdRef = useRef<string | null>(null);
+  // Deep-link ?assetId= → dedicated edit page
   useEffect(() => {
-    if (!assetIdFromUrl || !linkedAsset || linkedAsset.id !== assetIdFromUrl) return;
-    if (openedAssetIdRef.current === assetIdFromUrl) return;
-    openedAssetIdRef.current = assetIdFromUrl;
-    setEditingAsset(linkedAsset);
-    setFormData(linkedAsset);
-    setUploadedPhotos(linkedAsset.photos || []);
-    setIsDialogOpen(true);
-  }, [assetIdFromUrl, linkedAsset]);
-
-  useEffect(() => {
-    const purchasePrice = Number(formData.purchasePrice);
-    const expectedLifespanYears = Number(formData.expectedLifespanYears);
-    const yearsUsed = getYearsUsed(formData.datePurchased as any);
-
-    if (purchasePrice > 0 && expectedLifespanYears > 0) {
-      const depreciationPerYear = roundToTwoDecimals(purchasePrice / expectedLifespanYears);
-      const currentValue = roundToTwoDecimals(
-        Math.max(0, purchasePrice - (depreciationPerYear * yearsUsed)),
-      );
-      const depreciationPerYearValue = depreciationPerYear.toFixed(2);
-      const currentValueValue = currentValue.toFixed(2);
-      setFormData((prev) => {
-        if (
-          Number(prev.depreciationPerYear) === depreciationPerYear &&
-          Number(prev.currentValue) === currentValue
-        ) {
-          return prev;
-        }
-        return {
-          ...prev,
-          depreciationPerYear: depreciationPerYearValue as any,
-          currentValue: currentValueValue as any,
-        };
-      });
-      return;
-    }
-
-    setFormData((prev) => {
-      if (
-        (prev.depreciationPerYear == null || prev.depreciationPerYear === "") &&
-        (prev.currentValue == null || prev.currentValue === "")
-      ) {
-        return prev;
-      }
-      return {
-        ...prev,
-        depreciationPerYear: null,
-        currentValue: null,
-      };
-    });
-  }, [formData.purchasePrice, formData.expectedLifespanYears, formData.datePurchased]);
-
-  // Find the current block if filtering by block
-  const currentBlock = useMemo(() => {
-    if (!blockIdFromUrl || !blocks) return null;
-    return blocks.find(b => b.id === blockIdFromUrl);
-  }, [blockIdFromUrl, blocks]);
-
-  // Find the current property if filtering by property
-  const currentProperty = useMemo(() => {
-    if (!propertyIdFromUrl || !properties) return null;
-    return properties.find(p => p.id === propertyIdFromUrl);
-  }, [propertyIdFromUrl, properties]);
-
-  // Create/Update mutations
-  const saveMutation = useMutation({
-    mutationFn: async (data: Partial<AssetInventory>) => {
-      if (editingAsset) {
-        const res = await apiRequest("PATCH", `/api/asset-inventory/${editingAsset.id}`, data);
-        return await res.json();
-      } else {
-        const res = await apiRequest("POST", "/api/asset-inventory", data);
-        return await res.json();
-      }
-    },
-    onSuccess: (result, variables) => {
-      // Invalidate global asset inventory query
-      queryClient.invalidateQueries({ queryKey: ["/api/asset-inventory"] });
-      
-      // Invalidate property-specific inventory query if propertyId exists in submitted data
-      if (variables.propertyId) {
-        queryClient.invalidateQueries({ queryKey: ["/api/properties", variables.propertyId, "inventory"] });
-      }
-      
-      // Invalidate block-specific inventory query if blockId exists in submitted data
-      if (variables.blockId) {
-        queryClient.invalidateQueries({ queryKey: ["/api/blocks", variables.blockId, "inventory"] });
-      }
-      
-      // Also invalidate URL-based context if different from submitted data
-      if (propertyIdFromUrl && propertyIdFromUrl !== variables.propertyId) {
-        queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyIdFromUrl, "inventory"] });
-      }
-      if (blockIdFromUrl && blockIdFromUrl !== variables.blockId) {
-        queryClient.invalidateQueries({ queryKey: ["/api/blocks", blockIdFromUrl, "inventory"] });
-      }
-      
-      toast({
-        title: "Success",
-        description: editingAsset ? "Asset updated successfully" : "Asset created successfully",
-      });
-      handleCloseDialog();
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to save asset",
-      });
-    },
-  });
+    if (!assetIdFromUrl) return;
+    setLocation(`/asset-inventory/${assetIdFromUrl}/edit`);
+  }, [assetIdFromUrl, setLocation]);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -390,254 +257,6 @@ export default function AssetInventory() {
     },
   });
 
-  const [isUploadingPhotos, setIsUploadingPhotos] = useState(false);
-  const [photoUploadProgress, setPhotoUploadProgress] = useState(0);
-  const [isSuggestingFromPhoto, setIsSuggestingFromPhoto] = useState(false);
-
-  const suggestAssetFieldsFromPhoto = async (photoUrl: string) => {
-    setIsSuggestingFromPhoto(true);
-    try {
-      const res = await apiRequest("POST", "/api/ai/suggest-asset-from-photo", {
-        photoUrl,
-        assetName: formData.name || undefined,
-      });
-      const suggestion = await res.json();
-      setFormData((prev) => ({
-        ...prev,
-        category: suggestion.category || prev.category,
-        condition: suggestion.condition || prev.condition,
-        cleanliness: suggestion.cleanliness || prev.cleanliness,
-      }));
-      toast({
-        title: "AI filled asset details",
-        description:
-          suggestion.confidence === "low"
-            ? "Low confidence — please review category, condition, and cleanliness."
-            : `Suggested ${suggestion.category} · ${conditionLabels[suggestion.condition as keyof typeof conditionLabels] || suggestion.condition} · ${cleanlinessLabels[suggestion.cleanliness as keyof typeof cleanlinessLabels] || suggestion.cleanliness}`,
-      });
-    } catch (e: any) {
-      toast({
-        variant: "destructive",
-        title: "AI suggestion failed",
-        description: e?.message || "Could not analyze the photo. Fill fields manually.",
-      });
-    } finally {
-      setIsSuggestingFromPhoto(false);
-    }
-  };
-
-  const handlePhotoFilesSelected = async (files: File[], opts?: { runAi?: boolean }) => {
-    if (files.length === 0) return;
-    const runAi = opts?.runAi !== false;
-
-    setIsUploadingPhotos(true);
-    setPhotoUploadProgress(0);
-    let firstImageUrl: string | null = null;
-
-    try {
-      for (let i = 0; i < files.length; i++) {
-        const file = files[i];
-        
-        // Get upload parameters
-        const response = await fetch('/api/objects/upload', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-        });
-
-        if (!response.ok) {
-          throw new Error(`Failed to get upload URL: ${response.statusText}`);
-        }
-
-        const data = await response.json();
-        if (!data.uploadURL) {
-          throw new Error("Invalid upload URL response");
-        }
-
-        // Ensure URL is absolute
-        let uploadURL = data.uploadURL;
-        if (uploadURL.startsWith('/')) {
-          uploadURL = `${window.location.origin}${uploadURL}`;
-        }
-
-        // Upload file
-        const uploadResponse = await fetch(uploadURL, {
-          method: 'PUT',
-          body: file,
-          headers: {
-            'Content-Type': file.type,
-          },
-        });
-
-        if (!uploadResponse.ok) {
-          throw new Error(`Upload failed: ${uploadResponse.statusText}`);
-        }
-
-        // Extract file URL
-        let photoUrl: string | null = null;
-        try {
-          const text = await uploadResponse.text();
-          let responseBody: any = null;
-          if (text) {
-            try {
-              responseBody = JSON.parse(text);
-            } catch {
-              responseBody = text;
-            }
-          }
-
-          const mockFile = {
-            response: {
-              body: responseBody,
-              url: uploadResponse.headers.get('Location') || undefined,
-            },
-            meta: {
-              originalUploadURL: uploadURL,
-            },
-          };
-
-          photoUrl = extractFileUrlFromUploadResponse(mockFile, responseBody);
-        } catch (e) {
-          // Fallback: extract from upload URL
-          try {
-            const urlObj = new URL(uploadURL);
-            photoUrl = urlObj.pathname;
-          } catch {
-            photoUrl = uploadURL;
-          }
-        }
-
-        if (photoUrl) {
-          const normalizedPhotoUrl = normalizePhotoUrl(photoUrl) || photoUrl;
-
-          try {
-            const absolute =
-              normalizedPhotoUrl.startsWith("http")
-                ? normalizedPhotoUrl
-                : `${window.location.origin}${normalizedPhotoUrl.startsWith("/") ? "" : "/"}${normalizedPhotoUrl}`;
-            await fetch("/api/objects/set-acl", {
-              method: "PUT",
-              credentials: "include",
-              headers: { "Content-Type": "application/json" },
-              body: JSON.stringify({ photoUrl: absolute }),
-            });
-          } catch {
-            /* non-fatal */
-          }
-
-          setUploadedPhotos(prev => {
-            if (prev.includes(normalizedPhotoUrl)) {
-              return prev;
-            }
-            return [...prev, normalizedPhotoUrl];
-          });
-
-          if (!firstImageUrl && (file.type.startsWith("image/") || /\.(jpe?g|png|webp|gif)$/i.test(file.name))) {
-            firstImageUrl = normalizedPhotoUrl;
-          }
-
-          toast({
-            title: "Photo uploaded",
-            description: "Photo has been uploaded successfully",
-          });
-        }
-
-        setPhotoUploadProgress(Math.round(((i + 1) / files.length) * 100));
-      }
-
-      if (runAi && firstImageUrl) {
-        await suggestAssetFieldsFromPhoto(firstImageUrl);
-      }
-    } catch (error: any) {
-      console.error('[AssetInventory] Upload error:', error);
-      toast({
-        variant: "destructive",
-        title: "Upload Error",
-        description: error.message || "Failed to upload photos",
-      });
-    } finally {
-      setIsUploadingPhotos(false);
-    }
-  };
-
-  const handleCloseDialog = () => {
-    setIsDialogOpen(false);
-    setEditingAsset(null);
-    setFormData({});
-    setUploadedPhotos([]);
-    setIsUploadingPhotos(false);
-    setPhotoUploadProgress(0);
-  };
-
-  const handleOpenDialog = (asset?: AssetInventory) => {
-    if (asset) {
-      setEditingAsset(asset);
-      setFormData(asset);
-      setUploadedPhotos(asset.photos || []);
-    } else {
-      // Pre-populate property or block based on URL context
-      const initialFormData: Partial<AssetInventory> = {};
-      if (propertyIdFromUrl) {
-        initialFormData.propertyId = propertyIdFromUrl;
-      } else if (blockIdFromUrl) {
-        initialFormData.blockId = blockIdFromUrl;
-      }
-      setFormData(initialFormData);
-      setUploadedPhotos([]);
-    }
-    setIsDialogOpen(true);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-
-    // Helper to convert dates - handles string inputs, Date objects, and undefined
-    const convertDate = (value: any) => {
-      if (!value || value === '') return null;
-      if (value instanceof Date) return value;
-      // If it's a string, try to parse it
-      const parsed = new Date(value);
-      return isNaN(parsed.getTime()) ? null : parsed;
-    };
-
-    const toNullableNumericString = (value: any) => {
-      if (value === null || value === undefined || value === "") return null;
-      const numericValue = typeof value === "string" ? Number(value) : value;
-      if (Number.isNaN(numericValue)) return null;
-      return Number(numericValue).toFixed(2);
-    };
-
-    // Explicitly build submit data with proper type conversions
-    const submitData: any = {
-      organizationId: user?.organizationId || formData.organizationId,
-      name: formData.name,
-      category: formData.category || null,
-      description: formData.description || null,
-      condition: formData.condition,
-      cleanliness: formData.cleanliness || null,
-      propertyId: formData.propertyId || null,
-      blockId: formData.blockId || null,
-      location: formData.location || null,
-      datePurchased: convertDate(formData.datePurchased),
-      purchasePrice: toNullableNumericString(formData.purchasePrice),
-      expectedLifespanYears: formData.expectedLifespanYears || null,
-      depreciationPerYear: toNullableNumericString(formData.depreciationPerYear),
-      currentValue: toNullableNumericString(formData.currentValue),
-      supplier: formData.supplier || null,
-      supplierContact: formData.supplierContact || null,
-      serialNumber: formData.serialNumber || null,
-      modelNumber: formData.modelNumber || null,
-      warrantyExpiryDate: convertDate(formData.warrantyExpiryDate),
-      lastMaintenanceDate: convertDate(formData.lastMaintenanceDate),
-      nextMaintenanceDate: convertDate(formData.nextMaintenanceDate),
-      maintenanceNotes: formData.maintenanceNotes || null,
-      photos: uploadedPhotos.length > 0 ? uploadedPhotos : formData.photos || [],
-      documents: formData.documents || [],
-    };
-
-    saveMutation.mutate(submitData);
-  };
-
   const renderDocumentCard = (url: string, compact: boolean = true) => {
     const resolvedUrl = normalizePhotoUrl(url) || url;
     const downloadName = getAssetDocumentDownloadName(url);
@@ -667,6 +286,15 @@ export default function AssetInventory() {
   const assetTotal = assetPage?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(assetTotal / pageSize));
 
+  const currentBlock = useMemo(
+    () => (blockIdFromUrl ? blocks?.find((b) => b.id === blockIdFromUrl) : undefined),
+    [blockIdFromUrl, blocks],
+  );
+  const currentProperty = useMemo(
+    () => (propertyIdFromUrl ? properties?.find((p) => p.id === propertyIdFromUrl) : undefined),
+    [propertyIdFromUrl, properties],
+  );
+
   // Property / block scope options (for filtering assets to one building or unit)
   const propertyBlockOptions = useMemo(() => {
     const locs: Array<{ id: string; name: string; type: "property" | "block" }> = [];
@@ -674,8 +302,21 @@ export default function AssetInventory() {
       locs.push({ id: p.id, name: formatPropertyLocationLabel(p), type: "property" }),
     );
     blocks?.forEach((b) => locs.push({ id: b.id, name: formatBlockLocationLabel(b), type: "block" }));
-    return locs;
+    return locs.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
+    );
   }, [properties, blocks]);
+
+  const propertyBlockSelectOptions = useMemo(
+    () =>
+      propertyBlockOptions.map((loc) => ({
+        value: loc.id,
+        label: loc.name,
+        description: loc.type === "property" ? "Property" : "Block",
+        keywords: loc.type,
+      })),
+    [propertyBlockOptions],
+  );
 
   // Distinct "Specific location" values from assets (room/area text — not property addresses)
   const specificLocationOptions = assetPage?.locations ?? [];
@@ -725,420 +366,12 @@ export default function AssetInventory() {
               : "Manage physical assets and equipment across your properties"
         }
         actions={
-          <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogTrigger asChild>
-              <Button onClick={() => handleOpenDialog()} data-testid="button-add-asset">
-                <Plus className="w-4 h-4 mr-2" />
-                Add Asset
-              </Button>
-            </DialogTrigger>
-          <DialogContent className={cn(dialogContentBase, "max-w-4xl")}>
-            <DialogHeader>
-              <DialogTitle>{editingAsset ? "Edit Asset" : "Add New Asset"}</DialogTitle>
-              <DialogDescription>
-                {editingAsset ? "Update asset information" : "Add a new asset to your inventory"}
-              </DialogDescription>
-            </DialogHeader>
-
-            <form onSubmit={handleSubmit} className="space-y-6">
-              {/* Basic Information */}
-              <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Basic Information</h3>
-                <div className={formGrid2}>
-                  <div className="col-span-2">
-                    <Label htmlFor="name" required>Asset Name</Label>
-                    <Input
-                      id="name"
-                      value={formData.name || ""}
-                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
-                      placeholder="e.g., Refrigerator - Unit 101"
-                      required
-                      data-testid="input-asset-name"
-                    />
-                  </div>
-
-                  <div className="col-span-2 space-y-2">
-                    <Label>Asset Photo</Label>
-                    <p className="text-xs text-muted-foreground">
-                      Upload a photo and AI will select category, condition, and cleanliness.
-                    </p>
-                    {uploadedPhotos.length > 0 && (
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 min-w-0">
-                        {uploadedPhotos.map((url, index) => (
-                          <div key={index} className="relative">
-                            {(() => {
-                              const resolvedUrl = normalizePhotoUrl(url) || url;
-                              if (isAssetDocumentPreviewUrl(url)) {
-                                return renderDocumentCard(url);
-                              }
-                              return (
-                                <PreviewableImage
-                                  src={resolvedUrl}
-                                  alt={`Asset file ${index + 1}`}
-                                  title="Asset photo"
-                                  showHint={false}
-                                  gallery={uploadedPhotos
-                                    .filter((item) => !isAssetDocumentPreviewUrl(item))
-                                    .map((item, photoIndex) => ({
-                                      src: normalizePhotoUrl(item) || item,
-                                      alt: `Asset file ${photoIndex + 1}`,
-                                      title: "Asset photo",
-                                    }))}
-                                  index={uploadedPhotos.slice(0, index).filter((item) => !isAssetDocumentPreviewUrl(item)).length}
-                                  className="w-full h-24 object-cover rounded"
-                                />
-                              );
-                            })()}
-                            <Button
-                              type="button"
-                              size="icon"
-                              variant="destructive"
-                              className="absolute top-1 right-1 h-6 w-6"
-                              onClick={() => setUploadedPhotos((prev) => prev.filter((_, i) => i !== index))}
-                            >
-                              <Trash2 className="w-3 h-3 text-destructive" />
-                            </Button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                    <ModernFilePickerInline
-                      onFilesSelected={(files) =>
-                        handlePhotoFilesSelected(files, { runAi: uploadedPhotos.length === 0 })
-                      }
-                      maxFiles={10}
-                      accept="image/*,.pdf,application/pdf"
-                      multiple={true}
-                      isUploading={isUploadingPhotos || isSuggestingFromPhoto}
-                      uploadProgress={photoUploadProgress}
-                      height={160}
-                    />
-                    {isSuggestingFromPhoto && (
-                      <div className="flex items-center gap-2 text-sm text-muted-foreground">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <Sparkles className="h-4 w-4 text-primary" />
-                        Analyzing photo with AI…
-                      </div>
-                    )}
-                  </div>
-
-                  <div>
-                    <Label htmlFor="category">Category</Label>
-                    <Select
-                      value={formData.category || ""}
-                      onValueChange={(value) => setFormData({ ...formData, category: value })}
-                    >
-                      <SelectTrigger data-testid="select-category">
-                        <SelectValue placeholder="Select category" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {assetCategories.map((cat) => (
-                          <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="condition" required>Condition</Label>
-                    <Select
-                      value={formData.condition || ""}
-                      onValueChange={(value) => setFormData({ ...formData, condition: value as any })}
-                    >
-                      <SelectTrigger data-testid="select-condition">
-                        <SelectValue placeholder="Select condition" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(conditionLabels).map(([value, label]) => (
-                          <SelectItem key={value} value={value}>{label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="cleanliness">Cleanliness</Label>
-                    <Select
-                      value={formData.cleanliness || ""}
-                      onValueChange={(value) => setFormData({ ...formData, cleanliness: value as any })}
-                    >
-                      <SelectTrigger data-testid="select-cleanliness">
-                        <SelectValue placeholder="Select cleanliness" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(cleanlinessLabels).map(([value, label]) => (
-                          <SelectItem key={value} value={value}>{label}</SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </div>
-
-                <div>
-                  <Label htmlFor="description">Description</Label>
-                  <Textarea
-                    id="description"
-                    value={formData.description || ""}
-                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                    placeholder="Detailed description of the asset..."
-                    rows={3}
-                    data-testid="textarea-description"
-                  />
-                </div>
-              </div>
-
-              {/* Location & Assignment */}
-              <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Location & Assignment</h3>
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="property">Property</Label>
-                    <Select
-                      value={formData.propertyId || ""}
-                      onValueChange={(value) => setFormData({ ...formData, propertyId: value, blockId: undefined })}
-                    >
-                      <SelectTrigger data-testid="select-property">
-                        <SelectValue placeholder="Select property" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {properties?.map((property) => (
-                          <SelectItem key={property.id} value={property.id}>
-                            {formatPropertyLocationLabel(property)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="block">Block</Label>
-                    <Select
-                      value={formData.blockId || ""}
-                      onValueChange={(value) => setFormData({ ...formData, blockId: value, propertyId: undefined })}
-                    >
-                      <SelectTrigger data-testid="select-block">
-                        <SelectValue placeholder="Select block" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {blocks?.map((block) => (
-                          <SelectItem key={block.id} value={block.id}>
-                            {formatBlockLocationLabel(block)}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div className="col-span-2">
-                    <Label htmlFor="location">Specific Location</Label>
-                    <Input
-                      id="location"
-                      value={formData.location || ""}
-                      onChange={(e) => setFormData({ ...formData, location: e.target.value })}
-                      placeholder="e.g., Unit 101 - Kitchen, Common Area - Lobby"
-                      data-testid="input-location"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Purchase & Financial Information */}
-              <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Purchase & Financial Information</h3>
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="datePurchased">Date Purchased</Label>
-                    <LocaleDateInput
-                      id="datePurchased"
-                      value={formData.datePurchased}
-                      onChange={(ymd) =>
-                        setFormData({
-                          ...formData,
-                          datePurchased: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                        })
-                      }
-                      data-testid="input-date-purchased"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="purchasePrice">Purchase Price ({locale.currencySymbol})</Label>
-                    <Input
-                      id="purchasePrice"
-                      type="number"
-                      step="0.01"
-                      value={formData.purchasePrice?.toString() || ""}
-                      onChange={(e) => setFormData({ ...formData, purchasePrice: e.target.value as any })}
-                      placeholder="0.00"
-                      data-testid="input-purchase-price"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="expectedLifespanYears">Expected Lifespan (years)</Label>
-                    <Input
-                      id="expectedLifespanYears"
-                      type="number"
-                      value={formData.expectedLifespanYears?.toString() || ""}
-                      onChange={(e) => setFormData({ ...formData, expectedLifespanYears: parseInt(e.target.value) as any })}
-                      placeholder="10"
-                      data-testid="input-lifespan"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="depreciationPerYear">Depreciation per Year ({locale.currencySymbol})</Label>
-                    <Input
-                      id="depreciationPerYear"
-                      type="number"
-                      step="0.01"
-                      value={formData.depreciationPerYear?.toString() || ""}
-                      placeholder="0.00"
-                      data-testid="input-depreciation"
-                      readOnly
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="currentValue">Current Value ({locale.currencySymbol})</Label>
-                    <Input
-                      id="currentValue"
-                      type="number"
-                      step="0.01"
-                      value={formData.currentValue?.toString() || ""}
-                      placeholder="0.00"
-                      data-testid="input-current-value"
-                      readOnly
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Supplier & Product Information */}
-              <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Supplier & Product Information</h3>
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="supplier">Supplier</Label>
-                    <Input
-                      id="supplier"
-                      value={formData.supplier || ""}
-                      onChange={(e) => setFormData({ ...formData, supplier: e.target.value })}
-                      placeholder="e.g., Home Depot, Lowe's"
-                      data-testid="input-supplier"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="supplierContact">Supplier Contact</Label>
-                    <Input
-                      id="supplierContact"
-                      value={formData.supplierContact || ""}
-                      onChange={(e) => setFormData({ ...formData, supplierContact: e.target.value })}
-                      placeholder="Phone or email"
-                      data-testid="input-supplier-contact"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="serialNumber">Serial Number</Label>
-                    <Input
-                      id="serialNumber"
-                      value={formData.serialNumber || ""}
-                      onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })}
-                      placeholder="SN-123456"
-                      data-testid="input-serial-number"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="modelNumber">Model Number</Label>
-                    <Input
-                      id="modelNumber"
-                      value={formData.modelNumber || ""}
-                      onChange={(e) => setFormData({ ...formData, modelNumber: e.target.value })}
-                      placeholder="Model-XYZ"
-                      data-testid="input-model-number"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="warrantyExpiryDate">Warranty Expiry Date</Label>
-                    <LocaleDateInput
-                      id="warrantyExpiryDate"
-                      value={formData.warrantyExpiryDate}
-                      onChange={(ymd) =>
-                        setFormData({
-                          ...formData,
-                          warrantyExpiryDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                        })
-                      }
-                      disablePast
-                      data-testid="input-warranty-expiry"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Maintenance Information */}
-              <div className="space-y-4">
-                <h3 className="font-semibold text-lg">Maintenance Information</h3>
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="lastMaintenanceDate">Last Maintenance Date</Label>
-                    <LocaleDateInput
-                      id="lastMaintenanceDate"
-                      value={formData.lastMaintenanceDate}
-                      onChange={(ymd) =>
-                        setFormData({
-                          ...formData,
-                          lastMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                        })
-                      }
-                      data-testid="input-last-maintenance"
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="nextMaintenanceDate">Next Maintenance Date</Label>
-                    <LocaleDateInput
-                      id="nextMaintenanceDate"
-                      value={formData.nextMaintenanceDate}
-                      onChange={(ymd) =>
-                        setFormData({
-                          ...formData,
-                          nextMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                        })
-                      }
-                      data-testid="input-next-maintenance"
-                    />
-                  </div>
-
-                  <div className="col-span-2">
-                    <Label htmlFor="maintenanceNotes">Maintenance Notes</Label>
-                    <Textarea
-                      id="maintenanceNotes"
-                      value={formData.maintenanceNotes || ""}
-                      onChange={(e) => setFormData({ ...formData, maintenanceNotes: e.target.value })}
-                      placeholder="Notes about maintenance history or requirements..."
-                      rows={3}
-                      data-testid="textarea-maintenance-notes"
-                    />
-                  </div>
-                </div>
-              </div>
-
-              <DialogFooter className={cn(dialogFooterSticky)}>
-                <Button type="button" variant="outline" onClick={handleCloseDialog}>
-                  Cancel
-                </Button>
-                <Button type="submit" disabled={saveMutation.isPending} data-testid="button-submit-asset">
-                  {editingAsset ? "Update Asset" : "Create Asset"}
-                </Button>
-              </DialogFooter>
-            </form>
-          </DialogContent>
-        </Dialog>
+          <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
+            <Button data-testid="button-add-asset">
+              <Plus className="w-4 h-4 mr-2" />
+              Add Asset
+            </Button>
+          </Link>
         }
       />
 
@@ -1179,20 +412,19 @@ export default function AssetInventory() {
           </SelectContent>
         </Select>
 
-        <Select value={filterPropertyBlock} onValueChange={setFilterPropertyBlock}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[14rem] h-8" data-testid="select-filter-property-block">
-            <SelectValue placeholder="All properties & blocks" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All properties & blocks</SelectItem>
-            {propertyBlockOptions.map((loc) => (
-              <SelectItem key={loc.id} value={loc.id}>
-                {loc.type === "property" ? <Home className="w-3 h-3 inline mr-1" /> : <Building2 className="w-3 h-3 inline mr-1" />}
-                {loc.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
+        <SearchableSelect
+          options={propertyBlockSelectOptions}
+          value={filterPropertyBlock === "all" ? "" : filterPropertyBlock}
+          allowNone
+          noneLabel="All properties & blocks"
+          placeholder="All properties & blocks"
+          searchPlaceholder="Search properties & blocks..."
+          emptyText="No locations found."
+          size="sm"
+          className="w-full sm:w-auto sm:min-w-0 sm:max-w-[16rem]"
+          onValueChange={(value) => setFilterPropertyBlock(value || "all")}
+          data-testid="select-filter-property-block"
+        />
 
         <Select value={filterSpecificLocation} onValueChange={setFilterSpecificLocation}>
           <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-specific-location">
@@ -1282,20 +514,16 @@ export default function AssetInventory() {
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">Property or block</label>
-                <Select value={filterPropertyBlock} onValueChange={setFilterPropertyBlock}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All properties & blocks" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All properties & blocks</SelectItem>
-                    {propertyBlockOptions.map((loc) => (
-                      <SelectItem key={loc.id} value={loc.id}>
-                        {loc.type === "property" ? <Home className="w-3 h-3 inline mr-1" /> : <Building2 className="w-3 h-3 inline mr-1" />}
-                        {loc.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <SearchableSelect
+                  options={propertyBlockSelectOptions}
+                  value={filterPropertyBlock === "all" ? "" : filterPropertyBlock}
+                  allowNone
+                  noneLabel="All properties & blocks"
+                  placeholder="All properties & blocks"
+                  searchPlaceholder="Search properties & blocks..."
+                  emptyText="No locations found."
+                  onValueChange={(value) => setFilterPropertyBlock(value || "all")}
+                />
               </div>
 
               <div className="space-y-2">
@@ -1348,10 +576,12 @@ export default function AssetInventory() {
                 : "Get started by adding your first asset"}
             </p>
             {!searchTerm && filterCategory === "all" && filterCondition === "all" && filterPropertyBlock === "all" && filterSpecificLocation === "all" && (
-              <Button onClick={() => handleOpenDialog()} data-testid="button-add-first-asset">
-                <Plus className="w-4 h-4 mr-2" />
-                Add Your First Asset
-              </Button>
+              <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
+                <Button data-testid="button-add-first-asset">
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Your First Asset
+                </Button>
+              </Link>
             )}
           </CardContent>
         </Card>
@@ -1382,14 +612,11 @@ export default function AssetInventory() {
                   </div>
 
                   <div className="flex gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => handleOpenDialog(asset)}
-                      data-testid={`button-edit-${asset.id}`}
-                    >
-                      <Edit2 className="w-4 h-4" />
-                    </Button>
+                    <Link href={`/asset-inventory/${asset.id}/edit`}>
+                      <Button size="icon" variant="ghost" data-testid={`button-edit-${asset.id}`}>
+                        <Edit2 className="w-4 h-4" />
+                      </Button>
+                    </Link>
                     <Button
                       size="icon"
                       variant="ghost"
