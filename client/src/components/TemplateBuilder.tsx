@@ -252,6 +252,9 @@ interface TemplateBuilderProps {
   ) => Promise<InspectionTemplate>;
   /** Hide org-only fields (categories, completion checklists). */
   hideOrgFields?: boolean;
+  /** dialog = modal (admin); page = full-page Settings create/edit */
+  variant?: "dialog" | "page";
+  backHref?: string;
 }
 
 type FieldDragState =
@@ -274,6 +277,8 @@ export function TemplateBuilder({
   onSave,
   persistFn,
   hideOrgFields = false,
+  variant = "dialog",
+  backHref,
 }: TemplateBuilderProps) {
   const { toast } = useToast();
   const [previewMode, setPreviewMode] = useState(false);
@@ -959,59 +964,38 @@ export function TemplateBuilder({
     }
   };
 
-  return (
-    <Dialog open={true} onOpenChange={onClose}>
-      <DialogContent
-        className="max-w-6xl h-[min(90vh,calc(100dvh-2rem))] p-0 gap-0 flex flex-col overflow-hidden"
-        onInteractOutside={(e) => {
-          const target = e.target as HTMLElement | null;
-          // Keep Google Places + portaled color/date popovers usable above this dialog
-          if (
-            target?.closest(".pac-container") ||
-            target?.closest("[data-radix-popper-content-wrapper]")
-          ) {
-            e.preventDefault();
-          }
-        }}
-        onPointerDownOutside={(e) => {
-          const target = e.target as HTMLElement | null;
-          if (
-            target?.closest(".pac-container") ||
-            target?.closest("[data-radix-popper-content-wrapper]")
-          ) {
-            e.preventDefault();
-          }
-        }}
+  const titleText = template || persistedTemplate ? "Edit Template" : "Create Template";
+  const headerActions = (
+    <div className="flex flex-wrap items-center gap-2">
+      <Button
+        variant="outline"
+        size="sm"
+        className="min-h-11"
+        onClick={() => setPreviewMode(!previewMode)}
+        data-testid="button-toggle-preview"
       >
-        <DialogHeader className="p-4 sm:p-6 pb-3 sm:pb-4 border-b shrink-0">
-          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pr-8">
-            <DialogTitle className="text-xl sm:text-2xl break-words min-w-0">
-              {template ? "Edit Template" : "Create Template"}
-            </DialogTitle>
-            <div className="flex flex-wrap items-center gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                className="min-h-11"
-                onClick={() => setPreviewMode(!previewMode)}
-                data-testid="button-toggle-preview"
-              >
-                {previewMode ? <Code className="w-4 h-4 mr-2 shrink-0" /> : <Eye className="w-4 h-4 mr-2 shrink-0" />}
-                {previewMode ? "Edit" : "Preview"}
-              </Button>
-              <Button
-                className="min-h-11"
-                onClick={handleSave}
-                disabled={saveMutation.isPending}
-                data-testid="button-save-template"
-              >
-                <Save className="w-4 h-4 mr-2 shrink-0" />
-                {saveMutation.isPending ? "Saving..." : "Save Template"}
-              </Button>
-            </div>
-          </div>
-        </DialogHeader>
+        {previewMode ? <Code className="w-4 h-4 mr-2 shrink-0" /> : <Eye className="w-4 h-4 mr-2 shrink-0" />}
+        {previewMode ? "Edit" : "Preview"}
+      </Button>
+      <Button
+        className="min-h-11"
+        onClick={handleSave}
+        disabled={saveMutation.isPending}
+        data-testid="button-save-template"
+      >
+        <Save className="w-4 h-4 mr-2 shrink-0" />
+        {saveMutation.isPending ? "Saving..." : "Save Template"}
+      </Button>
+      {variant === "page" ? (
+        <Button variant="outline" size="sm" className="min-h-11" onClick={onClose}>
+          <X className="w-4 h-4 mr-2 shrink-0" />
+          Close
+        </Button>
+      ) : null}
+    </div>
+  );
 
+  const builderBody = (
         <div ref={builderScrollRef} className="flex-1 overflow-auto p-4 sm:p-6 min-w-0">
           {previewMode ? (
             <div className="space-y-6 max-w-3xl mx-auto">
@@ -2607,6 +2591,59 @@ export function TemplateBuilder({
             </div>
           )}
         </div>
+  );
+
+  if (variant === "page") {
+    return (
+      <div
+        className="container mx-auto min-w-0 flex flex-col gap-0 rounded-lg border border-border/80 bg-card shadow-sm overflow-hidden min-h-[min(90vh,calc(100dvh-6rem))]"
+        data-testid="template-builder-page"
+      >
+        <div className="p-4 sm:p-6 pb-3 sm:pb-4 border-b shrink-0">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+            <h1 className="text-xl sm:text-2xl font-semibold tracking-tight break-words min-w-0">
+              {titleText}
+            </h1>
+            {headerActions}
+          </div>
+        </div>
+        {builderBody}
+      </div>
+    );
+  }
+
+  return (
+    <Dialog open={true} onOpenChange={onClose}>
+      <DialogContent
+        className="max-w-6xl h-[min(90vh,calc(100dvh-2rem))] p-0 gap-0 flex flex-col overflow-hidden"
+        onInteractOutside={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest(".pac-container") ||
+            target?.closest("[data-radix-popper-content-wrapper]")
+          ) {
+            e.preventDefault();
+          }
+        }}
+        onPointerDownOutside={(e) => {
+          const target = e.target as HTMLElement | null;
+          if (
+            target?.closest(".pac-container") ||
+            target?.closest("[data-radix-popper-content-wrapper]")
+          ) {
+            e.preventDefault();
+          }
+        }}
+      >
+        <DialogHeader className="p-4 sm:p-6 pb-3 sm:pb-4 border-b shrink-0">
+          <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between pr-8">
+            <DialogTitle className="text-xl sm:text-2xl break-words min-w-0">
+              {titleText}
+            </DialogTitle>
+            {headerActions}
+          </div>
+        </DialogHeader>
+        {builderBody}
       </DialogContent>
     </Dialog>
   );

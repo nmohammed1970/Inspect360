@@ -218,7 +218,12 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/community-moderation", shell: "staff" },
   { pattern: "/disputes", shell: "staff" },
   { pattern: "/marketplace", shell: "staff" },
+  { pattern: "/inspection-templates/new", shell: "staff" },
+  { pattern: "/inspection-templates/:id/edit", shell: "staff" },
   { pattern: "/inspection-templates", shell: "staff" },
+  { pattern: "/completion-checklists/new", shell: "staff" },
+  { pattern: "/completion-checklists/:id/edit", shell: "staff" },
+  { pattern: "/completion-checklists", shell: "staff" },
   { pattern: "/my-feedback", shell: "staff" },
   { pattern: "/dashboard", shell: "staff" },
 ];
@@ -433,6 +438,29 @@ function buildStaffHierarchy(
   if (params.feedbackId) {
     crumbs.push({ label: "Feedback", href: "/feedback" });
     crumbs.push({ label: meta.feedbackLabel || "Case", current: true });
+    return finalizeCurrent(crumbs);
+  }
+
+  // Template / checklist form pages — no intermediate detail route
+  if (path === "/inspection-templates/new" || path.match(/^\/inspection-templates\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({ label: "Inspection templates", href: "/settings?tab=templates" });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+  if (path === "/completion-checklists/new" || path.match(/^\/completion-checklists\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({
+      label: "Completion checklists",
+      href: "/settings?tab=completion-checklists",
+    });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
     return finalizeCurrent(crumbs);
   }
 

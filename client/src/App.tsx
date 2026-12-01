@@ -66,6 +66,8 @@ import TenantFormPage from "@/pages/TenantFormPage";
 import ComplianceFormPage from "@/pages/ComplianceFormPage";
 import CommunityDiscussionFormPage from "@/pages/CommunityDiscussionFormPage";
 import InspectionTemplates from "@/pages/InspectionTemplates";
+import TemplateFormPage from "@/pages/TemplateFormPage";
+import CompletionChecklistFormPage from "@/pages/CompletionChecklistFormPage";
 import InspectionCapture from "@/pages/InspectionCapture";
 import InspectionReview from "@/pages/InspectionReview";
 import InspectionReport from "@/pages/InspectionReport";
@@ -1038,9 +1040,13 @@ function AppContent() {
                 <Route path="/asset-inventory/new" component={AssetInventoryFormPage} />
                 <Route path="/asset-inventory/:id/edit" component={AssetInventoryFormPage} />
                 <Route path="/asset-inventory" component={AssetInventory} />
+                <Route path="/inspection-templates/new" component={TemplateFormPage} />
+                <Route path="/inspection-templates/:id/edit" component={TemplateFormPage} />
                 <Route path="/inspection-templates">
                   {(params) => <InspectionTemplates />}
                 </Route>
+                <Route path="/completion-checklists/new" component={CompletionChecklistFormPage} />
+                <Route path="/completion-checklists/:id/edit" component={CompletionChecklistFormPage} />
                 <Route path="/completion-checklists">
                   {() => <FieldRoleRedirect to="/settings?tab=completion-checklists" />}
                 </Route>

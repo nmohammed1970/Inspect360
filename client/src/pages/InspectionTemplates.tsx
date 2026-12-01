@@ -1,5 +1,6 @@
 import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
+import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -17,7 +18,6 @@ import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { insertInspectionTemplateSchema, insertTemplateCategorySchema, type InspectionTemplate, type TemplateCategory } from "@shared/schema";
 import { z } from "zod";
-import { TemplateBuilder } from "../components/TemplateBuilder";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
@@ -43,9 +43,8 @@ interface InspectionTemplatesProps {
 
 export default function InspectionTemplates({ embedded = false }: InspectionTemplatesProps) {
   const { toast } = useToast();
+  const [, navigate] = useLocation();
   const [selectedTemplate, setSelectedTemplate] = useState<InspectionTemplate | null>(null);
-  const [isBuilderOpen, setIsBuilderOpen] = useState(false);
-  const [editingTemplate, setEditingTemplate] = useState<InspectionTemplate | null>(null);
   const [isCategoryDialogOpen, setIsCategoryDialogOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState<string>("");
   const [filterCategory, setFilterCategory] = useState<string>("all");
@@ -224,25 +223,11 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
   });
 
   const handleCreateTemplate = () => {
-    setEditingTemplate(null);
-    setIsBuilderOpen(true);
+    navigate("/inspection-templates/new");
   };
 
   const handleEditTemplate = (template: InspectionTemplate) => {
-    setEditingTemplate(template);
-    setIsBuilderOpen(true);
-  };
-
-  const handleCloseBuilder = () => {
-    setIsBuilderOpen(false);
-    setEditingTemplate(null);
-  };
-
-  const handleBuilderSave = (saved?: InspectionTemplate) => {
-    // Keep builder open after save; refresh editing template so further saves are updates.
-    if (saved) {
-      setEditingTemplate(saved);
-    }
+    navigate(`/inspection-templates/${template.id}/edit`);
   };
 
   const clearAllFilters = () => {
@@ -540,16 +525,6 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
           })
         )}
       </div>
-
-      {/* Template Builder Dialog */}
-      {isBuilderOpen && (
-        <TemplateBuilder
-          template={editingTemplate}
-          categories={categories || []}
-          onClose={handleCloseBuilder}
-          onSave={handleBuilderSave}
-        />
-      )}
 
       {/* Category Dialog */}
       <Dialog open={isCategoryDialogOpen} onOpenChange={setIsCategoryDialogOpen}>
