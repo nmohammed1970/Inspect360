@@ -309,8 +309,8 @@ export default function AssetInventoryFormPage() {
           }
           photoUrl = extractFileUrlFromUploadResponse(
             {
-              response: {
-                body: responseBody,
+            response: {
+              body: responseBody,
                 url: uploadResponse.headers.get("Location") || undefined,
               },
               meta: { originalUploadURL: uploadURL },
@@ -328,8 +328,8 @@ export default function AssetInventoryFormPage() {
           const normalizedPhotoUrl = normalizePhotoUrl(photoUrl) || photoUrl;
           try {
             const absolute = normalizedPhotoUrl.startsWith("http")
-              ? normalizedPhotoUrl
-              : `${window.location.origin}${normalizedPhotoUrl.startsWith("/") ? "" : "/"}${normalizedPhotoUrl}`;
+                ? normalizedPhotoUrl
+                : `${window.location.origin}${normalizedPhotoUrl.startsWith("/") ? "" : "/"}${normalizedPhotoUrl}`;
             await fetch("/api/objects/set-acl", {
               method: "PUT",
               credentials: "include",
@@ -407,7 +407,7 @@ export default function AssetInventoryFormPage() {
       photos: uploadedPhotos.length > 0 ? uploadedPhotos : formData.photos || [],
       documents: formData.documents || [],
     } as any);
-  };
+    };
 
   const renderDocumentCard = (url: string) => {
     const resolvedUrl = normalizePhotoUrl(url) || url;
@@ -438,16 +438,16 @@ export default function AssetInventoryFormPage() {
     <>
       <form onSubmit={handleSubmit}>
         <FormPageLayout
-          icon={Package}
+        icon={Package}
           title={assetId ? "Edit Asset" : "Add New Asset"}
-          description={
+        description={
             assetId
               ? "Update asset information and photos"
               : "Add an asset and its details to your inventory"
           }
           backHref={backHref}
           backLabel="Back to Asset Inventory"
-          actions={
+        actions={
             <>
               <Button type="button" variant="outline" onClick={() => requestLeave(backHref)}>
                 Cancel
@@ -459,88 +459,88 @@ export default function AssetInventoryFormPage() {
           }
         >
           <FormSection title="Basic Information">
-            <div className={formGrid2}>
-              <div className="col-span-2">
+                <div className={formGrid2}>
+                  <div className="col-span-2">
                 <Label htmlFor="name" required>
                   Asset Name
                 </Label>
-                <Input
-                  id="name"
-                  value={formData.name || ""}
-                  onChange={(e) => setFormData({ ...formData, name: e.target.value })}
+                    <Input
+                      id="name"
+                      value={formData.name || ""}
+                      onChange={(e) => setFormData({ ...formData, name: e.target.value })}
                   placeholder="Enter asset name"
-                  required
-                  data-testid="input-asset-name"
-                />
-              </div>
-              <div>
-                <Label htmlFor="category">Category</Label>
-                <Select
-                  value={formData.category || ""}
-                  onValueChange={(value) => setFormData({ ...formData, category: value })}
-                >
-                  <SelectTrigger data-testid="select-category">
-                    <SelectValue placeholder="Select category" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {assetCategories.map((cat) => (
+                      required
+                      data-testid="input-asset-name"
+                    />
+                  </div>
+                  <div>
+                    <Label htmlFor="category">Category</Label>
+                    <Select
+                      value={formData.category || ""}
+                      onValueChange={(value) => setFormData({ ...formData, category: value })}
+                    >
+                      <SelectTrigger data-testid="select-category">
+                        <SelectValue placeholder="Select category" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {assetCategories.map((cat) => (
                       <SelectItem key={cat} value={cat}>
                         {cat}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
                 <Label htmlFor="condition" required>
                   Condition
                 </Label>
-                <Select
-                  value={formData.condition || ""}
-                  onValueChange={(value) => setFormData({ ...formData, condition: value as any })}
-                >
-                  <SelectTrigger data-testid="select-condition">
-                    <SelectValue placeholder="Select condition" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(conditionLabels).map(([value, label]) => (
+                    <Select
+                      value={formData.condition || ""}
+                      onValueChange={(value) => setFormData({ ...formData, condition: value as any })}
+                    >
+                      <SelectTrigger data-testid="select-condition">
+                        <SelectValue placeholder="Select condition" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(conditionLabels).map(([value, label]) => (
                       <SelectItem key={value} value={value}>
                         {label}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-              <div>
-                <Label htmlFor="cleanliness">Cleanliness</Label>
-                <Select
-                  value={formData.cleanliness || ""}
-                  onValueChange={(value) => setFormData({ ...formData, cleanliness: value as any })}
-                >
-                  <SelectTrigger data-testid="select-cleanliness">
-                    <SelectValue placeholder="Select cleanliness" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {Object.entries(cleanlinessLabels).map(([value, label]) => (
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div>
+                    <Label htmlFor="cleanliness">Cleanliness</Label>
+                    <Select
+                      value={formData.cleanliness || ""}
+                      onValueChange={(value) => setFormData({ ...formData, cleanliness: value as any })}
+                    >
+                      <SelectTrigger data-testid="select-cleanliness">
+                        <SelectValue placeholder="Select cleanliness" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {Object.entries(cleanlinessLabels).map(([value, label]) => (
                       <SelectItem key={value} value={value}>
                         {label}
                       </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
               <div className="col-span-2">
-                <Label htmlFor="description">Description</Label>
-                <Textarea
-                  id="description"
-                  value={formData.description || ""}
-                  onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                  placeholder="Detailed description of the asset..."
-                  rows={3}
-                  data-testid="textarea-description"
-                />
+                  <Label htmlFor="description">Description</Label>
+                  <Textarea
+                    id="description"
+                    value={formData.description || ""}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    placeholder="Detailed description of the asset..."
+                    rows={3}
+                    data-testid="textarea-description"
+                  />
+                </div>
               </div>
-            </div>
           </FormSection>
 
           <FormSection
@@ -581,7 +581,7 @@ export default function AssetInventoryFormPage() {
                     </Button>
                   </div>
                 ))}
-              </div>
+                  </div>
             )}
             <ModernFilePickerInline
               onFilesSelected={(files) =>
@@ -605,7 +605,7 @@ export default function AssetInventoryFormPage() {
 
           <FormSection title="Location & Assignment">
             <div className={formGrid2}>
-              <div>
+                  <div>
                 <Label>Property</Label>
                 <PropertySelect
                   properties={properties}
@@ -620,183 +620,183 @@ export default function AssetInventoryFormPage() {
                 <Label>Block</Label>
                 <BlockSelect
                   blocks={blocks}
-                  value={formData.blockId || ""}
+                      value={formData.blockId || ""}
                   onValueChange={(value) =>
                     setFormData({ ...formData, blockId: value, propertyId: undefined })
                   }
                   data-testid="select-block"
                 />
-              </div>
-              <div className="col-span-2">
-                <Label htmlFor="location">Specific Location</Label>
-                <Input
-                  id="location"
-                  value={formData.location || ""}
-                  onChange={(e) => setFormData({ ...formData, location: e.target.value })}
+                  </div>
+                  <div className="col-span-2">
+                    <Label htmlFor="location">Specific Location</Label>
+                    <Input
+                      id="location"
+                      value={formData.location || ""}
+                      onChange={(e) => setFormData({ ...formData, location: e.target.value })}
                   placeholder="e.g., Unit 101 - Kitchen"
-                  data-testid="input-location"
-                />
-              </div>
-            </div>
+                      data-testid="input-location"
+                    />
+                  </div>
+                </div>
           </FormSection>
 
           <FormSection title="Purchase & Financial Information">
-            <div className={formGrid2}>
-              <div>
+                <div className={formGrid2}>
+                  <div>
                 <Label>Date Purchased</Label>
-                <LocaleDateInput
-                  id="datePurchased"
-                  value={formData.datePurchased}
-                  onChange={(ymd) =>
-                    setFormData({
-                      ...formData,
-                      datePurchased: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                    })
-                  }
-                  data-testid="input-date-purchased"
-                />
-              </div>
-              <div>
+                    <LocaleDateInput
+                      id="datePurchased"
+                      value={formData.datePurchased}
+                      onChange={(ymd) =>
+                        setFormData({
+                          ...formData,
+                          datePurchased: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
+                        })
+                      }
+                      data-testid="input-date-purchased"
+                    />
+                  </div>
+                  <div>
                 <Label>Purchase Price ({locale.currencySymbol})</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={formData.purchasePrice?.toString() || ""}
-                  onChange={(e) => setFormData({ ...formData, purchasePrice: e.target.value as any })}
-                  placeholder="0.00"
-                  data-testid="input-purchase-price"
-                />
-              </div>
-              <div>
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={formData.purchasePrice?.toString() || ""}
+                      onChange={(e) => setFormData({ ...formData, purchasePrice: e.target.value as any })}
+                      placeholder="0.00"
+                      data-testid="input-purchase-price"
+                    />
+                  </div>
+                  <div>
                 <Label>Expected Lifespan (years)</Label>
-                <Input
-                  type="number"
-                  value={formData.expectedLifespanYears?.toString() || ""}
+                    <Input
+                      type="number"
+                      value={formData.expectedLifespanYears?.toString() || ""}
                   onChange={(e) =>
                     setFormData({ ...formData, expectedLifespanYears: parseInt(e.target.value) as any })
                   }
-                  placeholder="10"
-                  data-testid="input-lifespan"
-                />
-              </div>
-              <div>
+                      placeholder="10"
+                      data-testid="input-lifespan"
+                    />
+                  </div>
+                  <div>
                 <Label>Depreciation per Year ({locale.currencySymbol})</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={formData.depreciationPerYear?.toString() || ""}
-                  readOnly
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={formData.depreciationPerYear?.toString() || ""}
+                      readOnly
                   data-testid="input-depreciation"
-                />
-              </div>
-              <div>
+                    />
+                  </div>
+                  <div>
                 <Label>Current Value ({locale.currencySymbol})</Label>
-                <Input
-                  type="number"
-                  step="0.01"
-                  value={formData.currentValue?.toString() || ""}
-                  readOnly
+                    <Input
+                      type="number"
+                      step="0.01"
+                      value={formData.currentValue?.toString() || ""}
+                      readOnly
                   data-testid="input-current-value"
-                />
-              </div>
-            </div>
+                    />
+                  </div>
+                </div>
           </FormSection>
 
           <FormSection title="Supplier & Product Information">
-            <div className={formGrid2}>
-              <div>
+                <div className={formGrid2}>
+                  <div>
                 <Label>Supplier</Label>
-                <Input
-                  value={formData.supplier || ""}
-                  onChange={(e) => setFormData({ ...formData, supplier: e.target.value })}
-                  data-testid="input-supplier"
-                />
-              </div>
-              <div>
+                    <Input
+                      value={formData.supplier || ""}
+                      onChange={(e) => setFormData({ ...formData, supplier: e.target.value })}
+                      data-testid="input-supplier"
+                    />
+                  </div>
+                  <div>
                 <Label>Supplier Contact</Label>
-                <Input
-                  value={formData.supplierContact || ""}
-                  onChange={(e) => setFormData({ ...formData, supplierContact: e.target.value })}
-                  data-testid="input-supplier-contact"
-                />
-              </div>
-              <div>
+                    <Input
+                      value={formData.supplierContact || ""}
+                      onChange={(e) => setFormData({ ...formData, supplierContact: e.target.value })}
+                      data-testid="input-supplier-contact"
+                    />
+                  </div>
+                  <div>
                 <Label>Serial Number</Label>
-                <Input
-                  value={formData.serialNumber || ""}
-                  onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })}
-                  data-testid="input-serial-number"
-                />
-              </div>
-              <div>
+                    <Input
+                      value={formData.serialNumber || ""}
+                      onChange={(e) => setFormData({ ...formData, serialNumber: e.target.value })}
+                      data-testid="input-serial-number"
+                    />
+                  </div>
+                  <div>
                 <Label>Model Number</Label>
-                <Input
-                  value={formData.modelNumber || ""}
-                  onChange={(e) => setFormData({ ...formData, modelNumber: e.target.value })}
-                  data-testid="input-model-number"
-                />
-              </div>
-              <div>
+                    <Input
+                      value={formData.modelNumber || ""}
+                      onChange={(e) => setFormData({ ...formData, modelNumber: e.target.value })}
+                      data-testid="input-model-number"
+                    />
+                  </div>
+                  <div>
                 <Label>Warranty Expiry Date</Label>
-                <LocaleDateInput
-                  id="warrantyExpiryDate"
-                  value={formData.warrantyExpiryDate}
-                  onChange={(ymd) =>
-                    setFormData({
-                      ...formData,
-                      warrantyExpiryDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                    })
-                  }
-                  disablePast
-                  data-testid="input-warranty-expiry"
-                />
-              </div>
-            </div>
+                    <LocaleDateInput
+                      id="warrantyExpiryDate"
+                      value={formData.warrantyExpiryDate}
+                      onChange={(ymd) =>
+                        setFormData({
+                          ...formData,
+                          warrantyExpiryDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
+                        })
+                      }
+                      disablePast
+                      data-testid="input-warranty-expiry"
+                    />
+                  </div>
+                </div>
           </FormSection>
 
           <FormSection title="Maintenance Information">
-            <div className={formGrid2}>
-              <div>
+                <div className={formGrid2}>
+                  <div>
                 <Label>Last Maintenance Date</Label>
-                <LocaleDateInput
-                  id="lastMaintenanceDate"
-                  value={formData.lastMaintenanceDate}
-                  onChange={(ymd) =>
-                    setFormData({
-                      ...formData,
-                      lastMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                    })
-                  }
-                  data-testid="input-last-maintenance"
-                />
-              </div>
-              <div>
+                    <LocaleDateInput
+                      id="lastMaintenanceDate"
+                      value={formData.lastMaintenanceDate}
+                      onChange={(ymd) =>
+                        setFormData({
+                          ...formData,
+                          lastMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
+                        })
+                      }
+                      data-testid="input-last-maintenance"
+                    />
+                  </div>
+                  <div>
                 <Label>Next Maintenance Date</Label>
-                <LocaleDateInput
-                  id="nextMaintenanceDate"
-                  value={formData.nextMaintenanceDate}
-                  onChange={(ymd) =>
-                    setFormData({
-                      ...formData,
-                      nextMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
-                    })
-                  }
-                  data-testid="input-next-maintenance"
-                />
-              </div>
-              <div className="col-span-2">
+                    <LocaleDateInput
+                      id="nextMaintenanceDate"
+                      value={formData.nextMaintenanceDate}
+                      onChange={(ymd) =>
+                        setFormData({
+                          ...formData,
+                          nextMaintenanceDate: ymd ? (new Date(`${ymd}T12:00:00`) as any) : undefined,
+                        })
+                      }
+                      data-testid="input-next-maintenance"
+                    />
+                  </div>
+                  <div className="col-span-2">
                 <Label>Maintenance Notes</Label>
-                <Textarea
-                  value={formData.maintenanceNotes || ""}
-                  onChange={(e) => setFormData({ ...formData, maintenanceNotes: e.target.value })}
-                  rows={3}
-                  data-testid="textarea-maintenance-notes"
-                />
-              </div>
-            </div>
+                    <Textarea
+                      value={formData.maintenanceNotes || ""}
+                      onChange={(e) => setFormData({ ...formData, maintenanceNotes: e.target.value })}
+                      rows={3}
+                      data-testid="textarea-maintenance-notes"
+                    />
+                  </div>
+                </div>
           </FormSection>
         </FormPageLayout>
-      </form>
+            </form>
 
       <UnsavedChangesDialog
         open={leaveOpen}

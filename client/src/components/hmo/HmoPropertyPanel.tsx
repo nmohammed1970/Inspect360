@@ -365,6 +365,7 @@ type PropertyMaintenanceLog = {
   status: string;
   createdAt: string;
   category?: string;
+  source?: string;
   description?: string;
   reportedByName?: string;
   assignedToName?: string;
@@ -401,6 +402,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
   >([]);
   const [verifiedRoomsOpen, setVerifiedRoomsOpen] = useState(true);
   const [licenceAlertsExpanded, setLicenceAlertsExpanded] = useState(false);
+  const [maintenanceAlertsExpanded, setMaintenanceAlertsExpanded] = useState(false);
   const [forceClose, setForceClose] = useState<{
     id: string;
     message: string;
@@ -420,7 +422,9 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
     enabled: !!propertyId,
   });
 
-  const { data: maintenanceLogs = [] } = useQuery<PropertyMaintenanceLog[]>({
+  const { data: maintenanceLogs = [], isLoading: maintenanceLoading } = useQuery<
+    PropertyMaintenanceLog[]
+  >({
     queryKey: ["/api/properties", propertyId, "maintenance"],
     queryFn: async () => {
       const res = await fetch(`/api/properties/${propertyId}/maintenance`, {
@@ -847,10 +851,16 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
   const hmoInspectionIds = new Set(inspections.map((i) => i.id));
   const hasHmoInspection = inspections.length > 0;
   // HMO issues: assessment hmo_finding source OR maintenance linked to an HMO inspection
-  const isHmoFindingAlert = (m: PropertyMaintenanceLog) =>
-    m.category === "hmo_finding" ||
-    (!!m.inspectionId && hmoInspectionIds.has(String(m.inspectionId)));
+  const isHmoFindingAlert = (m: PropertyMaintenanceLog) => {
+    const source = String(m.source || m.category || "").toLowerCase();
+    return (
+      source === "hmo_finding" ||
+      (!!m.inspectionId && hmoInspectionIds.has(String(m.inspectionId)))
+    );
+  };
   const inspectionFindings = openMaintenance.filter(isHmoFindingAlert);
+  // Maintenance alerts never include HMO findings
+  const generalMaintenanceAlerts = openMaintenance.filter((m) => !isHmoFindingAlert(m));
   const urgentFindings = inspectionFindings.filter(
     (m) => priorityTone(m.priority) === "urgent",
   ).length;
@@ -1361,6 +1371,110 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             </section>
           )}
 
+          {/* Maintenance alerts — non-HMO open maintenance only */}
+          <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+            <button
+              type="button"
+              className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left hover:bg-slate-50/80 transition-colors"
+              onClick={() => setMaintenanceAlertsExpanded((v) => !v)}
+              aria-expanded={maintenanceAlertsExpanded}
+            >
+              <div className="flex items-center gap-2 min-w-0">
+                {maintenanceAlertsExpanded ? (
+                  <ChevronDown className="h-4 w-4 text-[#5B6470] shrink-0" />
+                ) : (
+                  <ChevronRight className="h-4 w-4 text-[#5B6470] shrink-0" />
+                )}
+                <h3 className="font-semibold text-slate-900">Maintenance alerts</h3>
+                {generalMaintenanceAlerts.length > 0 && (
+                  <Badge className={cn("font-medium px-2 py-0.5", softStatusPillClass("warn"))}>
+                    {generalMaintenanceAlerts.length} open
+                  </Badge>
+                )}
+              </div>
+              <Link
+                href={`/maintenance?propertyId=${propertyId}`}
+                className="text-sm text-teal-700 hover:underline shrink-0"
+                onClick={(e) => e.stopPropagation()}
+              >
+                View all →
+              </Link>
+            </button>
+            {maintenanceAlertsExpanded && (
+              <div className="divide-y border-t border-slate-100 max-h-[18rem] overflow-y-auto">
+                {maintenanceLoading ? (
+                  <p className="px-6 py-6 text-sm font-normal text-[#5B6470]">
+                    Loading maintenance logs…
+                  </p>
+                ) : generalMaintenanceAlerts.length === 0 ? (
+                  <p className="px-6 py-6 text-sm font-normal text-[#5B6470]">
+                    No open maintenance items for this property.
+                  </p>
+                ) : (
+                  generalMaintenanceAlerts.slice(0, 8).map((m) => {
+                    const tone = priorityTone(m.priority);
+                    return (
+                      <div
+                        key={m.id}
+                        className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between px-6 py-3.5"
+                      >
+                        <div className="flex gap-3 min-w-0">
+                          <div
+                            className={cn(
+                              "w-1 rounded-full shrink-0 self-stretch min-h-[2.5rem]",
+                              tone === "urgent" && "bg-rose-400",
+                              tone === "medium" && "bg-amber-300",
+                              tone === "low" && "bg-slate-200",
+                            )}
+                          />
+                          <div className="min-w-0 space-y-0.5">
+                            <p className="font-medium text-slate-900 text-sm">
+                              {displayMaintenanceTitle(m.title)}
+                            </p>
+                            <p className="text-sm font-normal text-[#5B6470] truncate">
+                              {[
+                                m.category,
+                                formatShortDate(m.createdAt),
+                                m.assignedToName
+                                  ? `Assigned to ${m.assignedToName}`
+                                  : m.reportedByName
+                                    ? `Reported by ${m.reportedByName}`
+                                    : null,
+                              ]
+                                .filter(Boolean)
+                                .join(" · ")}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex items-center justify-between sm:justify-end gap-3 pl-4 sm:pl-0">
+                          <Badge
+                            className={cn(
+                              "font-medium capitalize px-2 py-0.5",
+                              softStatusPillClass(
+                                tone === "urgent" ? "danger" : tone === "medium" ? "warn" : "neutral",
+                              ),
+                            )}
+                          >
+                            {tone === "urgent"
+                              ? "Urgent"
+                              : tone === "medium"
+                                ? "Medium"
+                                : m.priority || "Open"}
+                          </Badge>
+                          <Link
+                            href={`/maintenance/${m.id}`}
+                            className="text-sm text-teal-700 hover:underline whitespace-nowrap"
+                          >
+                            View →
+                          </Link>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+          </section>
         </div>
 
         {/* Right column */}

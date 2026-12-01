@@ -106,6 +106,16 @@ export function isResourceId(segment: string): boolean {
   return /^[0-9a-f-]{8,}$/i.test(segment);
 }
 
+/** Top-level resources that have a real detail page at `/:resource/:id`. */
+const RESOURCES_WITH_DETAIL_PAGE = new Set([
+  "properties",
+  "blocks",
+  "inspections",
+  "maintenance",
+  "comparisons",
+  "feedback",
+]);
+
 /**
  * Route patterns ordered most-specific first.
  * `:param` captures a path segment.
@@ -218,7 +228,12 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/community-moderation", shell: "staff" },
   { pattern: "/disputes", shell: "staff" },
   { pattern: "/marketplace", shell: "staff" },
+  { pattern: "/inspection-templates/new", shell: "staff" },
+  { pattern: "/inspection-templates/:id/edit", shell: "staff" },
   { pattern: "/inspection-templates", shell: "staff" },
+  { pattern: "/completion-checklists/new", shell: "staff" },
+  { pattern: "/completion-checklists/:id/edit", shell: "staff" },
+  { pattern: "/completion-checklists", shell: "staff" },
   { pattern: "/my-feedback", shell: "staff" },
   { pattern: "/dashboard", shell: "staff" },
 ];
@@ -436,9 +451,61 @@ function buildStaffHierarchy(
     return finalizeCurrent(crumbs);
   }
 
+  // Template / checklist form pages — no intermediate detail route
+  if (path === "/inspection-templates/new" || path.match(/^\/inspection-templates\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({ label: "Inspection templates", href: "/settings?tab=templates" });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+  if (path === "/completion-checklists/new" || path.match(/^\/completion-checklists\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({
+      label: "Completion checklists",
+      href: "/settings?tab=completion-checklists",
+    });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+
+  // Form-only resources (list + new/edit, no /:id detail page)
+  const formOnlyEdit = path.match(
+    /^\/(compliance|contacts|team|asset-inventory|community-moderation)\/(?:new|[^/]+\/edit)$/,
+  );
+  if (formOnlyEdit) {
+    const resource = formOnlyEdit[1];
+    crumbs.push({
+      label: segmentLabel(resource),
+      href: `/${resource}`,
+    });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+
   // Generic path walk for static staff routes
   const parts = path.split("/").filter(Boolean);
   parts.forEach((seg, i) => {
+    const next = parts[i + 1];
+    const prev = parts[i - 1];
+    // Skip phantom "Details" crumb for /:resource/:id/edit when that resource
+    // has no real detail page (avoids Back/breadcrumb 404s).
+    if (
+      isResourceId(seg) &&
+      next === "edit" &&
+      prev &&
+      !RESOURCES_WITH_DETAIL_PAGE.has(prev)
+    ) {
+      return;
+    }
     const href = "/" + parts.slice(0, i + 1).join("/");
     const isLast = i === parts.length - 1;
     crumbs.push({
