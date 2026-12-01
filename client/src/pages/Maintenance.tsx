@@ -88,7 +88,7 @@ import type { MaintenanceRequest, Property, User } from "@shared/schema";
 import { z } from "zod";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
-import { extractFileUrlFromUploadResponse, cn } from "@/lib/utils";
+import { extractFileUrlFromUploadResponse, cn, sortByName } from "@/lib/utils";
 import { useModules } from "@/hooks/use-modules";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkOrderCompleteDialog } from "@/components/WorkOrderCompleteDialog";
@@ -1237,7 +1237,7 @@ export default function Maintenance() {
                                 </SelectTrigger>
                               </FormControl>
                               <SelectContent>
-                                {properties.map((property) => (
+                                {sortByName(properties).map((property) => (
                                   <SelectItem key={property.id} value={property.id}>{property.name}</SelectItem>
                                 ))}
                               </SelectContent>
@@ -1414,7 +1414,7 @@ export default function Maintenance() {
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="none">None</SelectItem>
-                            {blocks.map((block) => (
+                            {sortByName(blocks).map((block) => (
                               <SelectItem key={block.id} value={block.id}>
                                 {block.name}
                               </SelectItem>

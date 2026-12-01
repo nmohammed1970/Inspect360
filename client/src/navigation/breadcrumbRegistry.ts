@@ -631,5 +631,8 @@ export function resourceKeyFromPath(pathname: string): string | null {
   if (p.comparisonId) return `comparison:${p.comparisonId}`;
   if (p.tenantId) return `tenant:${p.tenantId}`;
   if (p.feedbackId) return `feedback:${p.feedbackId}`;
+  // Form-only compliance routes — enable returnTo from property/block pages
+  if (matched.pattern === "/compliance/:id/edit" && p.id) return `compliance:${p.id}`;
+  if (matched.pattern === "/compliance/new") return "compliance:new";
   return null;
 }

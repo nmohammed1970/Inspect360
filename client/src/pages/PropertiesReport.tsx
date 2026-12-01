@@ -40,7 +40,7 @@ import { apiRequest } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
 import { occupancyBadgeVariant } from "@shared/inspectionLabels";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
@@ -279,7 +279,7 @@ export default function PropertiesReport() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Blocks</SelectItem>
-                  {blocks.map((block) => (
+                  {sortByName(blocks).map((block) => (
                     <SelectItem key={block.id} value={block.id}>
                       {block.name}
                     </SelectItem>
@@ -339,7 +339,7 @@ export default function PropertiesReport() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Blocks</SelectItem>
-                    {blocks.map((block) => (
+                    {sortByName(blocks).map((block) => (
                       <SelectItem key={block.id} value={block.id}>
                         {block.name}
                       </SelectItem>

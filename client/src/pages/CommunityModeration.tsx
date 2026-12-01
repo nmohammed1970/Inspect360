@@ -29,7 +29,7 @@ import {
 } from "@/components/ui/breadcrumb";
 import { format } from "date-fns";
 import { Link, useLocation } from "wouter";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 import { pagePad, dialogContentBase, dialogFooterSticky, cardGrid } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
@@ -1464,7 +1464,7 @@ export default function CommunityModeration() {
                   <SelectValue placeholder="Select a block" />
                 </SelectTrigger>
                 <SelectContent>
-                  {blocks.map((block) => (
+                  {sortByName(blocks).map((block) => (
                     <SelectItem key={block.id} value={block.id}>
                       {block.name}
                     </SelectItem>

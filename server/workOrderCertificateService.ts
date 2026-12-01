@@ -348,6 +348,7 @@ export async function confirmWorkOrderCertificate(input: {
     blockId: ctx.propertyId ? null : ctx.blockId,
     documentType: type,
     documentUrl: cert.documentUrl,
+    validFrom: new Date(),
     expiryDate: new Date(`${ymd}T12:00:00.000Z`),
     status: "current",
     uploadedBy: input.userId,
