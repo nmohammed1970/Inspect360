@@ -4,9 +4,6 @@ import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { Textarea } from "@/components/ui/textarea";
-import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
 import { Plus, Building, Pencil, Trash2, Users, CheckCircle2, Calendar, AlertTriangle, Search, Package, ClipboardCheck, FileText, Home, Wrench, Filter, X } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
@@ -14,9 +11,7 @@ import { QuickAddMaintenanceSheet } from "@/components/QuickAddMaintenanceSheet"
 import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
 import { ContextualLink } from "@/navigation";
-import { TagInput } from "@/components/TagInput";
 import { TagFilter } from "@/components/TagFilter";
-import { AddressInput } from "@/components/AddressInput";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
@@ -26,7 +21,7 @@ import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/comp
 import type { Tag } from "@shared/schema";
 import { Tag as TagIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { pagePad, dialogContentBase, cardGridComfortable } from "@/lib/responsive";
+import { pagePad, cardGridComfortable } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { LIST_PAGE_SIZE, ListPagination, useDebouncedValue } from "@/components/ListPagination";
@@ -80,12 +75,6 @@ interface Block {
 }
 
 export default function Blocks() {
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
-  const [editingBlock, setEditingBlock] = useState<Block | null>(null);
-  const [name, setName] = useState("");
-  const [address, setAddress] = useState("");
-  const [notes, setNotes] = useState("");
-  const [selectedTags, setSelectedTags] = useState<Tag[]>([]);
   const [filterTags, setFilterTags] = useState<Tag[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
@@ -161,49 +150,6 @@ export default function Blocks() {
   const filteredBlocks = blocksWithTags;
   const hasBlockFilters = Boolean(debouncedSearch.trim() || filterTags.length > 0);
 
-  const createBlockMutation = useMutation({
-    mutationFn: async (data: { name: string; address: string; notes?: string }) => {
-      const res = await apiRequest("POST", "/api/blocks", data);
-      return await res.json();
-    },
-    onSuccess: async (newBlock) => {
-      // Add tags to the new block if any are selected
-      if (selectedTags.length > 0) {
-        await updateBlockTags(newBlock.id, selectedTags);
-      }
-      await queryClient.invalidateQueries({ queryKey: ["/api/blocks"] });
-      await queryClient.invalidateQueries({ queryKey: ["/api/blocks/tags"] });
-      toast({ title: "Block created successfully" });
-      handleCloseDialog();
-    },
-    onError: (error: any) => {
-      console.error("Block creation error:", error);
-      const message = error?.message || "Failed to create block";
-      toast({ title: message, variant: "destructive" });
-    },
-  });
-
-  const updateBlockMutation = useMutation({
-    mutationFn: async (data: { id: string; name: string; address: string; notes?: string }) => {
-      return apiRequest("PATCH", `/api/blocks/${data.id}`, { 
-        name: data.name, 
-        address: data.address, 
-        notes: data.notes 
-      });
-    },
-    onSuccess: async (_, variables) => {
-      // Update tags for the block
-      await updateBlockTags(variables.id, selectedTags);
-      await queryClient.invalidateQueries({ queryKey: ["/api/blocks"] });
-      await queryClient.invalidateQueries({ queryKey: ["/api/blocks/tags"] });
-      toast({ title: "Block updated successfully" });
-      handleCloseDialog();
-    },
-    onError: () => {
-      toast({ title: "Failed to update block", variant: "destructive" });
-    },
-  });
-
   const deleteBlockMutation = useMutation({
     mutationFn: async (id: string) => {
       return apiRequest("DELETE", `/api/blocks/${id}`);
@@ -223,104 +169,6 @@ export default function Blocks() {
     },
   });
 
-  const handleOpenCreate = () => {
-    setEditingBlock(null);
-    setName("");
-    setAddress("");
-    setNotes("");
-    setSelectedTags([]);
-    setIsCreateOpen(true);
-  };
-
-  const handleOpenEdit = async (block: Block) => {
-    setEditingBlock(block);
-    setName(block.name);
-    setAddress(block.address);
-    setNotes(block.notes || "");
-    
-    // Fetch tags for this block
-    try {
-      const res = await fetch(`/api/blocks/${block.id}/tags`, { credentials: "include" });
-      if (res.ok) {
-        const tags = await res.json();
-        setSelectedTags(tags);
-      }
-    } catch (error) {
-      console.error("Error fetching block tags:", error);
-    }
-    
-    setIsCreateOpen(true);
-  };
-
-  const handleCloseDialog = () => {
-    setIsCreateOpen(false);
-    setEditingBlock(null);
-    setName("");
-    setAddress("");
-    setNotes("");
-    setSelectedTags([]);
-  };
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    
-    if (!name || !address) {
-      toast({
-        title: "Error",
-        description: "Please fill in all required fields",
-        variant: "destructive",
-      });
-      return;
-    }
-
-    if (editingBlock) {
-      updateBlockMutation.mutate({
-        id: editingBlock.id,
-        name,
-        address,
-        notes: notes || undefined
-      });
-    } else {
-      createBlockMutation.mutate({
-        name,
-        address,
-        notes: notes || undefined
-      });
-    }
-  };
-
-  const updateBlockTags = async (blockId: string, tags: Tag[]) => {
-    // Get current tags for the block
-    try {
-      const res = await fetch(`/api/blocks/${blockId}/tags`, { credentials: "include" });
-      const currentTags = res.ok ? await res.json() : [];
-      
-      // Remove tags that are no longer selected
-      for (const currentTag of currentTags) {
-        if (!tags.find(t => t.id === currentTag.id)) {
-          await apiRequest("DELETE", `/api/blocks/${blockId}/tags/${currentTag.id}`);
-        }
-      }
-      
-      // Add new tags
-      for (const tag of tags) {
-        if (!currentTags.find((t: Tag) => t.id === tag.id)) {
-          await apiRequest("POST", `/api/blocks/${blockId}/tags/${tag.id}`);
-        }
-      }
-
-      queryClient.setQueriesData<Record<string, Tag[]>>(
-        { queryKey: ["/api/blocks/tags"] },
-        (old) => ({
-          ...(old || {}),
-          [blockId]: tags,
-        }),
-      );
-    } catch (error) {
-      console.error("Error updating block tags:", error);
-    }
-  };
-
   const handleDelete = (block: Block) => {
     setBlockToDelete(block);
   };
@@ -332,10 +180,10 @@ export default function Blocks() {
         title="Blocks & Buildings"
         description="Manage your property complexes and building blocks"
         actions={
-          <Button onClick={handleOpenCreate} data-testid="button-create-block">
+          <Link href="/blocks/new"><Button data-testid="button-create-block">
             <Plus className="mr-2 h-5 w-5" />
             New Block
-          </Button>
+          </Button></Link>
         }
       />
 
@@ -428,10 +276,10 @@ export default function Blocks() {
             <p className="text-muted-foreground text-center mb-6 max-w-md">
               Create your first building block to organize properties and streamline management
             </p>
-            <Button onClick={handleOpenCreate} size="lg" className="transition-smooth" data-testid="button-create-first-block">
+            <Link href="/blocks/new"><Button size="lg" className="transition-smooth" data-testid="button-create-first-block">
               <Plus className="mr-2 h-5 w-5" />
               Create Block
-            </Button>
+            </Button></Link>
           </CardContent>
         </Card>
       ) : filteredBlocks.length === 0 ? (
@@ -484,18 +332,16 @@ export default function Blocks() {
                       <Wrench className="h-4 w-4" />
                     </Button>
                     )}
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        handleOpenEdit(block);
-                      }}
-                      className="transition-smooth"
-                      data-testid={`button-edit-block-${block.id}`}
-                    >
-                      <Pencil className="h-4 w-4" />
-                    </Button>
+                    <Link href={`/blocks/${block.id}/edit`} onClick={(e) => e.stopPropagation()}>
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        className="transition-smooth"
+                        data-testid={`button-edit-block-${block.id}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    </Link>
                     {(() => {
                       const deleteBlockedReason = getBlockDeleteReason(block);
                       const deleteDisabled = !!deleteBlockedReason;
@@ -706,76 +552,7 @@ export default function Blocks() {
         noun="blocks"
       />
 
-      <Dialog open={isCreateOpen} onOpenChange={setIsCreateOpen}>
-        <DialogContent className={cn(dialogContentBase, "max-w-lg")}>
-          <DialogHeader>
-            <DialogTitle>{editingBlock ? "Edit Block" : "Create New Block"}</DialogTitle>
-            <DialogDescription>
-              {editingBlock ? "Update the block details below" : "Add a new building block to your organization"}
-            </DialogDescription>
-          </DialogHeader>
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div className="space-y-2">
-              <Label htmlFor="name" required>Block Name</Label>
-              <Input
-                id="name"
-                value={name}
-                onChange={(e) => setName(e.target.value)}
-                placeholder="e.g., Block A, East Wing, Tower 1"
-                data-testid="input-block-name"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="address" required>Address</Label>
-              <AddressInput
-                id="address"
-                value={address}
-                onChange={setAddress}
-                placeholder="123 Main Street, City, Postcode"
-                data-testid="input-block-address"
-                required
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label htmlFor="notes">Notes</Label>
-              <Textarea
-                id="notes"
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="Additional information about this block"
-                rows={3}
-                data-testid="input-block-notes"
-              />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Tags</Label>
-              <TagInput
-                selectedTags={selectedTags}
-                onTagsChange={setSelectedTags}
-                placeholder="Add tags to organize this block..."
-              />
-            </div>
-
-            <div className="flex justify-end gap-2">
-              <Button type="button" variant="outline" onClick={handleCloseDialog} data-testid="button-cancel">
-                Cancel
-              </Button>
-              <Button
-                type="submit"
-                disabled={createBlockMutation.isPending || updateBlockMutation.isPending}
-                data-testid="button-submit-block"
-              >
-                {editingBlock ? "Update" : "Create"} Block
-              </Button>
-            </div>
-          </form>
-        </DialogContent>
-      </Dialog>
-
-      {maintenanceEnabled && (
+            {maintenanceEnabled && (
       <QuickAddMaintenanceSheet
         open={!!maintenanceBlockId}
         onOpenChange={(open) => !open && setMaintenanceBlockId(null)}

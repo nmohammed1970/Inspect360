@@ -24,7 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2 } from "lucide-react";
+import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2, Loader2, Pencil, UserX, UserCheck } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { User, UserDocument } from "@shared/schema";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
@@ -39,6 +39,7 @@ import { cn } from "@/lib/utils";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/hooks/useAuth";
+import { useLocation } from "wouter";
 
 /** Username input removed from UI; API still requires username — derive a safe value from email. */
 type CertificateDraft = {
@@ -185,6 +186,7 @@ function getAddressPlaceholders(countryCode: string) {
 }
 
 export default function Team() {
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const { countryCode } = useLocale();
   const addressPlaceholders = getAddressPlaceholders(countryCode);
@@ -216,10 +218,28 @@ export default function Team() {
   const [certExpiry, setCertExpiry] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [memberPendingDelete, setMemberPendingDelete] = useState<User | null>(null);
+  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null);
   const { user: currentUser } = useAuth();
 
   const { data: teamMembers, isLoading } = useQuery<User[]>({
     queryKey: ["/api/team"],
+  });
+
+  const selectedMember =
+    teamMembers?.find((member) => member.id === selectedMemberId) ?? null;
+
+  const { data: selectedDocuments = [], isLoading: selectedDocumentsLoading } = useQuery<
+    UserDocument[]
+  >({
+    queryKey: ["/api/users", selectedMemberId, "documents"],
+    queryFn: async () => {
+      const res = await fetch(`/api/users/${selectedMemberId}/documents`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to load certificates");
+      return res.json();
+    },
+    enabled: Boolean(selectedMemberId),
   });
 
   const createMutation = useMutation({
@@ -298,23 +318,6 @@ export default function Team() {
     },
   });
 
-  const updateRoleMutation = useMutation({
-    mutationFn: async ({ userId, role }: { userId: string; role: string }) => {
-      return await apiRequest("PATCH", `/api/team/${userId}/role`, { role });
-    },
-    onSuccess: async () => {
-      await queryClient.invalidateQueries({ queryKey: ["/api/team"] });
-      toast({ title: "Role updated successfully" });
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to update role",
-      });
-    },
-  });
-
   const toggleStatusMutation = useMutation({
     mutationFn: async ({ userId, isActive }: { userId: string; isActive: boolean }) => {
       return await apiRequest("PATCH", `/api/team/${userId}/status`, { isActive });
@@ -343,9 +346,10 @@ export default function Team() {
       }
       return await res.json();
     },
-    onSuccess: async () => {
+    onSuccess: async (_data, userId) => {
       await queryClient.invalidateQueries({ queryKey: ["/api/team"] });
       setMemberPendingDelete(null);
+      setSelectedMemberId((current) => (current === userId ? null : current));
       toast({
         title: "Team member deleted",
         description: "Their account was removed. Assignments were cleared and the email can be used again.",
@@ -361,12 +365,12 @@ export default function Team() {
   });
 
   const handleOpenCreate = () => {
-    setEditingUser(null);
-    resetForm();
-    setIsDialogOpen(true);
+    navigate("/team/new");
   };
 
   const handleOpenEdit = (user: User) => {
+    navigate(`/team/${user.id}/edit`);
+    return;
     setEditingUser(user);
     setFirstName(user.firstName || "");
     setLastName(user.lastName || "");
@@ -894,126 +898,157 @@ export default function Team() {
       </FiltersSection>
 
       {/* Team Members List */}
-      <div className="grid gap-6">
+      <div className="grid gap-4">
         {filteredTeamMembers.length > 0 ? (
-          pagedTeamMembers.map((member) => (
-            <Card key={member.id} className="rounded-lg border-border/80 shadow-sm" data-testid={`card-team-member-${member.id}`}>
-              <CardContent className="p-6">
-                <div className="flex items-start gap-6">
-                  {/* Avatar */}
-                  <Avatar className="h-16 w-16" key={`avatar-${member.id}-${member.profileImageUrl || 'no-image'}`}>
-                    <AvatarImage src={member.profileImageUrl || undefined} />
-                    <AvatarFallback className="bg-primary/10 text-primary text-lg">
-                      {member.firstName?.[0]}{member.lastName?.[0]}
-                    </AvatarFallback>
-                  </Avatar>
+          pagedTeamMembers.map((member) => {
+            const displayName =
+              member.firstName && member.lastName
+                ? `${member.firstName} ${member.lastName}`
+                : member.username;
+            const isSelected = selectedMemberId === member.id;
+            return (
+              <Card
+                key={member.id}
+                className={cn(
+                  "rounded-lg border-border/80 shadow-sm cursor-pointer transition-colors hover:border-primary/40",
+                  isSelected && "border-primary ring-1 ring-primary/30",
+                )}
+                data-testid={`card-team-member-${member.id}`}
+                onClick={() => setSelectedMemberId(member.id)}
+              >
+                <CardContent className="p-5">
+                  <div className="flex items-start gap-4">
+                    <Avatar
+                      className="h-14 w-14"
+                      key={`avatar-${member.id}-${member.profileImageUrl || "no-image"}`}
+                    >
+                      <AvatarImage src={member.profileImageUrl || undefined} />
+                      <AvatarFallback className="bg-primary/10 text-primary text-lg">
+                        {member.firstName?.[0]}
+                        {member.lastName?.[0]}
+                      </AvatarFallback>
+                    </Avatar>
 
-                  {/* Main Info */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-3 mb-2 flex-wrap">
-                      <h3 className="text-xl font-semibold" data-testid={`text-name-${member.id}`}>
-                        {member.firstName && member.lastName
-                          ? `${member.firstName} ${member.lastName}`
-                          : member.username}
-                      </h3>
-                      <Badge variant={getRoleBadgeVariant(member.role)} data-testid={`badge-role-${member.id}`}>
-                        {getRoleLabel(member.role)}
-                      </Badge>
-                      <Badge 
-                        variant={member.isActive ? "default" : "secondary"} 
-                        data-testid={`badge-status-${member.id}`}
-                      >
-                        {member.isActive ? "Active" : "Inactive"}
-                      </Badge>
-                    </div>
-                    
-                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-sm text-muted-foreground">
-                      {member.email && (
-                        <div className="flex items-center gap-2">
-                          <Mail className="w-4 h-4" />
-                          <span>{member.email}</span>
-                        </div>
-                      )}
-                      {member.phone && (
-                        <div className="flex items-center gap-2">
-                          <Phone className="w-4 h-4" />
-                          <span>{member.phone}</span>
-                        </div>
-                      )}
-                      {member.address && (
-                        <div className="flex items-center gap-2 md:col-span-2">
-                          <MapPin className="w-4 h-4 flex-shrink-0" />
-                          <span className="truncate">{formatAddress(member.address)}</span>
-                        </div>
-                      )}
-                    </div>
-
-                    {/* Skills */}
-                    {member.skills && member.skills.length > 0 && (
-                      <div className="flex items-center gap-2 mt-3 flex-wrap">
-                        <Briefcase className="w-4 h-4 text-muted-foreground" />
-                        {member.skills.map((skill, idx) => (
-                          <Badge key={idx} variant="outline" className="text-xs">
-                            {skill}
-                          </Badge>
-                        ))}
+                    <div className="flex-1 min-w-0">
+                      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                        <h3
+                          className="text-lg font-semibold"
+                          data-testid={`text-name-${member.id}`}
+                        >
+                          {displayName}
+                        </h3>
+                        <Badge
+                          variant={getRoleBadgeVariant(member.role)}
+                          data-testid={`badge-role-${member.id}`}
+                        >
+                          {getRoleLabel(member.role)}
+                        </Badge>
+                        <Badge
+                          variant={member.isActive ? "default" : "secondary"}
+                          data-testid={`badge-status-${member.id}`}
+                        >
+                          {member.isActive ? "Active" : "Inactive"}
+                        </Badge>
                       </div>
-                    )}
-                  </div>
 
-                  {/* Actions */}
-                  <div className="flex flex-col gap-2">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      onClick={() => handleOpenEdit(member)}
-                      data-testid={`button-edit-${member.id}`}
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-sm text-muted-foreground">
+                        {member.email ? (
+                          <div className="flex items-center gap-2 min-w-0">
+                            <Mail className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{member.email}</span>
+                          </div>
+                        ) : null}
+                        {member.phone ? (
+                          <div className="flex items-center gap-2">
+                            <Phone className="w-4 h-4 shrink-0" />
+                            <span>{member.phone}</span>
+                          </div>
+                        ) : null}
+                        {member.address ? (
+                          <div className="flex items-center gap-2 md:col-span-2 min-w-0">
+                            <MapPin className="w-4 h-4 shrink-0" />
+                            <span className="truncate">{formatAddress(member.address)}</span>
+                          </div>
+                        ) : null}
+                      </div>
+
+                      {member.skills && member.skills.length > 0 ? (
+                        <div className="flex items-center gap-2 mt-2.5 flex-wrap">
+                          <Briefcase className="w-4 h-4 text-muted-foreground" />
+                          {member.skills.slice(0, 4).map((skill, idx) => (
+                            <Badge key={idx} variant="outline" className="text-xs">
+                              {skill}
+                            </Badge>
+                          ))}
+                          {member.skills.length > 4 ? (
+                            <span className="text-xs text-muted-foreground">
+                              +{member.skills.length - 4} more
+                            </span>
+                          ) : null}
+                        </div>
+                      ) : null}
+                    </div>
+
+                    <div
+                      className="flex flex-col gap-2 shrink-0 w-[9.75rem]"
+                      onClick={(e) => e.stopPropagation()}
                     >
-                      Edit Profile
-                    </Button>
-                    <Button
-                      variant={member.isActive ? "destructive" : "default"}
-                      size="sm"
-                      onClick={() => toggleStatusMutation.mutate({ userId: member.id, isActive: !member.isActive })}
-                      disabled={toggleStatusMutation.isPending || currentUser?.id === member.id}
-                      data-testid={`button-toggle-status-${member.id}`}
-                    >
-                      {member.isActive ? "Disable Account" : "Enable Account"}
-                    </Button>
-                    {currentUser?.id !== member.id && (
                       <Button
-                        variant="outline"
+                        variant="brand"
                         size="sm"
-                        className="border-red-300 text-red-700 hover:bg-red-50 hover:text-red-800"
-                        onClick={() => setMemberPendingDelete(member)}
-                        disabled={deleteMutation.isPending}
-                        data-testid={`button-delete-${member.id}`}
+                        className="w-full justify-center shadow-sm hover:shadow-md"
+                        onClick={() => handleOpenEdit(member)}
+                        data-testid={`button-edit-${member.id}`}
                       >
-                        <Trash2 className="w-3.5 h-3.5 mr-1.5" />
-                        Delete
+                        <Pencil className="h-3.5 w-3.5" />
+                        Edit Profile
                       </Button>
-                    )}
-                    <Select
-                      value={member.role}
-                      onValueChange={(role) => updateRoleMutation.mutate({ userId: member.id, role })}
-                      disabled={updateRoleMutation.isPending || currentUser?.id === member.id}
-                    >
-                      <SelectTrigger className="w-40" data-testid={`select-role-${member.id}`}>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="owner">{getTeamRoleDisplayLabel("owner")}</SelectItem>
-                        <SelectItem value="clerk">{getTeamRoleDisplayLabel("clerk")}</SelectItem>
-                        <SelectItem value="compliance">{getTeamRoleDisplayLabel("compliance")}</SelectItem>
-                        <SelectItem value="contractor">{getTeamRoleDisplayLabel("contractor")}</SelectItem>
-                        <SelectItem value="maintenance_admin">{getTeamRoleDisplayLabel("maintenance_admin")}</SelectItem>
-                      </SelectContent>
-                    </Select>
+                      <Button
+                        variant={member.isActive ? "outline" : "brand"}
+                        size="sm"
+                        className={cn(
+                          "w-full justify-center",
+                          member.isActive
+                            ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-300"
+                            : "shadow-sm hover:shadow-md",
+                        )}
+                        onClick={() =>
+                          toggleStatusMutation.mutate({
+                            userId: member.id,
+                            isActive: !member.isActive,
+                          })
+                        }
+                        disabled={
+                          toggleStatusMutation.isPending || currentUser?.id === member.id
+                        }
+                        data-testid={`button-toggle-status-${member.id}`}
+                      >
+                        {member.isActive ? (
+                          <UserX className="h-3.5 w-3.5" />
+                        ) : (
+                          <UserCheck className="h-3.5 w-3.5" />
+                        )}
+                        {member.isActive ? "Disable Account" : "Enable Account"}
+                      </Button>
+                      {currentUser?.id !== member.id ? (
+                        <Button
+                          variant="ghost"
+                          size="sm"
+                          className="w-full justify-center text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                          onClick={() => setMemberPendingDelete(member)}
+                          disabled={deleteMutation.isPending}
+                          data-testid={`button-delete-${member.id}`}
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                          Delete
+                        </Button>
+                      ) : null}
+                    </div>
                   </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))
+                </CardContent>
+              </Card>
+            );
+          })
         ) : (
           <Card>
             <CardContent className="p-12 text-center">
@@ -1050,6 +1085,238 @@ export default function Team() {
         onPageChange={setTeamPage}
         noun="team members"
       />
+
+      {/* Team member detail drawer */}
+      <Sheet
+        open={!!selectedMemberId}
+        onOpenChange={(open) => {
+          if (!open) setSelectedMemberId(null);
+        }}
+      >
+        <SheetContent className="w-[min(92vw,36rem)] sm:max-w-xl overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Team member</SheetTitle>
+            <SheetDescription>
+              {selectedMember
+                ? [
+                    selectedMember.firstName && selectedMember.lastName
+                      ? `${selectedMember.firstName} ${selectedMember.lastName}`
+                      : selectedMember.username,
+                    getRoleLabel(selectedMember.role),
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")
+                : "Member details"}
+            </SheetDescription>
+          </SheetHeader>
+
+          {!selectedMember ? (
+            <p className="mt-8 text-sm text-muted-foreground">This team member is no longer available.</p>
+          ) : (
+            <div className="mt-4 space-y-5">
+              <div className="flex items-center gap-3">
+                <Avatar
+                  className="h-14 w-14"
+                  key={`detail-avatar-${selectedMember.id}-${selectedMember.profileImageUrl || "no-image"}`}
+                >
+                  <AvatarImage src={selectedMember.profileImageUrl || undefined} />
+                  <AvatarFallback className="bg-primary/10 text-primary text-lg">
+                    {selectedMember.firstName?.[0]}
+                    {selectedMember.lastName?.[0]}
+                  </AvatarFallback>
+                </Avatar>
+                <div className="min-w-0">
+                  <p className="font-semibold truncate">
+                    {selectedMember.firstName && selectedMember.lastName
+                      ? `${selectedMember.firstName} ${selectedMember.lastName}`
+                      : selectedMember.username}
+                  </p>
+                  <div className="mt-1 flex flex-wrap gap-1.5">
+                    <Badge variant={getRoleBadgeVariant(selectedMember.role)}>
+                      {getRoleLabel(selectedMember.role)}
+                    </Badge>
+                    <Badge variant={selectedMember.isActive ? "default" : "secondary"}>
+                      {selectedMember.isActive ? "Active" : "Inactive"}
+                    </Badge>
+                  </div>
+                </div>
+              </div>
+
+              <div className="rounded-lg border p-3 space-y-2 text-sm">
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Username</span>
+                  <b className="text-right break-all">{selectedMember.username || "—"}</b>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Email</span>
+                  <b className="text-right break-all">{selectedMember.email || "—"}</b>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Phone</span>
+                  <b className="text-right">{selectedMember.phone || "—"}</b>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Role</span>
+                  <b className="text-right">{getRoleLabel(selectedMember.role)}</b>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <span className="text-muted-foreground">Status</span>
+                  <b className={selectedMember.isActive ? "" : "text-muted-foreground"}>
+                    {selectedMember.isActive ? "Active" : "Inactive"}
+                  </b>
+                </div>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
+                  <MapPin className="h-4 w-4" />
+                  Address
+                </h3>
+                <p className="text-sm text-muted-foreground">
+                  {selectedMember.address ? formatAddress(selectedMember.address) : "No address on file."}
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
+                  <Briefcase className="h-4 w-4" />
+                  Skills
+                </h3>
+                {selectedMember.skills && selectedMember.skills.length > 0 ? (
+                  <div className="flex flex-wrap gap-1.5">
+                    {selectedMember.skills.map((skill, idx) => (
+                      <Badge key={idx} variant="outline" className="text-xs">
+                        {skill}
+                      </Badge>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-sm text-muted-foreground">No skills listed.</p>
+                )}
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
+                  <GraduationCap className="h-4 w-4" />
+                  Education
+                </h3>
+                <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                  {selectedMember.education?.trim() || "No education details."}
+                </p>
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
+                  <FileText className="h-4 w-4" />
+                  Certificates
+                </h3>
+                {selectedDocumentsLoading ? (
+                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
+                ) : selectedDocuments.length === 0 &&
+                  !(selectedMember.certificateUrls && selectedMember.certificateUrls.length > 0) ? (
+                  <p className="text-sm text-muted-foreground">No certificates uploaded.</p>
+                ) : (
+                  <div className="space-y-1 max-h-56 overflow-auto">
+                    {selectedDocuments.map((doc) => {
+                      const expiry = parseCertificateExpiryDate(doc.expiryDate);
+                      const expired = expiry ? isExpiryDateInPast(expiry) : false;
+                      return (
+                        <div
+                          key={doc.id}
+                          className="flex justify-between gap-3 text-xs border-b py-2"
+                        >
+                          <div className="min-w-0">
+                            <p className="font-medium truncate">
+                              {doc.documentName || certificateFileLabel(doc.fileUrl)}
+                            </p>
+                            <p className="text-muted-foreground truncate">
+                              {certificateFileLabel(doc.fileUrl)}
+                            </p>
+                          </div>
+                          <div className="shrink-0 text-right">
+                            <p className={expired ? "text-red-700 font-semibold" : ""}>
+                              {expiry || "No expiry"}
+                            </p>
+                            {expired ? <Badge variant="destructive" className="mt-1">Expired</Badge> : null}
+                          </div>
+                        </div>
+                      );
+                    })}
+                    {(selectedMember.certificateUrls || [])
+                      .filter(
+                        (url) =>
+                          url &&
+                          !selectedDocuments.some((doc) => doc.fileUrl === url),
+                      )
+                      .map((url, idx) => (
+                        <div
+                          key={`legacy-${idx}-${url}`}
+                          className="flex justify-between gap-3 text-xs border-b py-2"
+                        >
+                          <span className="truncate">{certificateFileLabel(url)}</span>
+                          <span className="text-muted-foreground shrink-0">Legacy file</span>
+                        </div>
+                      ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="flex flex-col gap-2.5 pt-2 border-t">
+                <Button
+                  variant="brand"
+                  className="w-full h-11 justify-center text-sm font-semibold shadow-sm hover:shadow-md"
+                  onClick={() => {
+                    setSelectedMemberId(null);
+                    handleOpenEdit(selectedMember);
+                  }}
+                  data-testid={`button-edit-detail-${selectedMember.id}`}
+                >
+                  <Pencil className="h-4 w-4" />
+                  Edit Profile
+                </Button>
+                <Button
+                  variant={selectedMember.isActive ? "outline" : "brand"}
+                  className={cn(
+                    "w-full h-11 justify-center text-sm font-semibold",
+                    selectedMember.isActive
+                      ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-300"
+                      : "shadow-sm hover:shadow-md",
+                  )}
+                  onClick={() =>
+                    toggleStatusMutation.mutate({
+                      userId: selectedMember.id,
+                      isActive: !selectedMember.isActive,
+                    })
+                  }
+                  disabled={
+                    toggleStatusMutation.isPending || currentUser?.id === selectedMember.id
+                  }
+                  data-testid={`button-toggle-status-detail-${selectedMember.id}`}
+                >
+                  {selectedMember.isActive ? (
+                    <UserX className="h-4 w-4" />
+                  ) : (
+                    <UserCheck className="h-4 w-4" />
+                  )}
+                  {selectedMember.isActive ? "Disable Account" : "Enable Account"}
+                </Button>
+                {currentUser?.id !== selectedMember.id ? (
+                  <Button
+                    variant="ghost"
+                    className="w-full h-10 justify-center text-sm text-rose-600 hover:bg-rose-50 hover:text-rose-700"
+                    onClick={() => setMemberPendingDelete(selectedMember)}
+                    disabled={deleteMutation.isPending}
+                    data-testid={`button-delete-detail-${selectedMember.id}`}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                    Delete permanently
+                  </Button>
+                ) : null}
+              </div>
+            </div>
+          )}
+        </SheetContent>
+      </Sheet>
 
       {/* Create/Edit Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>

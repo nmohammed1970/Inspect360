@@ -53,6 +53,7 @@ import EmptyState from '../../components/ui/EmptyState';
 import ScreenHeader from '../../components/ScreenHeader';
 import FilterBar from '../../components/FilterBar';
 import DatePicker from '../../components/ui/DatePicker';
+import Select from '../../components/ui/Select';
 import { colors, spacing, typography, borderRadius, shadows } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
 import { useResponsive } from '../../hooks/useResponsive';
@@ -180,8 +181,46 @@ export default function AssetInventoryListScreen() {
       locs.push({ id: p.id, name: formatPropertyLocationLabel(p), type: 'property' }),
     );
     blocks?.forEach((b) => locs.push({ id: b.id, name: formatBlockLocationLabel(b), type: 'block' }));
-    return locs;
+    return locs.sort((a, b) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: 'base', numeric: true }),
+    );
   }, [properties, blocks]);
+
+  const propertySelectOptions = useMemo(
+    () => [
+      { value: '', label: 'None' },
+      ...properties.map((p) => ({
+        value: p.id,
+        label: formatPropertyLocationLabel(p),
+        description: p.address || undefined,
+      })),
+    ],
+    [properties],
+  );
+
+  const blockSelectOptions = useMemo(
+    () => [
+      { value: '', label: 'None' },
+      ...blocks.map((b) => ({
+        value: b.id,
+        label: formatBlockLocationLabel(b),
+        description: b.address || undefined,
+      })),
+    ],
+    [blocks],
+  );
+
+  const propertyBlockFilterOptions = useMemo(
+    () => [
+      { value: 'all', label: 'All properties & blocks' },
+      ...propertyBlockOptions.map((loc) => ({
+        value: loc.id,
+        label: loc.name,
+        description: loc.type === 'property' ? 'Property' : 'Block',
+      })),
+    ],
+    [propertyBlockOptions],
+  );
 
   const specificLocationOptions = useMemo(() => {
     if (!assets?.length) return [];
@@ -798,12 +837,6 @@ export default function AssetInventoryListScreen() {
               onPress: openConditionPicker,
             },
             {
-              label: 'Location',
-              value: selectedPropertyBlockLabel,
-              active: filterPropertyBlock !== 'all',
-              onPress: openPropertyBlockPicker,
-            },
-            {
               label: 'Place',
               value: selectedSpecificLocationLabel,
               active: filterSpecificLocation !== 'all',
@@ -817,6 +850,17 @@ export default function AssetInventoryListScreen() {
             setFilterSpecificLocation('all');
           }}
         />
+
+        <View style={{ marginBottom: spacing[4] }}>
+          <Select
+            value={filterPropertyBlock}
+            options={propertyBlockFilterOptions}
+            placeholder="All properties & blocks"
+            searchPlaceholder="Search properties & blocks..."
+            searchable
+            onValueChange={setFilterPropertyBlock}
+          />
+        </View>
 
         {/* Assets Grid */}
         {filteredAssets.length === 0 ? (
@@ -1231,52 +1275,36 @@ export default function AssetInventoryListScreen() {
                 <Text style={[styles.sectionTitle, { color: themeColors.text.primary }]}>Location & Assignment</Text>
                 <View style={styles.pickerRow}>
                   <View style={styles.pickerHalf}>
-                    <TouchableOpacity
-                      style={[
-                        styles.dropdownButton,
-                        {
-                          borderColor: themeColors.border.DEFAULT,
-                          backgroundColor: themeColors.input,
-                        }
-                      ]}
-                      onPress={openPropertyPicker}
-                    >
-                      <Text style={[
-                        styles.dropdownText,
-                        { color: formData.propertyId ? themeColors.text.primary : themeColors.text.muted }
-                      ]}>
-                        {formData.propertyId
-                          ? (() => {
-                              const p = properties.find((x) => x.id === formData.propertyId);
-                              return p ? formatPropertyLocationLabel(p) : 'Property';
-                            })()
-                          : 'Property'}
-                      </Text>
-                    </TouchableOpacity>
+                    <Select
+                      value={formData.propertyId || ''}
+                      options={propertySelectOptions}
+                      placeholder="Property"
+                      searchPlaceholder="Search properties..."
+                      searchable
+                      onValueChange={(value) =>
+                        setFormData({
+                          ...formData,
+                          propertyId: value || null,
+                          blockId: value ? undefined : formData.blockId,
+                        })
+                      }
+                    />
                   </View>
                   <View style={styles.pickerHalf}>
-                    <TouchableOpacity
-                      style={[
-                        styles.dropdownButton,
-                        {
-                          borderColor: themeColors.border.DEFAULT,
-                          backgroundColor: themeColors.input,
-                        }
-                      ]}
-                      onPress={openBlockPicker}
-                    >
-                      <Text style={[
-                        styles.dropdownText,
-                        { color: formData.blockId ? themeColors.text.primary : themeColors.text.muted }
-                      ]}>
-                        {formData.blockId
-                          ? (() => {
-                              const b = blocks.find((x) => x.id === formData.blockId);
-                              return b ? formatBlockLocationLabel(b) : 'Block';
-                            })()
-                          : 'Block'}
-                      </Text>
-                    </TouchableOpacity>
+                    <Select
+                      value={formData.blockId || ''}
+                      options={blockSelectOptions}
+                      placeholder="Block"
+                      searchPlaceholder="Search blocks..."
+                      searchable
+                      onValueChange={(value) =>
+                        setFormData({
+                          ...formData,
+                          blockId: value || null,
+                          propertyId: value ? undefined : formData.propertyId,
+                        })
+                      }
+                    />
                   </View>
                 </View>
                 <Input

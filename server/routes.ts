@@ -546,6 +546,7 @@ import { pricingService } from "./pricingService";
 import { planChangeStripeUpdateParams } from "@shared/stripeProrationPolicy";
 import { computeDocumentComplianceRate } from "@shared/complianceDocTypes";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
+import { isHmoInspection } from "@shared/hmo";
 import {
   BILLING_FALLBACK_RATES_FROM_GBP,
   isSupportedBillingCurrency,
@@ -6130,6 +6131,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return {
           id: inspection.id,
           templateName,
+          type: inspection.type,
           scheduledDate: inspection.scheduledDate,
           status: inspection.status,
           inspectorName,
@@ -6945,6 +6947,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "User must belong to an organization" });
       }
 
+      let resolvedType = type;
+
       // Check if organization has sufficient credits to create an inspection
       // Minimum 1 credit is required (base credit for an inspection)
       try {
@@ -6993,7 +6997,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (!finalTemplateId) {
         const orgTemplates = await storage.getInspectionTemplatesByOrganization(currentUser.organizationId);
 
-        if (type === 'check_in') {
+        if (resolvedType === 'check_in') {
           const checkInTemplate = orgTemplates.find(t =>
             t.name.toLowerCase().includes('check in') && t.isActive
           );
@@ -7001,7 +7005,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
             finalTemplateId = checkInTemplate.id;
             console.log(`Auto-selected Check In template: ${checkInTemplate.id}`);
           }
-        } else if (type === 'check_out') {
+        } else if (resolvedType === 'check_out') {
           const checkOutTemplate = orgTemplates.find(t =>
             t.name.toLowerCase().includes('check out') && t.isActive
           );
@@ -7045,6 +7049,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
         if (isBlockInspection && template.scope === 'property') {
           return res.status(400).json({ message: "Cannot use property-scoped template for block inspection" });
+        }
+
+        // HMO templates always create type=hmo inspections (see isHmoInspection)
+        if ((template as any).isHmoTemplate) {
+          resolvedType = "hmo";
         }
 
         templateSnapshotJson = withTemplateAiMeta(template.structureJson, template);
@@ -7234,7 +7243,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         blockId: blockId || null,
         tenantId,
         inspectorId,
-        type,
+        type: resolvedType,
         scheduledDate: scheduledDate ? new Date(scheduledDate) : new Date(),
         notes,
         templateId: finalTemplateId || null,
@@ -7394,12 +7403,17 @@ export async function registerRoutes(app: Express): Promise<Server> {
               bulkChecklistSnap = buildCompletionChecklistSnapshot(checklist);
             }
           }
+          const rowType = (template as any).isHmoTemplate
+            ? "hmo"
+            : isHmoInspection({ type: inspectionType })
+              ? "hmo"
+              : inspectionType;
           const inspection = await storage.createInspection({
             organizationId: currentUser.organizationId,
             propertyId: entityType === 'property' ? entityId : null,
             blockId: entityType === 'block' ? entityId : null,
             inspectorId: userId,
-            type: inspectionType,
+            type: rowType,
             scheduledDate,
             notes: `Scheduled via bulk calendar scheduling`,
             templateId,
@@ -15808,6 +15822,7 @@ ${optionalNotes || "No details provided."}`;
           propertyId: text(req.query.propertyId, 80),
           blockId: text(req.query.blockId, 80),
           reportedBy: user.role === "tenant" ? user.id : undefined,
+          search: text(req.query.search),
         });
         return res.json(result);
       }

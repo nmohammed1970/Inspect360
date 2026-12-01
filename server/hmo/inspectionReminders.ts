@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { inspections, inspectionTemplates } from "@shared/schema";
 import { dispatchHmoNotification } from "./notificationDispatcher";
@@ -19,15 +19,23 @@ export async function processHmoInspectionRemindersForOrg(
       templateName: inspectionTemplates.name,
     })
     .from(inspections)
-    .innerJoin(
+    .leftJoin(
       inspectionTemplates,
       and(
         eq(inspections.templateId, inspectionTemplates.id),
         eq(inspectionTemplates.organizationId, organizationId),
-        eq(inspectionTemplates.isHmoTemplate, true),
       ),
     )
-    .where(eq(inspections.organizationId, organizationId));
+    .where(
+      and(
+        eq(inspections.organizationId, organizationId),
+        // Keep in sync with isHmoInspection() in shared/hmo/inspection.ts
+        or(
+          eq(inspections.type, "hmo"),
+          eq(inspectionTemplates.isHmoTemplate, true),
+        ),
+      ),
+    );
 
   let raised = 0;
   const dayKey = asOf.toISOString().slice(0, 10);

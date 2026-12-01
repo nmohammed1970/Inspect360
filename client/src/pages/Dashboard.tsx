@@ -980,7 +980,7 @@ export default function Dashboard() {
               className="h-full"
             />
           </Link>
-          <Link href="/maintenance?status=in_progress" className="min-w-0">
+          <Link href="/maintenance?tab=work-orders" className="min-w-0">
             <MetricSummaryCard
               testId="kpi-in-progress"
               value={stats?.kpis?.inProgressMaintenanceCount ?? 0}

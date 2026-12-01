@@ -410,6 +410,7 @@ export interface IStorage {
     propertyId?: string;
     blockId?: string;
     reportedBy?: string;
+    search?: string;
   }): Promise<{
     items: any[];
     total: number;
@@ -2111,6 +2112,7 @@ export class DatabaseStorage implements IStorage {
     propertyId?: string;
     blockId?: string;
     reportedBy?: string;
+    search?: string;
   }) {
     const filters: SQL[] = [eq(maintenanceRequests.organizationId, organizationId)];
     if (options.propertyId) filters.push(eq(maintenanceRequests.propertyId, options.propertyId));
@@ -2119,6 +2121,17 @@ export class DatabaseStorage implements IStorage {
       filters.push(or(
         eq(maintenanceRequests.blockId, options.blockId),
         eq(properties.blockId, options.blockId),
+      )!);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const pattern = `%${search}%`;
+      filters.push(or(
+        ilike(maintenanceRequests.title, pattern),
+        ilike(maintenanceRequests.description, pattern),
+        ilike(properties.name, pattern),
+        ilike(properties.address, pattern),
+        ilike(blocks.name, pattern),
       )!);
     }
     const scopeWhere = and(...filters);

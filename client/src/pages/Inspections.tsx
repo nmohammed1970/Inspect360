@@ -47,6 +47,7 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { LocaleDateInput } from "@/components/LocaleDateInput";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
+import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { PageHeader } from "@/components/PageHeader";
@@ -122,7 +123,7 @@ const createInspectionSchema = z.object({
   propertyId: z.string().optional(),
   blockId: z.string().optional(),
   tenantId: z.string().optional(),
-  type: z.enum(["check_in", "check_out", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]),
+  type: z.enum(["check_in", "check_out", "hmo", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]),
   scheduledDate: z.string().min(1, "Scheduled date is required"),
   templateId: z.string().optional(),
   completionChecklistId: z.string().optional(),
@@ -413,9 +414,13 @@ export default function Inspections() {
       
       // Auto-open dialog if create=true
       if (shouldCreate === "true") {
-        setDialogOpen(true);
-        // Clear URL parameters after opening to keep URL clean
-        navigate("/inspections", { replace: true });
+        const params = new URLSearchParams();
+        if (urlPropertyId) params.set("propertyId", urlPropertyId);
+        else if (urlBlockId) params.set("blockId", urlBlockId);
+        const typeFromUrl = new URLSearchParams(window.location.search).get("type");
+        if (typeFromUrl) params.set("type", typeFromUrl);
+        const q = params.toString() ? `?${params.toString()}` : "";
+        navigate(`/inspections/new${q}`, { replace: true });
       }
     }
   }, [urlPropertyId, shouldCreate, properties, navigate, canCreateInspections]);
@@ -591,29 +596,22 @@ export default function Inspections() {
         }
         actions={
           canCreateInspections ? (
-        <Dialog open={dialogOpen} onOpenChange={(open) => {
-          if (!hasCredits && open) {
-            toast({
-              title: "No credits available",
-              description: "No credits available. Top up or subscribe from Pricing to continue.",
-              variant: "destructive",
-            });
-            return;
-          }
-          setDialogOpen(open);
-          if (!open) setAssigneeKind("");
-        }}>
           <TooltipProvider>
             <Tooltip>
               <TooltipTrigger asChild>
                 <span className="inline-block">
-                  <DialogTrigger asChild>
-                    <Button 
-                      data-testid="button-create-inspection" 
+                  <Link href={`/inspections/new${urlPropertyId ? `?propertyId=${urlPropertyId}` : urlBlockId ? `?blockId=${urlBlockId}` : ""}`}>
+                    <Button
+                      data-testid="button-create-inspection"
                       disabled={!hasCredits}
                       onClick={(e) => {
                         if (!hasCredits) {
                           e.preventDefault();
+                          toast({
+                            title: "No credits available",
+                            description: "No credits available. Top up or subscribe from Pricing to continue.",
+                            variant: "destructive",
+                          });
                         }
                       }}
                     >
@@ -621,7 +619,7 @@ export default function Inspections() {
                       <span className="hidden sm:inline">New Inspection</span>
                       <span className="sm:hidden">New</span>
                     </Button>
-                  </DialogTrigger>
+                  </Link>
                 </span>
               </TooltipTrigger>
               {!hasCredits && (
@@ -631,444 +629,6 @@ export default function Inspections() {
               )}
             </Tooltip>
           </TooltipProvider>
-          <DialogContent className="max-w-md">
-            <DialogHeader>
-              <DialogTitle>Create New Inspection</DialogTitle>
-              <DialogDescription>
-                Schedule a new inspection for a block or property unit
-              </DialogDescription>
-            </DialogHeader>
-            <Form {...form}>
-              <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                <FormField
-                  control={form.control}
-                  name="targetType"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Inspection Target</FormLabel>
-                      <Select
-                        onValueChange={(value) => {
-                          field.onChange(value);
-                          form.setValue("propertyId", "");
-                          form.setValue("blockId", "");
-                          form.setValue("tenantId", "");
-                          form.setValue("clerkId", "");
-                          setSelectedPropertyId("");
-                          setAssigneeKind(value === "block" ? "team" : "");
-                        }}
-                        value={field.value}
-                      >
-                        <FormControl>
-                          <SelectTrigger data-testid="select-target-type">
-                            <SelectValue placeholder="Select target type" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="property">Property (Unit)</SelectItem>
-                          <SelectItem value="block">Block (Building)</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                {form.watch("targetType") === "block" && (
-                  <FormField
-                    control={form.control}
-                    name="blockId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Block</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value}>
-                          <FormControl>
-                            <SelectTrigger data-testid="select-block">
-                              <SelectValue placeholder="Select block" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {blocks.map((block: any) => (
-                              <SelectItem key={block.id} value={block.id}>
-                                {block.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-
-                {form.watch("targetType") === "property" && (
-                  <FormField
-                    control={form.control}
-                    name="propertyId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Property</FormLabel>
-                        <Select
-                          onValueChange={(value) => {
-                            field.onChange(value);
-                            setSelectedPropertyId(value);
-                            form.setValue("tenantId", "");
-                            form.setValue("clerkId", "");
-                            setAssigneeKind("");
-                          }}
-                          value={field.value}
-                        >
-                          <FormControl>
-                            <SelectTrigger data-testid="select-property">
-                              <SelectValue placeholder="Select property" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            {properties.map((property: any) => (
-                              <SelectItem key={property.id} value={property.id}>
-                                {property.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-
-                {/* Active Tenants Display — tenancies module only */}
-                {tenanciesEnabled && form.watch("targetType") === "property" && selectedPropertyId && (
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2 text-sm font-medium">
-                      <Users className="h-4 w-4 text-muted-foreground" />
-                      Active Tenants
-                    </div>
-                    {tenants.filter((t: any) => t.assignment?.isActive).length === 0 ? (
-                      <div className="rounded-md border border-dashed p-3 text-center">
-                        <p className="text-sm text-muted-foreground">No active tenants at this property</p>
-                      </div>
-                    ) : (
-                      <div className="rounded-md border bg-muted/30 p-3 space-y-2">
-                        {tenants
-                          .filter((t: any) => t.assignment?.isActive)
-                          .map((tenant: any) => {
-                            const firstName = tenant.tenant?.firstName || tenant.firstName || "";
-                            const lastName = tenant.tenant?.lastName || tenant.lastName || "";
-                            const fullName = `${firstName} ${lastName}`.trim() || "Unnamed Tenant";
-                            const initials = fullName
-                              .split(" ")
-                              .map((n: string) => n[0])
-                              .join("")
-                              .toUpperCase()
-                              .slice(0, 2);
-                            const email = tenant.tenant?.email || tenant.email || "";
-                            
-                            return (
-                              <div 
-                                key={tenant.id} 
-                                className="flex items-center gap-3 p-2 rounded-md bg-background"
-                                data-testid={`tenant-item-${tenant.id}`}
-                              >
-                                <Avatar className="h-8 w-8">
-                                  <AvatarImage src={tenant.tenant?.profileImageUrl} alt={fullName} />
-                                  <AvatarFallback className="text-xs">{initials}</AvatarFallback>
-                                </Avatar>
-                                <div className="flex-1 min-w-0">
-                                  <p className="text-sm font-medium truncate">{fullName}</p>
-                                  {email && (
-                                    <p className="text-xs text-muted-foreground truncate">{email}</p>
-                                  )}
-                                </div>
-                                <Badge variant="secondary" className="text-xs shrink-0">Active</Badge>
-                              </div>
-                            );
-                          })}
-                      </div>
-                    )}
-                  </div>
-                )}
-
-                {tenanciesEnabled && form.watch("targetType") === "property" && selectedPropertyId && tenants.length > 0 && (
-                  <FormField
-                    control={form.control}
-                    name="tenantId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Tenant name on report (Optional)</FormLabel>
-                        <Select onValueChange={field.onChange} value={field.value || "__none__"}>
-                          <FormControl>
-                            <SelectTrigger data-testid="select-tenant">
-                              <SelectValue placeholder="Select tenant for report names" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="__none__">No Tenant Selected</SelectItem>
-                            {tenants.map((tenant: any) => (
-                              <SelectItem key={tenant.id} value={tenant.id}>
-                                {tenant.firstName} {tenant.lastName}
-                                {tenant.assignment?.isActive && " (Active)"}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                )}
-
-                <FormField
-                  control={form.control}
-                  name="type"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Inspection Type</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-type">
-                            <SelectValue placeholder="Select type" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="check_in">Check In</SelectItem>
-                          <SelectItem value="check_out">Check Out</SelectItem>
-                          <SelectItem value="routine">Routine</SelectItem>
-                          <SelectItem value="maintenance">Maintenance</SelectItem>
-                          <SelectItem value="esg_sustainability_inspection">ESG Sustainability Inspection</SelectItem>
-                          <SelectItem value="fire_hazard_assessment">Fire Hazard Assessment</SelectItem>
-                          <SelectItem value="maintenance_inspection">Maintenance Inspection</SelectItem>
-                          <SelectItem value="damage">Damage</SelectItem>
-                          <SelectItem value="emergency">Emergency</SelectItem>
-                          <SelectItem value="safety_compliance">Safety & Compliance</SelectItem>
-                          <SelectItem value="compliance_regulatory">Compliance / Regulatory</SelectItem>
-                          <SelectItem value="pre_purchase">Pre-Purchase</SelectItem>
-                          <SelectItem value="specialized">Specialized</SelectItem>
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <FormField
-                  control={form.control}
-                  name="templateId"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Template (Optional)</FormLabel>
-                      <Select onValueChange={field.onChange} value={field.value || "__none__"}>
-                        <FormControl>
-                          <SelectTrigger data-testid="select-template">
-                            <SelectValue placeholder="No template" />
-                          </SelectTrigger>
-                        </FormControl>
-                        <SelectContent>
-                          <SelectItem value="__none__">No Template</SelectItem>
-                          {templates.map((template: any) => (
-                            <SelectItem key={template.id} value={template.id}>
-                              {template.name}
-                              {template.version > 1 && ` (v${template.version})`}
-                            </SelectItem>
-                          ))}
-                        </SelectContent>
-                      </Select>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <div
-                  style={{
-                    display: COMPLETION_CHECKLIST_INSPECTION_UI_VISIBLE ? undefined : "none",
-                  }}
-                >
-                  <FormField
-                    control={form.control}
-                    name="completionChecklistId"
-                    render={({ field }) => (
-                      <FormItem>
-                        <FormLabel>Completion checklist (Optional)</FormLabel>
-                        <Select
-                          onValueChange={field.onChange}
-                          value={field.value || "__none__"}
-                        >
-                          <FormControl>
-                            <SelectTrigger data-testid="select-completion-checklist">
-                              <SelectValue placeholder="No checklist" />
-                            </SelectTrigger>
-                          </FormControl>
-                          <SelectContent>
-                            <SelectItem value="__none__">None</SelectItem>
-                            {activeCompletionChecklists.map((checklist: any) => (
-                              <SelectItem key={checklist.id} value={checklist.id}>
-                                {checklist.name}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                        <FormMessage />
-                      </FormItem>
-                    )}
-                  />
-                </div>
-
-                <FormField
-                  control={form.control}
-                  name="scheduledDate"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>
-                        Scheduled Date ({locale.dateFormat.toUpperCase()})
-                      </FormLabel>
-                      <FormControl>
-                        <LocaleDateInput
-                          value={field.value}
-                          onChange={(ymd) => field.onChange(ymd ?? "")}
-                          onBlur={field.onBlur}
-                          name={field.name}
-                          ref={field.ref}
-                          data-testid="input-scheduled-date"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <div className="space-y-3 rounded-lg border border-border/70 p-3">
-                  <div className="space-y-1.5">
-                    <FormLabel htmlFor="assignee-kind">Assign to</FormLabel>
-                    <Select
-                      value={assigneeKind || undefined}
-                      onValueChange={(value: "team" | "tenant") => {
-                        setAssigneeKind(value);
-                        form.setValue("clerkId", "");
-                      }}
-                      disabled={
-                        form.watch("targetType") === "property" && !selectedPropertyId
-                      }
-                    >
-                      <SelectTrigger id="assignee-kind" data-testid="select-assignee-kind">
-                        <SelectValue
-                          placeholder={
-                            form.watch("targetType") === "property" && !selectedPropertyId
-                              ? "Select a property first"
-                              : "Choose role"
-                          }
-                        />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="team">Inspector / maintenance</SelectItem>
-                        {form.watch("targetType") === "property" && (
-                          <SelectItem
-                            value="tenant"
-                            disabled={propertyTenantAssignees.length === 0}
-                          >
-                            Tenant
-                            {propertyTenantAssignees.length === 0
-                              ? " (none on this property)"
-                              : ""}
-                          </SelectItem>
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  {assigneeKind ? (
-                    <FormField
-                      control={form.control}
-                      name="clerkId"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>
-                            {assigneeKind === "tenant"
-                              ? "Select tenant"
-                              : "Select inspector / maintenance"}
-                          </FormLabel>
-                          <Select
-                            onValueChange={field.onChange}
-                            value={field.value}
-                            disabled={
-                              assigneeKind === "team"
-                                ? teamAssignees.length === 0
-                                : propertyTenantAssignees.length === 0
-                            }
-                          >
-                            <FormControl>
-                              <SelectTrigger data-testid="select-clerk">
-                                <SelectValue
-                                  placeholder={
-                                    assigneeKind === "tenant"
-                                      ? "Select tenant"
-                                      : "Select team member"
-                                  }
-                                />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              {assigneeKind === "team"
-                                ? teamAssignees.map((assignee: any) => (
-                                    <SelectItem key={assignee.id} value={assignee.id}>
-                                      {assignee.firstName} {assignee.lastName} (
-                                      {getInspectionAssigneeRoleLabel(assignee.role)})
-                                    </SelectItem>
-                                  ))
-                                : propertyTenantAssignees.map((assignee: any) => (
-                                    <SelectItem key={assignee.id} value={assignee.id}>
-                                      {assignee.firstName} {assignee.lastName}
-                                    </SelectItem>
-                                  ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-                  ) : null}
-                </div>
-
-                <FormField
-                  control={form.control}
-                  name="notes"
-                  render={({ field }) => (
-                    <FormItem>
-                      <FormLabel>Notes (Optional)</FormLabel>
-                      <FormControl>
-                        <Textarea
-                          placeholder="Any additional notes..."
-                          {...field}
-                          data-testid="input-notes"
-                        />
-                      </FormControl>
-                      <FormMessage />
-                    </FormItem>
-                  )}
-                />
-
-                <div className="flex gap-2 justify-end">
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setDialogOpen(false);
-                      setAssigneeKind("");
-                    }}
-                    data-testid="button-cancel"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={createInspection.isPending}
-                    data-testid="button-submit"
-                  >
-                    {createInspection.isPending ? "Creating..." : "Create Inspection"}
-                  </Button>
-                </div>
-              </form>
-            </Form>
-          </DialogContent>
-        </Dialog>
           ) : undefined
         }
       />
@@ -1077,39 +637,30 @@ export default function Inspections() {
         <div className="hidden md:flex flex-wrap gap-3 items-end">
             <div className="w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:max-w-xs">
               <label className="text-xs font-medium mb-1.5 block text-muted-foreground">Block</label>
-              <Select value={filterBlockId || "__all__"} onValueChange={(value) => setFilterBlockId(value === "__all__" ? "" : value)}>
-                <SelectTrigger className="h-8" data-testid="filter-block">
-                  <SelectValue placeholder="All blocks" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All blocks</SelectItem>
-                  {blocks.map((block: any) => (
-                    <SelectItem key={block.id} value={block.id}>
-                      {block.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <BlockSelect
+                blocks={blocks}
+                value={filterBlockId || ""}
+                allowNone
+                noneLabel="All blocks"
+                placeholder="All blocks"
+                size="sm"
+                onValueChange={setFilterBlockId}
+                data-testid="filter-block"
+              />
             </div>
             <div className="w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:max-w-xs">
               <label className="text-xs font-medium mb-1.5 block text-muted-foreground">Property</label>
-              <Select 
-                value={filterPropertyId || "__all__"} 
-                onValueChange={(value) => setFilterPropertyId(value === "__all__" ? "" : value)}
+              <PropertySelect
+                properties={filteredProperties}
+                value={filterPropertyId || ""}
+                allowNone
+                noneLabel="All properties"
+                placeholder="All properties"
+                size="sm"
                 disabled={!filterBlockId && filteredProperties.length === 0}
-              >
-                <SelectTrigger className="h-8" data-testid="filter-property">
-                  <SelectValue placeholder="All properties" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="__all__">All properties</SelectItem>
-                  {filteredProperties.map((property: any) => (
-                    <SelectItem key={property.id} value={property.id}>
-                      {property.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+                onValueChange={setFilterPropertyId}
+                data-testid="filter-property"
+              />
             </div>
             <div className="w-full sm:w-auto sm:flex-1 sm:min-w-0 sm:max-w-[180px]">
               <label className="text-xs font-medium mb-1.5 block text-muted-foreground">Status</label>
@@ -1202,40 +753,27 @@ export default function Inspections() {
             <div className="space-y-4 mt-6">
               <div className="space-y-2">
                 <label className="text-sm font-medium">Block</label>
-                <Select value={filterBlockId || "__all__"} onValueChange={(value) => setFilterBlockId(value === "__all__" ? "" : value)}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All blocks" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All blocks</SelectItem>
-                    {blocks.map((block: any) => (
-                      <SelectItem key={block.id} value={block.id}>
-                        {block.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <BlockSelect
+                  blocks={blocks}
+                  value={filterBlockId || ""}
+                  allowNone
+                  noneLabel="All blocks"
+                  placeholder="All blocks"
+                  onValueChange={setFilterBlockId}
+                />
               </div>
 
               <div className="space-y-2">
                 <label className="text-sm font-medium">Property</label>
-                <Select 
-                  value={filterPropertyId || "__all__"} 
-                  onValueChange={(value) => setFilterPropertyId(value === "__all__" ? "" : value)}
+                <PropertySelect
+                  properties={filteredProperties}
+                  value={filterPropertyId || ""}
+                  allowNone
+                  noneLabel="All properties"
+                  placeholder="All properties"
                   disabled={!filterBlockId && filteredProperties.length === 0}
-                >
-                  <SelectTrigger>
-                    <SelectValue placeholder="All properties" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__all__">All properties</SelectItem>
-                    {filteredProperties.map((property: any) => (
-                      <SelectItem key={property.id} value={property.id}>
-                        {property.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  onValueChange={setFilterPropertyId}
+                />
               </div>
 
               <div className="space-y-2">

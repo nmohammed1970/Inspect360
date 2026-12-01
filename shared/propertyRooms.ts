@@ -57,7 +57,7 @@ const HEADING_SMALL_WORDS = new Set([
 
 /**
  * Title-case headings for display (Bathroom, Overall Condition, Walls and Paint).
- * Leaves intentional mid-word casing alone only by normalizing each word.
+ * Preserves fully uppercase tokens (HMO, ESG, SMOKE) so template acronyms keep their casing.
  */
 export function formatDisplayHeading(text: string | null | undefined): string {
   const raw = String(text || "")
@@ -69,6 +69,11 @@ export function formatDisplayHeading(text: string | null | undefined): string {
     .map((word, index) => {
       if (!word) return word;
       if (/^\d+(\.\d+)?$/.test(word)) return word;
+      // Keep intentional ALL-CAPS words/acronyms (HMO, HHSRS, SMOKE, …)
+      const core = word.replace(/[^A-Za-z0-9]+/g, "");
+      if (core.length >= 2 && core === core.toUpperCase() && /[A-Z]/.test(core)) {
+        return word;
+      }
       const lower = word.toLowerCase();
       if (index > 0 && HEADING_SMALL_WORDS.has(lower)) return lower;
       return lower.charAt(0).toUpperCase() + lower.slice(1);

@@ -90,24 +90,20 @@ type DashboardPayload = {
 };
 
 function LicenceCell({ p, asOf }: { p: PortfolioProfile; asOf: number }) {
-  const evidence = String(p.licenceEvidenceStatus || "").toUpperCase();
   const status = String(p.licenceStatus || "").toUpperCase();
+  const verified = isLicenceVerified(p);
 
-  if (status === "UNDER_REVIEW" || status === "DRAFT" || evidence === "UNKNOWN") {
-    return (
-      <StatusPill tone="info">
-        {status === "UNDER_REVIEW" || status === "DRAFT" ? "Under review" : "Not on file"}
-      </StatusPill>
-    );
+  if (!verified && (status === "UNDER_REVIEW" || status === "DRAFT")) {
+    return <StatusPill tone="info">Under review</StatusPill>;
   }
-  if (p.licenceEvidenceMissing && !p.expiryDate) {
+  if (!verified && (p.licenceEvidenceMissing || !p.expiryDate)) {
     return <StatusPill tone="info">Not on file</StatusPill>;
   }
   if (isLicenceExpired(p, asOf)) {
     return <StatusPill tone="urgent">Expired record</StatusPill>;
   }
   const d = daysUntil(p.expiryDate, asOf);
-  if (d != null && d <= 30 && isLicenceVerified(p)) {
+  if (d != null && d <= 30 && verified) {
     return <StatusPill tone="warning">Expires soon</StatusPill>;
   }
   if (p.expiryDate) {
@@ -290,7 +286,7 @@ export default function HmoDashboard() {
     >
       <PageHeader
         icon={Shield}
-        title="HMO portfolio overview"
+        title="HMO Portfolio overview"
         description="Prioritise risks, stay ahead of deadlines and keep records verified."
         actions={
           <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap">
@@ -600,7 +596,7 @@ export default function HmoDashboard() {
       <Dialog open={reportOpen} onOpenChange={setReportOpen}>
         <DialogContent className="w-[calc(100vw-2rem)] max-w-5xl max-h-[min(90vh,calc(100dvh-1.5rem))] sm:max-w-5xl lg:max-w-6xl">
           <DialogHeader>
-            <DialogTitle>HMO portfolio report</DialogTitle>
+            <DialogTitle>HMO Portfolio report</DialogTitle>
             <DialogDescription>
               Management-ready snapshot built from your current HMO portfolio records.
             </DialogDescription>

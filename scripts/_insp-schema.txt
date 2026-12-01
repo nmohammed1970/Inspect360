@@ -1,0 +1,30 @@
+const createInspectionSchema = z.object({
+  targetType: z.enum(["property", "block"]),
+  propertyId: z.string().optional(),
+  blockId: z.string().optional(),
+  tenantId: z.string().optional(),
+  type: z.enum(["check_in", "check_out", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]),
+  scheduledDate: z.string().min(1, "Scheduled date is required"),
+  templateId: z.string().optional(),
+  completionChecklistId: z.string().optional(),
+  clerkId: z.string().optional(),
+  notes: z.string().optional(),
+}).superRefine((data, ctx) => {
+  if (data.targetType === "property" && !data.propertyId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Please select a property",
+      path: ["propertyId"],
+    });
+  }
+  if (data.targetType === "block" && !data.blockId) {
+    ctx.addIssue({
+      code: z.ZodIssueCode.custom,
+      message: "Please select a block",
+      path: ["blockId"],
+    });
+  }
+});
+
+type CreateInspectionData = z.infer<typeof createInspectionSchema>;
+

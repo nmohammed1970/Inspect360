@@ -12,6 +12,7 @@ import { useBackHref } from "@/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   formatInspectionStatus,
+  formatInspectionType,
   formatMaintenanceStatus,
 } from "@shared/inspectionLabels";
 import {
@@ -66,13 +67,11 @@ import {
 } from "lucide-react";
 import { CommunicationsActivityTimeline } from "@/components/communications/ActivityTimeline";
 import { Label } from "@/components/ui/label";
-import { PropertyFormDialog } from "@/components/PropertyFormDialog";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useLocale } from "@/contexts/LocaleContext";
 import { MapPreview } from "@/components/MapPreview";
-import AddTenantDialog from "@/components/AddTenantDialog";
 import { cn } from "@/lib/utils";
 import { pagePad, dialogContentBase, formGrid2, textBreak, tabsListScroll, tabTriggerResponsive } from "@/lib/responsive";
 import {
@@ -236,7 +235,6 @@ export default function PropertyDetail() {
     return "overview";
   })();
   const [activeTab, setActiveTab] = useState(resolvedTab);
-  const [editDialogOpen, setEditDialogOpen] = useState(false);
   const [inventoryDialogOpen, setInventoryDialogOpen] = useState(false);
   const [selectedInventoryItem, setSelectedInventoryItem] = useState<AssetInventory | null>(null);
   const { toast } = useToast();
@@ -702,14 +700,12 @@ export default function PropertyDetail() {
               History
             </Button>
           </Link>
-          <Button
-            className="gap-2"
-            onClick={() => setEditDialogOpen(true)}
-            data-testid="button-edit-property"
-          >
-            <Pencil className="h-4 w-4" />
-            Edit
-          </Button>
+          <Link href={`/properties/${propertyId}/edit`}>
+            <Button className="gap-2" data-testid="button-edit-property">
+              <Pencil className="h-4 w-4" />
+              Edit
+            </Button>
+          </Link>
         </div>
       </div>
 
@@ -945,6 +941,11 @@ export default function PropertyDetail() {
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-2 flex-1">
                           <CardTitle className="text-base">{inspection.templateName}</CardTitle>
+                          {inspection.type ? (
+                            <p className="text-sm text-muted-foreground">
+                              {formatInspectionType(inspection.type)}
+                            </p>
+                          ) : null}
                           <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                             <div className="flex items-center gap-1">
                               <Calendar className="h-3 w-3" />
@@ -978,20 +979,13 @@ export default function PropertyDetail() {
         <TabsContent value="tenants" className="space-y-4">
           <div className="flex justify-between items-center">
             <h2 className="text-xl font-semibold">Tenants</h2>
-            <AddTenantDialog
-              propertyId={propertyId!}
-              onSuccess={() => {
-                queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "tenants"] });
-                queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "stats"] });
-                queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "rent-periods"] });
-              }}
-            >
+            <Link href={`/properties/${propertyId}/tenants/new`}>
               <Button data-testid="button-assign-tenant" size="sm" className="text-xs md:text-sm h-8 md:h-10 px-2 md:px-4">
                 <Plus className="mr-1 md:mr-2 h-3 w-3 md:h-4 md:w-4" />
                 <span className="hidden sm:inline">Assign Tenant</span>
                 <span className="sm:hidden">Assign</span>
               </Button>
-            </AddTenantDialog>
+            </Link>
           </div>
 
           {tenants.length === 0 ? (
@@ -999,19 +993,12 @@ export default function PropertyDetail() {
               <CardContent className="flex flex-col items-center justify-center py-12">
                 <User className="h-12 w-12 text-muted-foreground mb-4" />
                 <p className="text-muted-foreground mb-4">No tenants assigned</p>
-                <AddTenantDialog
-                  propertyId={propertyId!}
-                  onSuccess={() => {
-                    queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "tenants"] });
-                    queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "stats"] });
-                    queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "rent-periods"] });
-                  }}
-                >
+                <Link href={`/properties/${propertyId}/tenants/new`}>
                   <Button data-testid="button-assign-first-tenant" size="sm">
                     <Plus className="mr-2 h-4 w-4" />
                     Assign Tenant
                   </Button>
-                </AddTenantDialog>
+                </Link>
               </CardContent>
             </Card>
           ) : (
@@ -1344,12 +1331,6 @@ export default function PropertyDetail() {
           <PropertyExpensesPanel propertyId={propertyId!} />
         </TabsContent>
       </Tabs>
-      <PropertyFormDialog
-        open={editDialogOpen}
-        onOpenChange={setEditDialogOpen}
-        property={property}
-      />
-
       {/* Inventory Item Details Dialog */}
       <Dialog open={inventoryDialogOpen} onOpenChange={setInventoryDialogOpen}>
         <DialogContent className={cn(dialogContentBase, "max-w-3xl")}>
