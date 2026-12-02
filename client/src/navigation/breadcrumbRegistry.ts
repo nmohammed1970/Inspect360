@@ -303,17 +303,21 @@ export function isAllowedParentHref(href: string): boolean {
   );
 }
 
+export type BreadcrumbShell = "staff" | "tenant" | "admin";
+
 /**
  * Hierarchy fallback when NavContext trail is missing.
  * Uses resource meta for human labels where available.
+ * `shellOverride` resolves ambiguous roots (`/`, `/dashboard`) for tenants.
  */
 export function defaultHierarchy(
   pathname: string,
   meta: ResourceMeta = {},
+  shellOverride?: BreadcrumbShell,
 ): BreadcrumbItem[] {
   const path = pathname.split("?")[0] || "/";
   const matched = matchRoute(path);
-  const shell = matched?.shell ?? "staff";
+  const shell = shellOverride ?? matched?.shell ?? "staff";
   const rootLabel = shell === "admin" ? "Admin" : shell === "tenant" ? "Home" : "Workspace";
   const rootHref =
     shell === "admin"

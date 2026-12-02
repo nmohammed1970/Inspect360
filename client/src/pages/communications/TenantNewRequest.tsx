@@ -84,7 +84,7 @@ export default function TenantNewRequest() {
     "Your property";
 
   return (
-    <div className={cn("container mx-auto max-w-2xl space-y-6", pagePad)}>
+    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
       <PageHeader
         icon={Plus}
         title="New request"
