@@ -41,7 +41,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 
@@ -263,7 +263,7 @@ export default function TenantsReport() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Blocks</SelectItem>
-                  {blocks.map((block) => (
+                  {sortByName(blocks).map((block) => (
                     <SelectItem key={block.id} value={block.id}>
                       {block.name}
                     </SelectItem>
@@ -280,7 +280,7 @@ export default function TenantsReport() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Properties</SelectItem>
-                  {properties.map((property) => (
+                  {sortByName(properties).map((property) => (
                     <SelectItem key={property.id} value={property.id}>
                       {property.unitNumber || property.address}
                     </SelectItem>
@@ -341,7 +341,7 @@ export default function TenantsReport() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Blocks</SelectItem>
-                    {blocks.map((block) => (
+                    {sortByName(blocks).map((block) => (
                       <SelectItem key={block.id} value={block.id}>
                         {block.name}
                       </SelectItem>
@@ -358,7 +358,7 @@ export default function TenantsReport() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Properties</SelectItem>
-                    {properties.map((property) => (
+                    {sortByName(properties).map((property) => (
                       <SelectItem key={property.id} value={property.id}>
                         {property.unitNumber || property.address}
                       </SelectItem>

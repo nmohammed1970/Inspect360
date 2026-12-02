@@ -9,6 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatGbpMinor } from "@shared/rentSchema";
+import { cn } from "@/lib/utils";
+import { pagePad } from "@/lib/responsive";
 
 function money(minor: number | null | undefined) {
   return formatGbpMinor(Number(minor) || 0);
@@ -45,7 +47,7 @@ export default function TenantMyRent() {
 
   if (isLoading) {
     return (
-      <div className="flex justify-center p-12">
+      <div className={cn(pagePad, "flex justify-center min-w-0")}>
         <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
       </div>
     );
@@ -53,7 +55,7 @@ export default function TenantMyRent() {
 
   if (error) {
     return (
-      <div className="p-6">
+      <div className={cn(pagePad, "min-w-0")}>
         <Card>
           <CardHeader>
             <CardTitle>My Rent</CardTitle>
@@ -67,15 +69,15 @@ export default function TenantMyRent() {
   const balances = data?.balances || {};
 
   return (
-    <div className="p-4 sm:p-6 space-y-4 max-w-3xl mx-auto">
+    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
       <div>
-        <h1 className="text-2xl font-bold">My Rent</h1>
-        <p className="text-sm text-muted-foreground">
+        <h1 className="text-xl md:text-2xl lg:text-3xl font-bold">My Rent</h1>
+        <p className="text-sm md:text-base text-muted-foreground mt-1">
           {data?.property?.name} · Reference {data?.account?.payerReference}
         </p>
       </div>
 
-      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 md:gap-4">
         <Card>
           <CardContent className="pt-4">
             <div className="text-xs text-muted-foreground">Monthly rent</div>

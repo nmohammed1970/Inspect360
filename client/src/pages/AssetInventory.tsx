@@ -612,11 +612,16 @@ export default function AssetInventory() {
                   </div>
 
                   <div className="flex gap-1">
-                    <Link href={`/asset-inventory/${asset.id}/edit`}>
-                      <Button size="icon" variant="ghost" data-testid={`button-edit-${asset.id}`}>
+                    <Button
+                      size="icon"
+                      variant="ghost"
+                      asChild
+                      data-testid={`button-edit-${asset.id}`}
+                    >
+                      <Link href={`/asset-inventory/${asset.id}/edit`}>
                         <Edit2 className="w-4 h-4" />
-                      </Button>
-                    </Link>
+                      </Link>
+                    </Button>
                     <Button
                       size="icon"
                       variant="ghost"

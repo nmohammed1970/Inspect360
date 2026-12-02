@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useRoute, Link } from "wouter";
+import { useRoute, Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -24,7 +24,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocale } from "@/contexts/LocaleContext";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import AddTenantDialog from "@/components/AddTenantDialog";
-import EditTenantDialog from "@/components/EditTenantDialog";
+import { navigateWithContext } from "@/navigation";
 
 interface TenantAssignment {
   id: string;
@@ -54,6 +54,7 @@ interface Property {
 export default function PropertyTenants() {
   const [, params] = useRoute("/properties/:id/tenants");
   const propertyId = params?.id;
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const locale = useLocale();
 
@@ -80,6 +81,25 @@ export default function PropertyTenants() {
     },
     enabled: !!propertyId,
   });
+
+  const openTenantEdit = (tenant: TenantAssignment) => {
+    if (!propertyId) return;
+    const qs = new URLSearchParams({
+      propertyId,
+      assignmentId: tenant.assignment.id,
+    });
+    const returnPath = `/properties/${propertyId}/tenants`;
+    navigateWithContext(navigate, {
+      href: `/tenants/${tenant.id}/edit?${qs.toString()}`,
+      fromPath: returnPath,
+      fromLabel: property?.name || "Property tenants",
+      trail: [
+        { href: "/properties", label: "Properties" },
+        { href: `/properties/${propertyId}`, label: property?.name || "Property" },
+        { href: returnPath, label: "Tenants" },
+      ],
+    });
+  };
 
   const deleteMutation = useMutation({
     mutationFn: async (assignmentId: string) => {
@@ -241,17 +261,16 @@ export default function PropertyTenants() {
           )}
 
           <div className="flex gap-2 pt-2 border-t">
-            <EditTenantDialog propertyId={propertyId!} tenant={tenant}>
-              <Button
-                variant="outline"
-                size="sm"
-                className="flex-1"
-                data-testid={`button-edit-${tenant.id}`}
-              >
-                <Edit className="h-4 w-4 mr-2" />
-                Edit
-              </Button>
-            </EditTenantDialog>
+            <Button
+              variant="outline"
+              size="sm"
+              className="flex-1"
+              data-testid={`button-edit-${tenant.id}`}
+              onClick={() => openTenantEdit(tenant)}
+            >
+              <Edit className="h-4 w-4 mr-2" />
+              Edit
+            </Button>
             <Button
               variant="outline"
               size="sm"

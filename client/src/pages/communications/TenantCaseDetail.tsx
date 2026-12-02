@@ -74,7 +74,7 @@ export default function TenantCaseDetail() {
 
   if (query.isLoading) {
     return (
-      <div className={cn("container mx-auto", pagePad)}>
+      <div className={cn(pagePad, "min-w-0")}>
         <p className="text-sm text-muted-foreground">Loading…</p>
       </div>
     );
@@ -82,7 +82,7 @@ export default function TenantCaseDetail() {
 
   if (!c) {
     return (
-      <div className={cn("container mx-auto", pagePad)}>
+      <div className={cn(pagePad, "min-w-0")}>
         <p className="text-sm text-muted-foreground">Request not found</p>
         <Button asChild variant="outline" className="mt-4">
           <Link href="/tenant/requests">Back</Link>
@@ -92,7 +92,7 @@ export default function TenantCaseDetail() {
   }
 
   return (
-    <div className={cn("container mx-auto max-w-2xl space-y-4", pagePad)}>
+    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
       <PageHeader
         icon={MessageSquare}
         title={c.subject}

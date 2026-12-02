@@ -16,8 +16,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { buildBreadcrumbs, collapseBreadcrumbs } from "./buildBreadcrumbs";
 import { useBreadcrumbLabels } from "./useBreadcrumbLabels";
-import { isBreadcrumbExcluded } from "./breadcrumbRegistry";
+import {
+  isBreadcrumbExcluded,
+  type BreadcrumbShell,
+} from "./breadcrumbRegistry";
 import type { BreadcrumbItem as Crumb } from "./types";
+import { useAuth } from "@/hooks/useAuth";
 
 function useCollapseThreshold() {
   const [narrow, setNarrow] = useState(false);
@@ -96,6 +100,7 @@ function CrumbNodes({
  */
 export function AppBreadcrumbs() {
   const [location] = useLocation();
+  const { user } = useAuth();
   const pathname = location.split("?")[0] || "/";
   const search = location.includes("?")
     ? location.slice(location.indexOf("?"))
@@ -107,7 +112,11 @@ export function AppBreadcrumbs() {
     return null;
   }
 
-  const crumbs = buildBreadcrumbs({ pathname, search, meta });
+  // `/` and `/dashboard` are registered as staff patterns; tenants need an override.
+  const shellOverride: BreadcrumbShell | undefined =
+    user?.role === "tenant" ? "tenant" : undefined;
+
+  const crumbs = buildBreadcrumbs({ pathname, search, meta, shellOverride });
   if (crumbs.length === 0) return null;
 
   const { visible, overflow } = collapseBreadcrumbs(

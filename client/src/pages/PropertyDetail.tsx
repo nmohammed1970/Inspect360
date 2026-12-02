@@ -7,8 +7,8 @@ import {
 import { SiteMaintenanceFinancePanel } from "@/components/maintenance-quotes/SiteMaintenanceFinancePanel";
 import { HmoPropertyPanel } from "@/components/hmo/HmoPropertyPanel";
 import { useState, useEffect, useMemo } from "react";
-import { useRoute, Link, useSearch } from "wouter";
-import { useBackHref } from "@/navigation";
+import { useRoute, Link, useSearch, useLocation } from "wouter";
+import { useBackHref, navigateWithContext } from "@/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   formatInspectionStatus,
@@ -16,7 +16,6 @@ import {
   formatMaintenanceStatus,
 } from "@shared/inspectionLabels";
 import {
-  complianceDocTone,
   inspectionStatusTone,
   maintenanceRequestStatusTone,
   priorityTone,
@@ -35,8 +34,16 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import ComplianceCalendar from "@/components/ComplianceCalendar";
 import ComplianceDocumentCalendar from "@/components/ComplianceDocumentCalendar";
-import { insertComplianceDocumentSchema, type AssetInventory } from "@shared/schema";
-import { computeDocumentComplianceRate } from "@shared/complianceDocTypes";
+import {
+  ComplianceDocumentCard,
+  type ComplianceDocumentCardDoc,
+} from "@/components/ComplianceDocumentCard";
+import { insertComplianceDocumentSchema, type AssetInventory, type Tag } from "@shared/schema";
+import {
+  computeDocumentComplianceRate,
+  DEFAULT_COMPLIANCE_DOC_TYPES,
+  filterApplicableComplianceTypes,
+} from "@shared/complianceDocTypes";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
@@ -49,7 +56,6 @@ import {
   MapPin,
   Calendar,
   CheckCircle2,
-  AlertCircle,
   User,
   Upload,
   Pencil,
@@ -182,10 +188,14 @@ interface ComplianceDoc {
   id: string;
   documentName: string;
   documentType: string;
+  validFrom?: string | null;
   expiryDate: string | null;
   status: string;
   documentUrl?: string;
   createdAt?: string;
+  uploadedAt?: string;
+  propertyId?: string | null;
+  blockId?: string | null;
   sourceWorkOrderId?: string | null;
 }
 
@@ -206,8 +216,10 @@ export default function PropertyDetail() {
   const [, params] = useRoute("/properties/:id");
   const propertyId = params?.id;
   const searchParams = useSearch();
+  const [, navigate] = useLocation();
   const urlTab = new URLSearchParams(searchParams).get("tab");
   const backHref = useBackHref("/properties");
+  const [selectedComplianceDoc, setSelectedComplianceDoc] = useState<string | null>(null);
   const { rentalsEnabled, tenanciesEnabled, complianceEnabled, maintenanceEnabled, hmoComplianceEnabled, communicationsEnabled } = useCompanyModules();
   const propertyTabs = useMemo(() => {
     const tabs = new Set([
@@ -490,8 +502,89 @@ export default function PropertyDetail() {
     enabled: !!propertyId && complianceEnabled,
   });
 
+  const { data: complianceTags = [] } = useQuery<Tag[]>({
+    queryKey: ["/api/tags"],
+    enabled: !!propertyId && complianceEnabled,
+  });
+
+  const { data: selectedComplianceDocTags = [] } = useQuery<Tag[]>({
+    queryKey: ["/api/compliance", selectedComplianceDoc, "tags"],
+    enabled: Boolean(selectedComplianceDoc) && complianceEnabled,
+  });
+
+  const addComplianceTagMutation = useMutation({
+    mutationFn: ({ docId, tagId }: { docId: string; tagId: string }) =>
+      apiRequest("POST", `/api/compliance/${docId}/tags/${tagId}`, {}),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/compliance", vars.docId, "tags"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "compliance"] });
+    },
+  });
+
+  const removeComplianceTagMutation = useMutation({
+    mutationFn: ({ docId, tagId }: { docId: string; tagId: string }) =>
+      apiRequest("DELETE", `/api/compliance/${docId}/tags/${tagId}`, {}),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/compliance", vars.docId, "tags"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/properties", propertyId, "compliance"] });
+    },
+  });
+
+  const propertyComplianceReturnPath = propertyId
+    ? `/properties/${propertyId}?tab=compliance-schedule`
+    : "/properties";
+
+  const openComplianceEdit = (doc: ComplianceDocumentCardDoc) => {
+    navigateWithContext(navigate, {
+      href: `/compliance/${doc.id}/edit`,
+      fromPath: propertyComplianceReturnPath,
+      fromLabel: property?.name || "Property",
+      trail: [
+        { href: "/properties", label: "Properties" },
+        { href: propertyComplianceReturnPath, label: property?.name || "Property" },
+      ],
+    });
+  };
+
+  const openComplianceUpload = () => {
+    const href = propertyId
+      ? `/compliance/new?propertyId=${encodeURIComponent(propertyId)}`
+      : "/compliance/new";
+    navigateWithContext(navigate, {
+      href,
+      fromPath: propertyComplianceReturnPath,
+      fromLabel: property?.name || "Property",
+      trail: [
+        { href: "/properties", label: "Properties" },
+        { href: propertyComplianceReturnPath, label: property?.name || "Property" },
+      ],
+    });
+  };
+
+  const { data: complianceApplicability } = useQuery<{ notApplicable: string[] }>({
+    queryKey: ["/api/properties", propertyId, "compliance-applicability"],
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/properties/${propertyId}/compliance-applicability`,
+        { credentials: "include" },
+      );
+      if (!res.ok) return { notApplicable: [] };
+      return res.json();
+    },
+    enabled: !!propertyId && complianceEnabled,
+  });
+
   const complianceRateFromDocs = computeDocumentComplianceRate(
-    compliance.map((d) => ({ documentType: d.documentType, expiryDate: d.expiryDate })),
+    compliance.map((d) => ({
+      documentType: d.documentType,
+      validFrom: d.validFrom,
+      expiryDate: d.expiryDate,
+    })),
+    new Date(),
+    filterApplicableComplianceTypes(
+      DEFAULT_COMPLIANCE_DOC_TYPES,
+      complianceApplicability?.notApplicable ?? [],
+    ),
   );
 
   const { data: complianceReport, isLoading: complianceReportLoading } = useQuery({
@@ -1148,15 +1241,18 @@ export default function PropertyDetail() {
           {/* Compliance Documents Section */}
           <div className="flex justify-between items-center">
             <h2 className="text-xl font-semibold">Compliance Documents</h2>
-            <Link href={`/compliance?propertyId=${propertyId}&create=true`}>
-              <Button data-testid="button-new-compliance" size="sm" className="text-xs md:text-sm h-8 md:h-10 px-2 md:px-4">
-                <Upload className="mr-1 md:mr-2 h-3 w-3 md:h-4 md:w-4" />
-                <span className="hidden sm:inline">Upload Document</span>
-                <span className="sm:hidden">Upload</span>
-              </Button>
-            </Link>
+            <Button
+              data-testid="button-new-compliance"
+              size="sm"
+              className="text-xs md:text-sm h-8 md:h-10 px-2 md:px-4"
+              onClick={openComplianceUpload}
+            >
+              <Upload className="mr-1 md:mr-2 h-3 w-3 md:h-4 md:w-4" />
+              <span className="hidden sm:inline">Upload Document</span>
+              <span className="sm:hidden">Upload</span>
+            </Button>
           </div>
-          
+
           {compliance.length === 0 ? (
             <Card>
               <CardContent className="flex flex-col items-center justify-center py-12">
@@ -1165,67 +1261,30 @@ export default function PropertyDetail() {
               </CardContent>
             </Card>
           ) : (
-            <div className="space-y-3">
-              {compliance.map((doc) => {
-                const expiryDate = doc.expiryDate ? new Date(doc.expiryDate) : null;
-                const now = new Date();
-                const daysUntilExpiry = expiryDate ? Math.ceil((expiryDate.getTime() - now.getTime()) / (1000 * 60 * 60 * 24)) : null;
-                
-                return (
-                  <Card key={doc.id} data-testid={`card-compliance-${doc.id}`}>
-                    <CardHeader>
-                      <div className="flex items-start justify-between gap-4">
-                        <div className="space-y-2 flex-1">
-                          <CardTitle className="text-base">{doc.documentName}</CardTitle>
-                          <CardDescription>{doc.documentType}</CardDescription>
-                          {doc.sourceWorkOrderId && (
-                            <p
-                              className="text-xs text-muted-foreground"
-                              data-testid={`text-source-work-order-${doc.id}`}
-                            >
-                              Source: Work Order
-                            </p>
-                          )}
-                          {expiryDate && (
-                            <div className="flex flex-col gap-1">
-                              <div className="flex items-center gap-2 text-sm">
-                                {doc.status === 'expired' ? (
-                                  <>
-                                    <AlertCircle className="h-3 w-3 text-destructive" />
-                                    <span className="text-destructive font-medium">
-                                      Expired {new Date(expiryDate).toLocaleDateString()}
-                                    </span>
-                                  </>
-                                ) : doc.status === 'expiring' ? (
-                                  <>
-                                    <AlertCircle className="h-3 w-3 text-orange-500" />
-                                    <span className="text-orange-500 font-medium">
-                                      Expires in {daysUntilExpiry} days ({new Date(expiryDate).toLocaleDateString()})
-                                    </span>
-                                  </>
-                                ) : (
-                                  <>
-                                    <CheckCircle2 className="h-3 w-3 text-[color:var(--brand-success)]" />
-                                    <span className="text-muted-foreground">
-                                      Expires: {new Date(expiryDate).toLocaleDateString()}
-                                    </span>
-                                  </>
-                                )}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-                        <StatusBadge
-                          tone={complianceDocTone(doc.status)}
-                          appearance="solid"
-                        >
-                          {doc.status === 'expired' ? 'Expired' : doc.status === 'expiring' ? 'Expiring Soon' : 'Valid'}
-                        </StatusBadge>
-                      </div>
-                    </CardHeader>
-                  </Card>
-                );
-              })}
+            <div className="grid gap-4">
+              {compliance.map((doc) => (
+                <ComplianceDocumentCard
+                  key={doc.id}
+                  doc={{
+                    id: doc.id,
+                    documentType: doc.documentType,
+                    validFrom: doc.validFrom || doc.createdAt || doc.uploadedAt,
+                    expiryDate: doc.expiryDate,
+                    propertyId: doc.propertyId ?? propertyId,
+                    blockId: doc.blockId,
+                    sourceWorkOrderId: doc.sourceWorkOrderId,
+                    createdAt: doc.createdAt || doc.uploadedAt,
+                  }}
+                  hideEntityChips
+                  allTags={complianceTags}
+                  docTags={selectedComplianceDoc === doc.id ? selectedComplianceDocTags : []}
+                  tagsExpanded={selectedComplianceDoc === doc.id}
+                  onExpandTags={setSelectedComplianceDoc}
+                  onAddTag={(docId, tagId) => addComplianceTagMutation.mutate({ docId, tagId })}
+                  onRemoveTag={(docId, tagId) => removeComplianceTagMutation.mutate({ docId, tagId })}
+                  onEdit={openComplianceEdit}
+                />
+              ))}
             </div>
           )}
         </TabsContent>
@@ -1533,8 +1592,20 @@ export default function PropertyDetail() {
                 </Button>
                 <Button
                   onClick={() => {
+                    if (!selectedInventoryItem?.id) return;
                     setInventoryDialogOpen(false);
-                    window.location.href = `/asset-inventory?propertyId=${propertyId}`;
+                    const returnPath = propertyId
+                      ? `/properties/${propertyId}?tab=inventory`
+                      : "/properties";
+                    navigateWithContext(navigate, {
+                      href: `/asset-inventory/${selectedInventoryItem.id}/edit`,
+                      fromPath: returnPath,
+                      fromLabel: property?.name || "Property",
+                      trail: [
+                        { href: "/properties", label: "Properties" },
+                        { href: returnPath, label: property?.name || "Property" },
+                      ],
+                    });
                   }}
                 >
                   Edit in Inventory

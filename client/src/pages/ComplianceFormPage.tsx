@@ -1,6 +1,6 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useLocation, useRoute } from "wouter";
+import { useLocation, useRoute, useSearch } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
@@ -8,6 +8,7 @@ import { ShieldAlert } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import {
   Select,
   SelectContent,
@@ -22,38 +23,71 @@ import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
 import { LocaleDateInput } from "@/components/LocaleDateInput";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { extractFileUrlFromUploadResponse } from "@/lib/utils";
+import { extractFileUrlFromUploadResponse, sortByName } from "@/lib/utils";
 import { useBackHref } from "@/navigation/useBackHref";
+import { DEFAULT_COMPLIANCE_DOC_TYPES } from "@shared/complianceDocTypes";
 import type { ComplianceDocument, Property, Block } from "@shared/schema";
 
-const uploadSchema = z.object({
-  title: z.string().min(1, "Title is required"),
-  documentType: z.string().min(1, "Type is required"),
-  propertyId: z.string().optional(),
-  blockId: z.string().optional(),
-  expiryDate: z.string().optional(),
-});
+const uploadSchema = z
+  .object({
+    title: z.string().min(1, "Title is required"),
+    documentType: z.string().min(1, "Type is required"),
+    propertyId: z.string().optional(),
+    blockId: z.string().optional(),
+    validFrom: z.string().min(1, "Valid from date is required"),
+    expiryDate: z.string().min(1, "Expiry date is required"),
+  })
+  .superRefine((data, ctx) => {
+    if (!data.propertyId && !data.blockId) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["propertyId"],
+        message: "Select a property, a block, or both",
+      });
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["blockId"],
+        message: "Select a property, a block, or both",
+      });
+    }
+    if (data.validFrom && data.expiryDate && data.expiryDate < data.validFrom) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ["expiryDate"],
+        message: "Expiry date must be on or after Valid from",
+      });
+    }
+  });
 
 type FormValues = z.infer<typeof uploadSchema>;
 
 export default function ComplianceFormPage() {
   const { toast } = useToast();
   const [, navigate] = useLocation();
+  const search = useSearch();
+  const searchParams = new URLSearchParams(search);
+  const prefillPropertyId = searchParams.get("propertyId") || "";
+  const prefillBlockId = searchParams.get("blockId") || "";
   const [isEdit, editParams] = useRoute("/compliance/:id/edit");
   const docId = isEdit ? editParams?.id : undefined;
   const backHref = useBackHref("/compliance");
   const [documentUrls, setDocumentUrls] = useState<string[]>([]);
+  const [selectedPropertyIds, setSelectedPropertyIds] = useState<string[]>([]);
 
   const form = useForm<FormValues>({
     resolver: zodResolver(uploadSchema),
     defaultValues: {
       title: "",
-      documentType: "other",
-      propertyId: "",
-      blockId: "",
+      documentType: "",
+      propertyId: prefillPropertyId,
+      blockId: prefillBlockId,
+      validFrom: new Date().toISOString().split("T")[0],
       expiryDate: "",
     },
   });
+
+  const watchedBlockId = form.watch("blockId");
+  const watchedType = form.watch("documentType");
 
   const { data: existing, isLoading } = useQuery<ComplianceDocument>({
     queryKey: ["/api/compliance", docId],
@@ -68,14 +102,41 @@ export default function ComplianceFormPage() {
       return res.json();
     },
   });
+  const { data: customDocTypes = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ["/api/compliance/document-types"],
+  });
+
+  const allDocumentTypes = useMemo(() => {
+    const custom = customDocTypes.map((t) => t.name).filter(Boolean);
+    return Array.from(new Set([...DEFAULT_COMPLIANCE_DOC_TYPES, ...custom])).sort((a, b) =>
+      a.localeCompare(b),
+    );
+  }, [customDocTypes]);
+
+  const blockProperties = useMemo(() => {
+    if (!watchedBlockId) return [];
+    return sortByName(properties.filter((p) => p.blockId === watchedBlockId));
+  }, [properties, watchedBlockId]);
+
+  useEffect(() => {
+    if (docId || existing) return;
+    if (!prefillPropertyId && !prefillBlockId) return;
+    form.setValue("propertyId", prefillPropertyId);
+    form.setValue("blockId", prefillBlockId);
+  }, [docId, existing, prefillPropertyId, prefillBlockId, form]);
 
   useEffect(() => {
     if (!existing) return;
     form.reset({
-      title: existing.title || "",
-      documentType: existing.documentType || "other",
+      title: (existing as any).title || existing.documentType || "",
+      documentType: existing.documentType || "",
       propertyId: existing.propertyId || "",
       blockId: existing.blockId || "",
+      validFrom: existing.validFrom
+        ? new Date(existing.validFrom as any).toISOString().split("T")[0]
+        : existing.createdAt
+          ? new Date(existing.createdAt as any).toISOString().split("T")[0]
+          : new Date().toISOString().split("T")[0],
       expiryDate: existing.expiryDate
         ? new Date(existing.expiryDate as any).toISOString().split("T")[0]
         : "",
@@ -83,14 +144,28 @@ export default function ComplianceFormPage() {
     if (existing.documentUrl) setDocumentUrls([existing.documentUrl]);
   }, [existing, form]);
 
+  // Keep title in sync with type on create when title is empty or still matches previous type
+  useEffect(() => {
+    if (docId) return;
+    if (!watchedType) return;
+    const currentTitle = form.getValues("title");
+    if (!currentTitle || allDocumentTypes.includes(currentTitle)) {
+      form.setValue("title", watchedType, { shouldValidate: true });
+    }
+  }, [watchedType, docId, form, allDocumentTypes]);
+
   const saveMutation = useMutation({
     mutationFn: async (data: FormValues) => {
       const payload = {
         ...data,
         propertyId: data.propertyId || null,
         blockId: data.blockId || null,
+        validFrom: data.validFrom || null,
+        expiryDate: data.expiryDate || null,
         documentUrl: documentUrls[0] || existing?.documentUrl,
         documentUrls: documentUrls.length ? documentUrls : undefined,
+        propertyIds:
+          !docId && selectedPropertyIds.length > 0 ? selectedPropertyIds : undefined,
       };
       if (docId) {
         const res = await apiRequest("PATCH", `/api/compliance/${docId}`, payload);
@@ -99,8 +174,23 @@ export default function ComplianceFormPage() {
       const res = await apiRequest("POST", "/api/compliance", payload);
       return res.json();
     },
-    onSuccess: () => {
+    onSuccess: (_data, vars) => {
       queryClient.invalidateQueries({ queryKey: ["/api/compliance"] });
+      if (vars.propertyId) {
+        queryClient.invalidateQueries({
+          queryKey: ["/api/properties", vars.propertyId, "compliance"],
+        });
+      }
+      if (vars.blockId) {
+        queryClient.invalidateQueries({
+          queryKey: ["/api/blocks", vars.blockId, "compliance"],
+        });
+      }
+      for (const propId of selectedPropertyIds) {
+        queryClient.invalidateQueries({
+          queryKey: ["/api/properties", propId, "compliance"],
+        });
+      }
       toast({
         title: "Success",
         description: docId ? "Document updated" : "Document uploaded",
@@ -115,6 +205,22 @@ export default function ComplianceFormPage() {
       });
     },
   });
+
+  const togglePropertySelection = (propertyId: string) => {
+    setSelectedPropertyIds((prev) =>
+      prev.includes(propertyId)
+        ? prev.filter((id) => id !== propertyId)
+        : [...prev, propertyId],
+    );
+  };
+
+  const toggleAllBlockProperties = () => {
+    if (selectedPropertyIds.length === blockProperties.length) {
+      setSelectedPropertyIds([]);
+    } else {
+      setSelectedPropertyIds(blockProperties.map((p) => p.id));
+    }
+  };
 
   if (docId && isLoading) {
     return <div className="container mx-auto p-6">Loading...</div>;
@@ -155,20 +261,18 @@ export default function ComplianceFormPage() {
           <div>
             <Label required>Type</Label>
             <Select
-              value={form.watch("documentType")}
-              onValueChange={(v) => form.setValue("documentType", v)}
+              value={form.watch("documentType") || undefined}
+              onValueChange={(v) => form.setValue("documentType", v, { shouldValidate: true })}
             >
               <SelectTrigger data-testid="select-document-type">
-                <SelectValue />
+                <SelectValue placeholder="Select document type" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="gas_safety">Gas Safety</SelectItem>
-                <SelectItem value="electrical">Electrical</SelectItem>
-                <SelectItem value="fire_risk">Fire Risk</SelectItem>
-                <SelectItem value="epc">EPC</SelectItem>
-                <SelectItem value="insurance">Insurance</SelectItem>
-                <SelectItem value="licence">Licence</SelectItem>
-                <SelectItem value="other">Other</SelectItem>
+                {allDocumentTypes.map((type) => (
+                  <SelectItem key={type} value={type}>
+                    {type}
+                  </SelectItem>
+                ))}
               </SelectContent>
             </Select>
           </div>
@@ -179,10 +283,21 @@ export default function ComplianceFormPage() {
               value={form.watch("propertyId") || ""}
               allowNone
               noneLabel="None"
-              placeholder="Optional property"
-              onValueChange={(v) => form.setValue("propertyId", v)}
+              placeholder="Select property"
+              onValueChange={(v) =>
+                form.setValue("propertyId", v, { shouldValidate: true })
+              }
               data-testid="select-property"
             />
+            {form.formState.errors.propertyId ? (
+              <p className="mt-1 text-sm text-destructive">
+                {form.formState.errors.propertyId.message}
+              </p>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Select a property, a block, or both
+              </p>
+            )}
           </div>
           <div>
             <Label>Block</Label>
@@ -191,17 +306,43 @@ export default function ComplianceFormPage() {
               value={form.watch("blockId") || ""}
               allowNone
               noneLabel="None"
-              placeholder="Optional block"
-              onValueChange={(v) => form.setValue("blockId", v)}
+              placeholder="Select block"
+              onValueChange={(v) => {
+                form.setValue("blockId", v, { shouldValidate: true });
+                setSelectedPropertyIds([]);
+              }}
               data-testid="select-block"
             />
+            {form.formState.errors.blockId ? (
+              <p className="mt-1 text-sm text-destructive">
+                {form.formState.errors.blockId.message}
+              </p>
+            ) : null}
           </div>
           <div>
-            <Label>Expiry date</Label>
+            <Label required>Valid from</Label>
+            <LocaleDateInput
+              value={form.watch("validFrom")}
+              onChange={(ymd) => form.setValue("validFrom", ymd ?? "", { shouldValidate: true })}
+              data-testid="input-valid-from"
+            />
+            <p className="mt-1 text-xs text-muted-foreground">
+              Document counts as compliance evidence from this date (not the upload or last-edit
+              date).
+            </p>
+          </div>
+          <div>
+            <Label required>Expiry date</Label>
             <LocaleDateInput
               value={form.watch("expiryDate")}
-              onChange={(ymd) => form.setValue("expiryDate", ymd ?? "")}
+              onChange={(ymd) => form.setValue("expiryDate", ymd ?? "", { shouldValidate: true })}
+              data-testid="input-expiry-date"
             />
+            {form.formState.errors.expiryDate ? (
+              <p className="mt-1 text-sm text-destructive">
+                {form.formState.errors.expiryDate.message}
+              </p>
+            ) : null}
           </div>
           <div className="md:col-span-2 space-y-2">
             <Label required={!docId}>File{docId ? " (optional replacement)" : ""}</Label>
@@ -218,7 +359,9 @@ export default function ComplianceFormPage() {
                   if (!response.ok) continue;
                   const data = await response.json();
                   let uploadURL = data.uploadURL as string;
-                  if (uploadURL.startsWith("/")) uploadURL = `${window.location.origin}${uploadURL}`;
+                  if (uploadURL.startsWith("/")) {
+                    uploadURL = `${window.location.origin}${uploadURL}`;
+                  }
                   const uploadResponse = await fetch(uploadURL, {
                     method: "PUT",
                     body: file,
@@ -231,7 +374,10 @@ export default function ComplianceFormPage() {
                     const body = text ? JSON.parse(text) : null;
                     photoUrl = extractFileUrlFromUploadResponse(
                       {
-                        response: { body, url: uploadResponse.headers.get("Location") || undefined },
+                        response: {
+                          body,
+                          url: uploadResponse.headers.get("Location") || undefined,
+                        },
                         meta: { originalUploadURL: uploadURL },
                       },
                       body,
@@ -244,9 +390,54 @@ export default function ComplianceFormPage() {
               }}
             />
             {documentUrls.length > 0 ? (
-              <p className="text-xs text-muted-foreground">{documentUrls.length} file(s) attached</p>
+              <p className="text-xs text-muted-foreground">
+                {documentUrls.length} file(s) attached
+              </p>
             ) : null}
           </div>
+
+          {!docId && watchedBlockId && blockProperties.length > 0 ? (
+            <div className="md:col-span-2 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <Label className="text-sm font-medium">Also apply to properties (optional)</Label>
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={toggleAllBlockProperties}
+                  data-testid="button-toggle-all-properties"
+                >
+                  {selectedPropertyIds.length === blockProperties.length
+                    ? "Deselect All"
+                    : "Select All"}
+                </Button>
+              </div>
+              <div className="border rounded-md p-3 max-h-48 overflow-y-auto space-y-2">
+                {blockProperties.map((property) => (
+                  <div key={property.id} className="flex items-center gap-2">
+                    <Checkbox
+                      id={`property-${property.id}`}
+                      checked={selectedPropertyIds.includes(property.id)}
+                      onCheckedChange={() => togglePropertySelection(property.id)}
+                      data-testid={`checkbox-property-${property.id}`}
+                    />
+                    <Label
+                      htmlFor={`property-${property.id}`}
+                      className="text-sm cursor-pointer flex-1"
+                    >
+                      {property.name}
+                    </Label>
+                  </div>
+                ))}
+              </div>
+              {selectedPropertyIds.length > 0 ? (
+                <p className="text-xs text-muted-foreground">
+                  Document will also be applied to {selectedPropertyIds.length} propert
+                  {selectedPropertyIds.length === 1 ? "y" : "ies"}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
         </FormSection>
       </form>
     </FormPageLayout>

@@ -10,7 +10,7 @@ import {
   CommandList,
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 
 export type SearchableSelectOption = {
   value: string;
@@ -208,7 +208,7 @@ export function PropertySelect({
 }: PropertySelectProps) {
   const options = useMemo(
     () =>
-      properties.map((property) => ({
+      sortByName(properties).map((property) => ({
         value: property.id,
         label: property.name,
         description: property.address || undefined,
@@ -245,7 +245,7 @@ export function BlockSelect({
 }: BlockSelectProps) {
   const options = useMemo(
     () =>
-      blocks.map((block) => ({
+      sortByName(blocks).map((block) => ({
         value: block.id,
         label: block.name,
         description: block.address || undefined,

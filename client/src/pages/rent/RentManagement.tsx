@@ -142,7 +142,12 @@ export default function RentManagement() {
   const properties = useMemo(() => {
     const map = new Map<string, string>();
     for (const a of accounts) map.set(a.propertyId, a.propertyName);
-    return [...map.entries()];
+    return [...map.entries()].sort((a, b) =>
+      (a[1] || "").localeCompare(b[1] || "", undefined, {
+        sensitivity: "base",
+        numeric: true,
+      }),
+    );
   }, [accounts]);
 
   const filteredAccounts = useMemo(() => {

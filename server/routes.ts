@@ -423,7 +423,7 @@ const isUserOrAdmin = (req: any, res: any, next: any) => {
 import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
 import { ObjectPermission, getObjectAclPolicy } from "./objectAcl";
 import { db } from "./db";
-import { eq, and, lt, gt, desc, inArray, or, sql } from "drizzle-orm";
+import { eq, and, lt, gt, desc, asc, inArray, or, sql } from "drizzle-orm";
 import OpenAI from "openai";
 import bcrypt from "bcryptjs";
 import { z } from "zod";
@@ -544,7 +544,11 @@ import {
 } from "@shared/schema";
 import { pricingService } from "./pricingService";
 import { planChangeStripeUpdateParams } from "@shared/stripeProrationPolicy";
-import { computeDocumentComplianceRate } from "@shared/complianceDocTypes";
+import {
+  computeDocumentComplianceRate,
+  DEFAULT_COMPLIANCE_DOC_TYPES,
+  filterApplicableComplianceTypes,
+} from "@shared/complianceDocTypes";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
 import { isHmoInspection } from "@shared/hmo";
 import {
@@ -5565,7 +5569,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const tenantPropertiesList = await db
           .select()
           .from(properties)
-          .where(inArray(properties.id, propertyIds));
+          .where(inArray(properties.id, propertyIds))
+          .orderBy(asc(properties.name));
 
         return res.json(tenantPropertiesList);
       }
@@ -6026,7 +6031,16 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Get compliance docs for this property — same coverage model as blocks/calendar
       const allComplianceDocs = await storage.getComplianceDocuments(user.organizationId);
       const complianceDocs = allComplianceDocs.filter((d: any) => d.propertyId === id);
-      const complianceRate = computeDocumentComplianceRate(complianceDocs, now);
+      const notApplicable = await storage.getComplianceNotApplicableTypes(
+        user.organizationId,
+        "property",
+        id,
+      );
+      const applicableTypes = filterApplicableComplianceTypes(
+        DEFAULT_COMPLIANCE_DOC_TYPES,
+        notApplicable,
+      );
+      const complianceRate = computeDocumentComplianceRate(complianceDocs, now, applicableTypes);
 
       // Get maintenance requests
       const maintenanceRequests = await storage.getMaintenanceRequestsByProperty(id);
@@ -6224,9 +6238,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           documentName: doc.documentType, // Use documentType as name
           documentType: doc.documentType,
           documentUrl: doc.documentUrl,
+          validFrom: doc.validFrom ?? doc.createdAt ?? null,
           expiryDate: doc.expiryDate,
           status,
           uploadedAt: doc.createdAt,
+          createdAt: doc.createdAt,
+          propertyId: doc.propertyId ?? id,
+          blockId: doc.blockId ?? null,
+          sourceWorkOrderId: doc.sourceWorkOrderId ?? null,
         };
       });
 
@@ -6236,6 +6255,82 @@ export async function registerRoutes(app: Express): Promise<Server> {
       res.status(500).json({ message: "Failed to fetch compliance documents" });
     }
   });
+
+  app.get(
+    "/api/properties/:id/compliance-applicability",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "User not in organization" });
+        }
+        const property = await storage.getProperty(req.params.id);
+        if (!property || property.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Property not found" });
+        }
+        const notApplicable = await storage.getComplianceNotApplicableTypes(
+          user.organizationId,
+          "property",
+          property.id,
+        );
+        res.json({ notApplicable });
+      } catch (error) {
+        console.error("Error fetching property compliance applicability:", error);
+        res.status(500).json({ message: "Failed to fetch compliance applicability" });
+      }
+    },
+  );
+
+  app.put(
+    "/api/properties/:id/compliance-applicability",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "User not in organization" });
+        }
+        const property = await storage.getProperty(req.params.id);
+        if (!property || property.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Property not found" });
+        }
+
+        const requested = Array.isArray(req.body?.notApplicable)
+          ? req.body.notApplicable.map((t: unknown) => String(t || "").trim()).filter(Boolean)
+          : [];
+
+        const allDocs = await storage.getComplianceDocuments(user.organizationId);
+        const typesWithDocs = new Set(
+          allDocs
+            .filter((d: any) => d.propertyId === property.id)
+            .map((d: any) => d.documentType),
+        );
+        const blocked = requested.filter((t: string) => typesWithDocs.has(t));
+        if (blocked.length > 0) {
+          return res.status(400).json({
+            message: `Cannot mark as not applicable while documents exist: ${blocked.join(", ")}`,
+            blocked,
+          });
+        }
+
+        const notApplicable = await storage.setComplianceNotApplicableTypes(
+          user.organizationId,
+          "property",
+          property.id,
+          requested,
+        );
+        res.json({ notApplicable });
+      } catch (error) {
+        console.error("Error updating property compliance applicability:", error);
+        res.status(500).json({ message: "Failed to update compliance applicability" });
+      }
+    },
+  );
 
   // Get property annual compliance report
   app.get("/api/properties/:id/compliance-report", isAuthenticated, requireCompanyModule("compliance"), async (req: any, res) => {
@@ -14917,11 +15012,16 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         });
       }
 
-      const { documentType, documentUrl, expiryDate, propertyId, blockId } = validation.data;
+      const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId } = validation.data;
       const propertyIds = req.body.propertyIds as string[] | undefined;
 
       if (expiryDate && isExpiryDateInPast(expiryDate)) {
         return res.status(400).json({ message: "Expiry date cannot be in the past" });
+      }
+
+      const resolvedValidFrom = validFrom || new Date();
+      if (expiryDate && resolvedValidFrom > expiryDate) {
+        return res.status(400).json({ message: "Valid from date must be on or before expiry date" });
       }
 
       // Create the main document (for block or single property)
@@ -14931,10 +15031,32 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         blockId: blockId || null,
         documentType,
         documentUrl,
+        validFrom: resolvedValidFrom,
         // expiryDate is already a Date object from z.coerce.date() validation
         expiryDate: expiryDate || null,
         uploadedBy: userId,
       });
+
+      const clearNotApplicable = async (
+        entityType: "property" | "block",
+        entityId: string,
+      ) => {
+        const current = await storage.getComplianceNotApplicableTypes(
+          user.organizationId!,
+          entityType,
+          entityId,
+        );
+        if (!current.includes(documentType)) return;
+        await storage.setComplianceNotApplicableTypes(
+          user.organizationId!,
+          entityType,
+          entityId,
+          current.filter((t) => t !== documentType),
+        );
+      };
+
+      if (propertyId) await clearNotApplicable("property", propertyId);
+      if (blockId) await clearNotApplicable("block", blockId);
 
       // If propertyIds are provided, also create documents for each property
       if (propertyIds && Array.isArray(propertyIds) && propertyIds.length > 0) {
@@ -14945,9 +15067,11 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
             blockId: null,
             documentType,
             documentUrl,
+            validFrom: resolvedValidFrom,
             expiryDate: expiryDate || null,
             uploadedBy: userId,
           });
+          await clearNotApplicable("property", propId);
         }
       }
 
@@ -15186,6 +15310,34 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
     }
   });
 
+  app.get(
+    "/api/compliance/:id([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "No organization found" });
+        }
+
+        const doc = await storage.getComplianceDocument(req.params.id);
+        if (!doc || doc.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Compliance document not found" });
+        }
+
+        res.json({
+          ...doc,
+          title: doc.documentType,
+        });
+      } catch (error) {
+        console.error("Error fetching compliance document:", error);
+        res.status(500).json({ message: "Failed to fetch compliance document" });
+      }
+    },
+  );
+
   app.patch("/api/compliance/:id", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res) => {
     try {
       const user = await storage.getUser(req.user.id);
@@ -15218,11 +15370,19 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       }
 
       const updateData: any = { ...validation.data };
+      if (updateData.validFrom) {
+        updateData.validFrom = new Date(updateData.validFrom);
+      }
       if (updateData.expiryDate) {
         updateData.expiryDate = new Date(updateData.expiryDate);
         if (isExpiryDateInPast(updateData.expiryDate)) {
           return res.status(400).json({ message: "Expiry date cannot be in the past" });
         }
+      }
+      const nextValidFrom = updateData.validFrom ?? existingDoc.validFrom ?? existingDoc.createdAt;
+      const nextExpiry = updateData.expiryDate ?? existingDoc.expiryDate;
+      if (nextValidFrom && nextExpiry && new Date(nextValidFrom) > new Date(nextExpiry)) {
+        return res.status(400).json({ message: "Valid from date must be on or before expiry date" });
       }
 
       const updatedDoc = await storage.updateComplianceDocument(docId, updateData);
@@ -16288,9 +16448,14 @@ ${optionalNotes || "No details provided."}`;
           documentName: doc.documentType,
           documentType: doc.documentType,
           documentUrl: doc.documentUrl,
+          validFrom: doc.validFrom ?? doc.createdAt ?? null,
           expiryDate: doc.expiryDate,
           status,
           uploadedAt: doc.createdAt,
+          createdAt: doc.createdAt,
+          propertyId: doc.propertyId ?? null,
+          blockId: doc.blockId ?? id,
+          sourceWorkOrderId: doc.sourceWorkOrderId ?? null,
         };
       });
 
@@ -16300,6 +16465,82 @@ ${optionalNotes || "No details provided."}`;
       res.status(500).json({ message: "Failed to fetch compliance documents" });
     }
   });
+
+  app.get(
+    "/api/blocks/:id/compliance-applicability",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "User not in organization" });
+        }
+        const block = await storage.getBlock(req.params.id);
+        if (!block || block.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Block not found" });
+        }
+        const notApplicable = await storage.getComplianceNotApplicableTypes(
+          user.organizationId,
+          "block",
+          block.id,
+        );
+        res.json({ notApplicable });
+      } catch (error) {
+        console.error("Error fetching block compliance applicability:", error);
+        res.status(500).json({ message: "Failed to fetch compliance applicability" });
+      }
+    },
+  );
+
+  app.put(
+    "/api/blocks/:id/compliance-applicability",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "User not in organization" });
+        }
+        const block = await storage.getBlock(req.params.id);
+        if (!block || block.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Block not found" });
+        }
+
+        const requested = Array.isArray(req.body?.notApplicable)
+          ? req.body.notApplicable.map((t: unknown) => String(t || "").trim()).filter(Boolean)
+          : [];
+
+        const allDocs = await storage.getComplianceDocuments(user.organizationId);
+        const typesWithDocs = new Set(
+          allDocs
+            .filter((d: any) => d.blockId === block.id)
+            .map((d: any) => d.documentType),
+        );
+        const blocked = requested.filter((t: string) => typesWithDocs.has(t));
+        if (blocked.length > 0) {
+          return res.status(400).json({
+            message: `Cannot mark as not applicable while documents exist: ${blocked.join(", ")}`,
+            blocked,
+          });
+        }
+
+        const notApplicable = await storage.setComplianceNotApplicableTypes(
+          user.organizationId,
+          "block",
+          block.id,
+          requested,
+        );
+        res.json({ notApplicable });
+      } catch (error) {
+        console.error("Error updating block compliance applicability:", error);
+        res.status(500).json({ message: "Failed to update compliance applicability" });
+      }
+    },
+  );
 
   // Get block annual compliance report
   app.get("/api/blocks/:id/compliance-report", isAuthenticated, requireCompanyModule("compliance"), async (req: any, res) => {

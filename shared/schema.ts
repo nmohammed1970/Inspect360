@@ -1308,6 +1308,8 @@ export const complianceDocuments = pgTable("compliance_documents", {
   blockId: varchar("block_id"),
   documentType: varchar("document_type").notNull(), // e.g., "Fire Safety", "Insurance", "License"
   documentUrl: text("document_url").notNull(),
+  /** Date the document starts counting as active compliance evidence. */
+  validFrom: timestamp("valid_from"),
   expiryDate: timestamp("expiry_date"),
   status: complianceStatusEnum("status").notNull().default("current"),
   uploadedBy: varchar("uploaded_by").notNull(),
@@ -1321,6 +1323,7 @@ export const insertComplianceDocumentSchema = createInsertSchema(complianceDocum
   createdAt: true,
   updatedAt: true,
 }).extend({
+  validFrom: z.coerce.date().nullable().optional(),
   expiryDate: z.coerce.date().nullable().optional(),
 });
 export type ComplianceDocument = typeof complianceDocuments.$inferSelect;
@@ -1347,6 +1350,39 @@ export const insertComplianceDocumentTypeSchema = createInsertSchema(complianceD
 });
 export type ComplianceDocumentType = typeof complianceDocumentTypes.$inferSelect;
 export type InsertComplianceDocumentType = z.infer<typeof insertComplianceDocumentTypeSchema>;
+
+/** Per-property / per-block exceptions: absence of a row means the type is applicable. */
+export const complianceTypeApplicability = pgTable("compliance_type_applicability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  entityType: varchar("entity_type").notNull(), // "property" | "block"
+  entityId: varchar("entity_id").notNull(),
+  documentType: varchar("document_type").notNull(),
+  /** Stored as false for not-applicable exceptions only. */
+  applicable: boolean("applicable").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("compliance_type_applicability_org_entity_idx").on(
+    table.organizationId,
+    table.entityType,
+    table.entityId,
+  ),
+  uniqueIndex("compliance_type_applicability_unique_idx").on(
+    table.organizationId,
+    table.entityType,
+    table.entityId,
+    table.documentType,
+  ),
+]);
+
+export const insertComplianceTypeApplicabilitySchema = createInsertSchema(complianceTypeApplicability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type ComplianceTypeApplicability = typeof complianceTypeApplicability.$inferSelect;
+export type InsertComplianceTypeApplicability = z.infer<typeof insertComplianceTypeApplicabilitySchema>;
 
 // Maintenance Requests (Internal tracking)
 export const maintenanceRequests = pgTable("maintenance_requests", {

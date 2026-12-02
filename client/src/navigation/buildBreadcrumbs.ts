@@ -5,6 +5,7 @@ import {
   matchRoute,
   resourceKeyFromPath,
   segmentLabel,
+  type BreadcrumbShell,
 } from "./breadcrumbRegistry";
 import { getValidNavContext } from "./navContext";
 
@@ -15,6 +16,8 @@ export type BuildBreadcrumbsInput = {
   meta?: ResourceMeta;
   /** Inject trail for tests; otherwise read from sessionStorage */
   trailOverride?: ReturnType<typeof getValidNavContext>;
+  /** Role-based shell when path patterns are ambiguous (`/`, `/dashboard`) */
+  shellOverride?: BreadcrumbShell;
 };
 
 /**
@@ -35,19 +38,20 @@ export function buildBreadcrumbs(input: BuildBreadcrumbsInput): BreadcrumbItem[]
         : null;
 
   if (ctx && key) {
-    return applyTrail(pathname, ctx, meta);
+    return applyTrail(pathname, ctx, meta, input.shellOverride);
   }
 
-  return applyLabels(defaultHierarchy(pathname, meta), meta);
+  return applyLabels(defaultHierarchy(pathname, meta, input.shellOverride), meta);
 }
 
 function applyTrail(
   pathname: string,
   ctx: NonNullable<ReturnType<typeof getValidNavContext>>,
   meta: ResourceMeta,
+  shellOverride?: BreadcrumbShell,
 ): BreadcrumbItem[] {
   const matched = matchRoute(pathname);
-  const shell = matched?.shell ?? "staff";
+  const shell = shellOverride ?? matched?.shell ?? "staff";
   const rootLabel =
     shell === "admin" ? "Admin" : shell === "tenant" ? "Home" : "Workspace";
   const rootHref =

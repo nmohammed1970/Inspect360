@@ -45,7 +45,7 @@ import {
   formatInspectionType,
   inspectionStatusBadgeVariant,
 } from "@shared/inspectionLabels";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 
 export default function InspectionsReport() {
   const { toast } = useToast();
@@ -240,7 +240,7 @@ export default function InspectionsReport() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Blocks</SelectItem>
-                  {blocks.map((block: any) => (
+                  {sortByName(blocks).map((block: any) => (
                     <SelectItem key={block.id} value={block.id}>
                       {block.name}
                     </SelectItem>
@@ -257,7 +257,7 @@ export default function InspectionsReport() {
                 </SelectTrigger>
                 <SelectContent>
                   <SelectItem value="all">All Properties</SelectItem>
-                  {properties.map((property: any) => (
+                  {sortByName(properties).map((property: any) => (
                     <SelectItem key={property.id} value={property.id}>
                       {property.name}
                     </SelectItem>
@@ -359,7 +359,7 @@ export default function InspectionsReport() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Blocks</SelectItem>
-                    {blocks.map((block: any) => (
+                    {sortByName(blocks).map((block: any) => (
                       <SelectItem key={block.id} value={block.id}>
                         {block.name}
                       </SelectItem>
@@ -376,7 +376,7 @@ export default function InspectionsReport() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Properties</SelectItem>
-                    {properties.map((property: any) => (
+                    {sortByName(properties).map((property: any) => (
                       <SelectItem key={property.id} value={property.id}>
                         {property.name}
                       </SelectItem>

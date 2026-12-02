@@ -1,42 +1,38 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { useRoute, Link } from "wouter";
-import { ContextualLink, useBackHref } from "@/navigation";
-import { StatusBadge } from "@/components/StatusBadge";
-import { complianceDocTone } from "@shared/statusPriorityStyles";
-import { useForm } from "react-hook-form";
-import { zodResolver } from "@hookform/resolvers/zod";
-import { z } from "zod";
+import { useRoute, Link, useLocation, useSearch } from "wouter";
+import { ContextualLink, useBackHref, navigateWithContext } from "@/navigation";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
-import { Form, FormControl, FormField, FormItem, FormLabel, FormMessage } from "@/components/ui/form";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
 import ComplianceCalendar from "@/components/ComplianceCalendar";
 import ComplianceDocumentCalendar from "@/components/ComplianceDocumentCalendar";
-import { ObjectUploader, COMPLIANCE_DOCUMENT_ACCEPT } from "@/components/ObjectUploader";
+import {
+  ComplianceDocumentCard,
+  type ComplianceDocumentCardDoc,
+} from "@/components/ComplianceDocumentCard";
+import { ObjectUploader } from "@/components/ObjectUploader";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { SiteMaintenanceFinancePanel } from "@/components/maintenance-quotes/SiteMaintenanceFinancePanel";
 import { MapPreview } from "@/components/MapPreview";
-import { insertComplianceDocumentSchema } from "@shared/schema";
-import { LocaleDateInput } from "@/components/LocaleDateInput";
+import { type Tag } from "@shared/schema";
 import { 
   ArrowLeft, Building2, MapPin, Users, CheckCircle2, Calendar as CalendarIcon, 
-  AlertTriangle, FileCheck, ClipboardCheck, Upload, AlertCircle, ExternalLink, Clock,
+  AlertTriangle, FileCheck, ClipboardCheck, Upload,
   Wrench
 } from "lucide-react";
-import { format } from "date-fns";
-import { computeDocumentComplianceRate } from "@shared/complianceDocTypes";
+import {
+  computeDocumentComplianceRate,
+  DEFAULT_COMPLIANCE_DOC_TYPES,
+  filterApplicableComplianceTypes,
+} from "@shared/complianceDocTypes";
 import { cn } from "@/lib/utils";
-import { pagePad, dialogContentBase, formGrid2, textBreak, tabsListScroll } from "@/lib/responsive";
+import { pagePad, formGrid2, textBreak, tabsListScroll } from "@/lib/responsive";
 
 interface PropertyStats {
   totalUnits: number;
@@ -83,51 +79,39 @@ interface ComplianceDoc {
   documentName: string;
   documentType: string;
   documentUrl: string;
+  validFrom?: string | null;
   expiryDate: string | null;
   status: string;
   uploadedAt: string;
+  createdAt?: string;
+  propertyId?: string | null;
+  blockId?: string | null;
+  sourceWorkOrderId?: string | null;
 }
-
-const DEFAULT_DOCUMENT_TYPES = [
-  "Fire Safety Certificate",
-  "Building Insurance",
-  "Electrical Safety Certificate",
-  "Gas Safety Certificate",
-  "EPC Certificate",
-  "HMO License",
-  "Planning Permission",
-];
-
-const uploadFormSchema = insertComplianceDocumentSchema.extend({
-  documentType: z.string().min(1, "Please select a document type"),
-  documentUrl: z.string().min(1, "Please upload a document"),
-  expiryDate: z.string().min(1, "Please select an expiry date"),
-});
-
-type UploadFormValues = z.infer<typeof uploadFormSchema>;
 
 export default function BlockDetail() {
   const backHref = useBackHref("/blocks");
   const [, params] = useRoute("/blocks/:id");
+  const [, navigate] = useLocation();
+  const searchParams = useSearch();
   const blockId = params?.id;
-  const [uploadDialogOpen, setUploadDialogOpen] = useState(false);
   const [propertyPage, setPropertyPage] = useState(1);
-  const [selectedPropertyIds, setSelectedPropertyIds] = useState<string[]>([]);
+  const [selectedComplianceDoc, setSelectedComplianceDoc] = useState<string | null>(null);
   const { toast } = useToast();
   const { complianceEnabled, maintenanceEnabled } = useCompanyModules();
-
-  const form = useForm<UploadFormValues>({
-    resolver: zodResolver(uploadFormSchema),
-    defaultValues: {
-      documentType: "",
-      documentUrl: "",
-      expiryDate: undefined,
-      organizationId: "",
-      blockId: blockId || "",
-      uploadedBy: "",
-      status: "current",
-    },
-  });
+  const urlTab = new URLSearchParams(searchParams).get("tab");
+  const resolvedTab = (() => {
+    if (urlTab === "compliance" || urlTab === "compliance-schedule") {
+      return complianceEnabled ? "compliance-schedule" : "properties";
+    }
+    if (urlTab === "inspection-schedule") return "inspection-schedule";
+    if (urlTab === "quotes-invoices" && maintenanceEnabled) return "quotes-invoices";
+    return "properties";
+  })();
+  const [activeTab, setActiveTab] = useState(resolvedTab);
+  useEffect(() => {
+    setActiveTab(resolvedTab);
+  }, [resolvedTab]);
 
   const { data: block, isLoading: blockLoading } = useQuery<Block>({
     queryKey: ["/api/blocks", blockId],
@@ -219,99 +203,90 @@ export default function BlockDetail() {
     enabled: !!blockId && complianceEnabled,
   });
 
-  const { data: customDocTypes = [] } = useQuery<{ id: string; name: string }[]>({
-    queryKey: ["/api/compliance/document-types"],
-    enabled: complianceEnabled,
+  const { data: complianceTags = [] } = useQuery<Tag[]>({
+    queryKey: ["/api/tags"],
+    enabled: !!blockId && complianceEnabled,
   });
 
-  const allDocumentTypes = [
-    ...DEFAULT_DOCUMENT_TYPES,
-    ...customDocTypes.map((t) => t.name),
-  ];
+  const { data: selectedComplianceDocTags = [] } = useQuery<Tag[]>({
+    queryKey: ["/api/compliance", selectedComplianceDoc, "tags"],
+    enabled: Boolean(selectedComplianceDoc) && complianceEnabled,
+  });
 
-  // Match the Compliance Documents calendar: coverage of required types from uploaded docs
-  const complianceRateFromDocs = computeDocumentComplianceRate(
-    compliance.map((d) => ({ documentType: d.documentType, expiryDate: d.expiryDate })),
-  );
-
-  const uploadMutation = useMutation({
-    mutationFn: async (data: UploadFormValues & { propertyIds?: string[] }) => {
-      return await apiRequest("POST", "/api/compliance", {
-        ...data,
-        blockId: blockId,
-        propertyIds: data.propertyIds,
-      });
-    },
-    onSuccess: () => {
+  const addComplianceTagMutation = useMutation({
+    mutationFn: ({ docId, tagId }: { docId: string; tagId: string }) =>
+      apiRequest("POST", `/api/compliance/${docId}/tags/${tagId}`, {}),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/compliance", vars.docId, "tags"] });
       queryClient.invalidateQueries({ queryKey: ["/api/blocks", blockId, "compliance"] });
-      // Also invalidate property compliance caches
-      properties.forEach(p => {
-        queryClient.invalidateQueries({ queryKey: ["/api/properties", p.id, "compliance"] });
-      });
-      setUploadDialogOpen(false);
-      setSelectedPropertyIds([]);
-      form.reset();
-      toast({
-        title: "Document Uploaded",
-        description: "Compliance document has been uploaded successfully.",
-      });
-    },
-    onError: (error: any) => {
-      toast({
-        title: "Upload Failed",
-        description: error.message || "Failed to upload compliance document.",
-        variant: "destructive",
-      });
     },
   });
 
-  const onSubmit = (data: UploadFormValues) => {
-    uploadMutation.mutate({
-      ...data,
-      propertyIds: selectedPropertyIds.length > 0 ? selectedPropertyIds : undefined,
+  const removeComplianceTagMutation = useMutation({
+    mutationFn: ({ docId, tagId }: { docId: string; tagId: string }) =>
+      apiRequest("DELETE", `/api/compliance/${docId}/tags/${tagId}`, {}),
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/compliance", vars.docId, "tags"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/blocks", blockId, "compliance"] });
+    },
+  });
+
+  const blockComplianceReturnPath = blockId
+    ? `/blocks/${blockId}?tab=compliance-schedule`
+    : "/blocks";
+
+  const openComplianceEdit = (doc: ComplianceDocumentCardDoc) => {
+    navigateWithContext(navigate, {
+      href: `/compliance/${doc.id}/edit`,
+      fromPath: blockComplianceReturnPath,
+      fromLabel: block?.name || "Block",
+      trail: [
+        { href: "/blocks", label: "Blocks" },
+        { href: blockComplianceReturnPath, label: block?.name || "Block" },
+      ],
     });
   };
 
-  const togglePropertySelection = (propertyId: string) => {
-    setSelectedPropertyIds(prev => 
-      prev.includes(propertyId) 
-        ? prev.filter(id => id !== propertyId)
-        : [...prev, propertyId]
-    );
+  const openComplianceUpload = () => {
+    const href = blockId
+      ? `/compliance/new?blockId=${encodeURIComponent(blockId)}`
+      : "/compliance/new";
+    navigateWithContext(navigate, {
+      href,
+      fromPath: blockComplianceReturnPath,
+      fromLabel: block?.name || "Block",
+      trail: [
+        { href: "/blocks", label: "Blocks" },
+        { href: blockComplianceReturnPath, label: block?.name || "Block" },
+      ],
+    });
   };
 
-  const toggleAllProperties = () => {
-    if (selectedPropertyIds.length === properties.length) {
-      setSelectedPropertyIds([]);
-    } else {
-      setSelectedPropertyIds(properties.map(p => p.id));
-    }
-  };
+  // Match the Compliance Documents calendar: coverage of required types from uploaded docs
+  const { data: complianceApplicability } = useQuery<{ notApplicable: string[] }>({
+    queryKey: ["/api/blocks", blockId, "compliance-applicability"],
+    queryFn: async () => {
+      const res = await fetch(`/api/blocks/${blockId}/compliance-applicability`, {
+        credentials: "include",
+      });
+      if (!res.ok) return { notApplicable: [] };
+      return res.json();
+    },
+    enabled: !!blockId && complianceEnabled,
+  });
 
-  const getStatusBadge = (status: string) => {
-    const label =
-      status === "valid"
-        ? "Valid"
-        : status === "expiring"
-          ? "Expiring Soon"
-          : status === "expired"
-            ? "Expired"
-            : status;
-    const Icon =
-      status === "valid"
-        ? CheckCircle2
-        : status === "expiring"
-          ? Clock
-          : status === "expired"
-            ? AlertCircle
-            : null;
-    return (
-      <StatusBadge tone={complianceDocTone(status)} appearance="solid">
-        {Icon ? <Icon className="h-3 w-3 mr-1" /> : null}
-        {label}
-      </StatusBadge>
-    );
-  };
+  const complianceRateFromDocs = computeDocumentComplianceRate(
+    compliance.map((d) => ({
+      documentType: d.documentType,
+      validFrom: d.validFrom,
+      expiryDate: d.expiryDate,
+    })),
+    new Date(),
+    filterApplicableComplianceTypes(
+      DEFAULT_COMPLIANCE_DOC_TYPES,
+      complianceApplicability?.notApplicable ?? [],
+    ),
+  );
 
   if (blockLoading || propertiesLoading) {
     return (
@@ -490,7 +465,11 @@ export default function BlockDetail() {
       )}
 
       {/* Tabs */}
-      <Tabs defaultValue="properties" className="space-y-6 min-w-0">
+      <Tabs
+        value={activeTab}
+        onValueChange={setActiveTab}
+        className="space-y-6 min-w-0"
+      >
         <TabsList className={tabsListScroll}>
           <TabsTrigger value="properties" data-testid="tab-properties" className="shrink-0 gap-1.5">
             <Building2 className="h-4 w-4 shrink-0" />
@@ -649,188 +628,13 @@ export default function BlockDetail() {
           {/* Compliance Documents Section */}
           <div className="flex justify-between items-center">
             <h2 className="text-xl font-semibold">Compliance Documents</h2>
-            <Dialog open={uploadDialogOpen} onOpenChange={setUploadDialogOpen}>
-              <DialogTrigger asChild>
-                <Button data-testid="button-upload-block-compliance">
-                  <Upload className="mr-2 h-4 w-4" />
-                  Upload Document
-                </Button>
-              </DialogTrigger>
-              <DialogContent className={cn(dialogContentBase, "max-w-2xl")}>
-                <DialogHeader>
-                  <DialogTitle>Upload Compliance Document</DialogTitle>
-                </DialogHeader>
-                <Form {...form}>
-                  <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
-                    <FormField
-                      control={form.control}
-                      name="documentType"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Document Type</FormLabel>
-                          <Select onValueChange={field.onChange} value={field.value}>
-                            <FormControl>
-                              <SelectTrigger data-testid="select-document-type">
-                                <SelectValue placeholder="Select document type" />
-                              </SelectTrigger>
-                            </FormControl>
-                            <SelectContent>
-                              {allDocumentTypes.map((type) => (
-                                <SelectItem key={type} value={type}>
-                                  {type}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="expiryDate"
-                      render={({ field }) => (
-                        <FormItem className="flex flex-col">
-                          <FormLabel>Expiry Date</FormLabel>
-                          <FormControl>
-                            <LocaleDateInput
-                              value={field.value || null}
-                              onChange={(ymd) => field.onChange(ymd || undefined)}
-                              disablePast
-                              data-testid="button-expiry-date"
-                            />
-                          </FormControl>
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    <FormField
-                      control={form.control}
-                      name="documentUrl"
-                      render={({ field }) => (
-                        <FormItem>
-                          <FormLabel>Document File</FormLabel>
-                          <FormControl>
-                            <ObjectUploader
-                              maxNumberOfFiles={1}
-                              accept={COMPLIANCE_DOCUMENT_ACCEPT}
-                              onGetUploadParameters={async () => {
-                                const response = await fetch('/api/objects/upload', {
-                                  method: 'POST',
-                                  credentials: 'include',
-                                });
-                                const { uploadURL } = await response.json();
-                                return {
-                                  method: 'PUT',
-                                  url: uploadURL,
-                                };
-                              }}
-                              onComplete={(result) => {
-                                if (result.successful && result.successful[0]) {
-                                  let uploadURL = result.successful[0].uploadURL;
-                                  if (uploadURL && (uploadURL.startsWith('http://') || uploadURL.startsWith('https://'))) {
-                                    try {
-                                      const urlObj = new URL(uploadURL);
-                                      uploadURL = urlObj.pathname;
-                                    } catch (e) {
-                                      console.error('Invalid upload URL:', uploadURL);
-                                    }
-                                  }
-                                  if (uploadURL) {
-                                    field.onChange(uploadURL);
-                                  }
-                                }
-                              }}
-                            >
-                              <Upload className="mr-2 h-4 w-4" />
-                              Choose File
-                            </ObjectUploader>
-                          </FormControl>
-                          {field.value && (
-                            <p className="text-sm text-muted-foreground mt-2">
-                              File uploaded successfully
-                            </p>
-                          )}
-                          <FormMessage />
-                        </FormItem>
-                      )}
-                    />
-
-                    {/* Property Selection */}
-                    {properties.length > 0 && (
-                      <div className="space-y-3">
-                        <div className="flex items-center justify-between">
-                          <Label className="text-sm font-medium">
-                            Also apply to properties (optional)
-                          </Label>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            onClick={toggleAllProperties}
-                            data-testid="button-toggle-all-properties"
-                          >
-                            {selectedPropertyIds.length === properties.length ? "Deselect All" : "Select All"}
-                          </Button>
-                        </div>
-                        <div className="border rounded-md p-3 max-h-48 overflow-y-auto space-y-2">
-                          {properties.map((property) => (
-                            <div 
-                              key={property.id} 
-                              className="flex items-center gap-2"
-                            >
-                              <Checkbox
-                                id={`property-${property.id}`}
-                                checked={selectedPropertyIds.includes(property.id)}
-                                onCheckedChange={() => togglePropertySelection(property.id)}
-                                data-testid={`checkbox-property-${property.id}`}
-                              />
-                              <Label 
-                                htmlFor={`property-${property.id}`}
-                                className="text-sm cursor-pointer flex-1"
-                              >
-                                {property.name}
-                              </Label>
-                            </div>
-                          ))}
-                        </div>
-                        {selectedPropertyIds.length > 0 && (
-                          <p className="text-xs text-muted-foreground">
-                            Document will be applied to {selectedPropertyIds.length} propert{selectedPropertyIds.length === 1 ? 'y' : 'ies'}
-                          </p>
-                        )}
-                      </div>
-                    )}
-
-                    <div className="flex justify-end gap-2 pt-4">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => {
-                          setUploadDialogOpen(false);
-                          setSelectedPropertyIds([]);
-                        }}
-                      >
-                        Cancel
-                      </Button>
-                      <Button
-                        type="submit"
-                        disabled={
-                          uploadMutation.isPending ||
-                          !form.watch("documentType") ||
-                          !form.watch("documentUrl") ||
-                          !form.watch("expiryDate")
-                        }
-                      >
-                        {uploadMutation.isPending ? "Uploading..." : "Upload Document"}
-                      </Button>
-                    </div>
-                  </form>
-                </Form>
-              </DialogContent>
-            </Dialog>
+            <Button
+              data-testid="button-upload-block-compliance"
+              onClick={openComplianceUpload}
+            >
+              <Upload className="mr-2 h-4 w-4" />
+              Upload Document
+            </Button>
           </div>
 
           {/* Documents List */}
@@ -851,41 +655,29 @@ export default function BlockDetail() {
               </CardContent>
             </Card>
           ) : (
-            <div className="space-y-3">
+            <div className="grid gap-4">
               {compliance.map((doc) => (
-                <Card key={doc.id} data-testid={`card-compliance-${doc.id}`}>
-                  <CardContent className="py-4">
-                    <div className="flex items-center justify-between gap-4">
-                      <div className="flex-1 min-w-0">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <h3 className="font-semibold">{doc.documentType}</h3>
-                          {getStatusBadge(doc.status)}
-                        </div>
-                        <p className="text-sm text-muted-foreground mt-1">
-                          {doc.documentName}
-                        </p>
-                        {doc.expiryDate && (
-                          <p className={`text-sm mt-1 ${
-                            doc.status === 'expired' ? 'text-destructive' :
-                            doc.status === 'expiring' ? 'text-yellow-600' :
-                            'text-muted-foreground'
-                          }`}>
-                            {doc.status === 'expired' ? 'Expired' : 'Expires'} {format(new Date(doc.expiryDate), "d MMMM yyyy")}
-                          </p>
-                        )}
-                      </div>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        onClick={() => window.open(doc.documentUrl, '_blank')}
-                        data-testid={`button-view-doc-${doc.id}`}
-                      >
-                        <ExternalLink className="h-4 w-4 mr-2" />
-                        View
-                      </Button>
-                    </div>
-                  </CardContent>
-                </Card>
+                <ComplianceDocumentCard
+                  key={doc.id}
+                  doc={{
+                    id: doc.id,
+                    documentType: doc.documentType,
+                    validFrom: doc.validFrom || doc.createdAt || doc.uploadedAt,
+                    expiryDate: doc.expiryDate,
+                    propertyId: doc.propertyId,
+                    blockId: doc.blockId ?? blockId,
+                    sourceWorkOrderId: doc.sourceWorkOrderId,
+                    createdAt: doc.createdAt || doc.uploadedAt,
+                  }}
+                  hideEntityChips
+                  allTags={complianceTags}
+                  docTags={selectedComplianceDoc === doc.id ? selectedComplianceDocTags : []}
+                  tagsExpanded={selectedComplianceDoc === doc.id}
+                  onExpandTags={setSelectedComplianceDoc}
+                  onAddTag={(docId, tagId) => addComplianceTagMutation.mutate({ docId, tagId })}
+                  onRemoveTag={(docId, tagId) => removeComplianceTagMutation.mutate({ docId, tagId })}
+                  onEdit={openComplianceEdit}
+                />
               ))}
             </div>
           )}

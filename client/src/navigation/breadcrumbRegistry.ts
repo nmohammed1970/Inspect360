@@ -114,6 +114,7 @@ const RESOURCES_WITH_DETAIL_PAGE = new Set([
   "maintenance",
   "comparisons",
   "feedback",
+  "tenants",
 ]);
 
 /**
@@ -184,6 +185,7 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/blocks/:blockId/tenants", shell: "staff" },
   { pattern: "/blocks/:blockId", shell: "staff" },
   { pattern: "/blocks", shell: "staff" },
+  { pattern: "/tenants/:tenantId/edit", shell: "staff" },
   { pattern: "/tenants/:tenantId", shell: "staff" },
   { pattern: "/comparisons/new", shell: "staff" },
   { pattern: "/comparisons/:comparisonId", shell: "staff" },
@@ -288,6 +290,7 @@ export const ALLOWED_PARENT_PREFIXES = [
   "/reports",
   "/feedback",
   "/asset-inventory",
+  "/tenants",
   "/tenant",
   "/admin",
   "/work-orders",
@@ -300,17 +303,21 @@ export function isAllowedParentHref(href: string): boolean {
   );
 }
 
+export type BreadcrumbShell = "staff" | "tenant" | "admin";
+
 /**
  * Hierarchy fallback when NavContext trail is missing.
  * Uses resource meta for human labels where available.
+ * `shellOverride` resolves ambiguous roots (`/`, `/dashboard`) for tenants.
  */
 export function defaultHierarchy(
   pathname: string,
   meta: ResourceMeta = {},
+  shellOverride?: BreadcrumbShell,
 ): BreadcrumbItem[] {
   const path = pathname.split("?")[0] || "/";
   const matched = matchRoute(path);
-  const shell = matched?.shell ?? "staff";
+  const shell = shellOverride ?? matched?.shell ?? "staff";
   const rootLabel = shell === "admin" ? "Admin" : shell === "tenant" ? "Home" : "Workspace";
   const rootHref =
     shell === "admin"
@@ -631,5 +638,8 @@ export function resourceKeyFromPath(pathname: string): string | null {
   if (p.comparisonId) return `comparison:${p.comparisonId}`;
   if (p.tenantId) return `tenant:${p.tenantId}`;
   if (p.feedbackId) return `feedback:${p.feedbackId}`;
+  // Form-only compliance routes — enable returnTo from property/block pages
+  if (matched.pattern === "/compliance/:id/edit" && p.id) return `compliance:${p.id}`;
+  if (matched.pattern === "/compliance/new") return "compliance:new";
   return null;
 }
