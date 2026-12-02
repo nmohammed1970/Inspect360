@@ -18,6 +18,7 @@ import {
   MessageSquarePlus,
   Inbox,
   PoundSterling,
+  Landmark,
 } from "lucide-react";
 import {
   Sidebar,
@@ -54,6 +55,7 @@ export function AppSidebar() {
     tenanciesEnabled,
     communicationsEnabled,
     rentalsEnabled,
+    blockManagementEnabled,
   } = useCompanyModules();
 
   const { data: organization } = useQuery<Organization>({
@@ -112,6 +114,12 @@ export function AppSidebar() {
       title: "Blocks",
       url: "/blocks",
       icon: Boxes,
+      roles: ["owner", "compliance"],
+    },
+    {
+      title: "Block Management",
+      url: "/block-management",
+      icon: Landmark,
       roles: ["owner", "compliance"],
     },
     {
@@ -250,6 +258,7 @@ export function AppSidebar() {
       if (!item.roles.includes(user?.role || "")) return false;
       if (item.url === "/compliance" && !complianceEnabled) return false;
       if (item.url === "/hmo" && !hmoComplianceEnabled) return false;
+      if (item.url === "/block-management" && !blockManagementEnabled) return false;
       if (item.url === "/community-moderation" && !tenanciesEnabled) return false;
       if (
         !maintenanceEnabled &&

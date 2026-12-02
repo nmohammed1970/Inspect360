@@ -390,6 +390,7 @@ export default function AssetInventoryFormPage() {
       cleanliness: formData.cleanliness || null,
       propertyId: formData.propertyId || null,
       blockId: formData.blockId || null,
+      locationId: (formData as any).locationId || null,
       location: formData.location || null,
       datePurchased: convertDate(formData.datePurchased),
       purchasePrice: toNullableNumericString(formData.purchasePrice),
@@ -637,6 +638,53 @@ export default function AssetInventoryFormPage() {
                       data-testid="input-location"
                     />
                   </div>
+                  <div className="col-span-2">
+                    <Label htmlFor="locationId">Block location ID (optional)</Label>
+                    <Input
+                      id="locationId"
+                      value={(formData as any).locationId || ""}
+                      onChange={(e) =>
+                        setFormData({ ...formData, locationId: e.target.value || undefined } as any)
+                      }
+                      placeholder="block_locations UUID"
+                      data-testid="input-location-id"
+                    />
+                  </div>
+                  {assetId ? (
+                    <div className="col-span-2 flex flex-wrap items-center gap-2">
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        data-testid="button-issue-asset-qr"
+                        onClick={async () => {
+                          try {
+                            const res = await apiRequest(
+                              "POST",
+                              `/api/block-management/assets/${assetId}/qr`,
+                              {},
+                            );
+                            const asset = await res.json();
+                            setFormData({ ...formData, qrToken: asset.qrToken } as any);
+                            toast({ title: "QR token ready", description: asset.qrToken });
+                          } catch (e: any) {
+                            toast({
+                              title: "QR issue failed",
+                              description: e?.message || "Enable Block Management module",
+                              variant: "destructive",
+                            });
+                          }
+                        }}
+                      >
+                        Issue / show QR token
+                      </Button>
+                      {(formData as any).qrToken ? (
+                        <span className="text-xs font-mono text-muted-foreground">
+                          {(formData as any).qrToken}
+                        </span>
+                      ) : null}
+                    </div>
+                  ) : null}
                 </div>
           </FormSection>
 

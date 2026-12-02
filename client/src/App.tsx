@@ -57,6 +57,17 @@ import AssetInventory from "@/pages/AssetInventory";
 import AssetInventoryFormPage from "@/pages/AssetInventoryFormPage";
 import PropertyFormPage from "@/pages/PropertyFormPage";
 import BlockFormPage from "@/pages/BlockFormPage";
+import BlockManagementOverview from "@/pages/block-management/BlockManagementOverview";
+import BlockManagementHub from "@/pages/block-management/BlockManagementHub";
+import MobilisationPage from "@/pages/block-management/MobilisationPage";
+import PeopleDirectoryPage from "@/pages/block-management/PeopleDirectoryPage";
+import PpmPage from "@/pages/block-management/PpmPage";
+import ProjectsPage from "@/pages/block-management/ProjectsPage";
+import LegalPage from "@/pages/block-management/LegalPage";
+import RiskPage from "@/pages/block-management/RiskPage";
+import DocumentsPage from "@/pages/block-management/DocumentsPage";
+import PacksPage from "@/pages/block-management/PacksPage";
+import FinancePage from "@/pages/block-management/FinancePage";
 import InspectionFormPage from "@/pages/InspectionFormPage";
 import ComparisonFormPage from "@/pages/ComparisonFormPage";
 import MaintenanceFormPage from "@/pages/MaintenanceFormPage";
@@ -796,6 +807,97 @@ function AppContent() {
                     <Route path="/settings" component={Settings} />
                   </>
                 )}
+                <Route path="/block-management/blocks/:id">
+                  {(params) => (
+                    <FieldRoleRedirect
+                      to={`/blocks/${(params as { id?: string })?.id || ""}${typeof window !== "undefined" ? window.location.search || "" : ""}`}
+                    />
+                  )}
+                </Route>
+                <Route path="/block-management/overview">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <BlockManagementOverview />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/mobilisation/:planId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MobilisationPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/mobilisation">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MobilisationPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/people">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PeopleDirectoryPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/ppm">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PpmPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/projects">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ProjectsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/legal">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <LegalPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/risk">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <RiskPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/documents">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <DocumentsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/packs">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PacksPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/finance">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <FinancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <BlockManagementHub />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/blocks/new" component={BlockFormPage} />
                 <Route path="/blocks/:id/edit" component={BlockFormPage} />
                 <Route path="/blocks/:id/tenants">

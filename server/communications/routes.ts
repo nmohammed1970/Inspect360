@@ -245,6 +245,7 @@ export function registerCommunicationsRoutes(app: Express) {
         priority: req.query.priority as string | undefined,
         categoryId: req.query.categoryId as string | undefined,
         propertyId: req.query.propertyId as string | undefined,
+        blockId: req.query.blockId as string | undefined,
         tenantId: req.query.tenantId as string | undefined,
         q: req.query.q as string | undefined,
         cursor: req.query.cursor as string | undefined,

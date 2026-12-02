@@ -189,7 +189,18 @@ type NamedEntity = {
   id: string;
   name: string;
   address?: string | null;
+  /** Business alphanumeric code (e.g. BLK-001). Preferred over UUID in pickers. */
+  reference?: string | null;
 };
+
+/** Display label for blocks — name only. */
+export function blockListCode(block: NamedEntity): string {
+  return (block.name || "").trim() || "Untitled block";
+}
+
+export function formatBlockOptionLabel(block: NamedEntity): string {
+  return blockListCode(block);
+}
 
 type PropertySelectProps = Omit<
   SearchableSelectProps,
@@ -240,16 +251,18 @@ type BlockSelectProps = Omit<
 export function BlockSelect({
   blocks,
   placeholder = "Select block",
-  searchPlaceholder = "Search blocks...",
+  searchPlaceholder = "Search blocks by code or name...",
   ...rest
 }: BlockSelectProps) {
   const options = useMemo(
     () =>
       sortByName(blocks).map((block) => ({
         value: block.id,
-        label: block.name,
+        label: formatBlockOptionLabel(block),
         description: block.address || undefined,
-        keywords: block.address || undefined,
+        keywords: [block.name, block.address, block.reference, block.id]
+          .filter(Boolean)
+          .join(" "),
       })),
     [blocks],
   );

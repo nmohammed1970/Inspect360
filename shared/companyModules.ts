@@ -22,6 +22,7 @@ export const COMPANY_MODULE_KEYS = [
   "maintenance",
   "hmo_compliance",
   "communications",
+  "block_management",
 ] as const;
 
 export type CompanyModuleKey = (typeof COMPANY_MODULE_KEYS)[number];
@@ -84,6 +85,7 @@ export function aiPlanForcedCompanyModuleFlags(): {
   maintenanceEnabled: false;
   hmoComplianceEnabled: false;
   communicationsEnabled: false;
+  blockManagementEnabled: false;
 } {
   return {
     rentalsEnabled: false,
@@ -92,6 +94,7 @@ export function aiPlanForcedCompanyModuleFlags(): {
     maintenanceEnabled: false,
     hmoComplianceEnabled: false,
     communicationsEnabled: false,
+    blockManagementEnabled: false,
   };
 }
 
@@ -104,6 +107,8 @@ export type CompanyModuleFlags = {
   hmoComplianceEnabled?: boolean | null;
   /** Communications Hub (default ON). */
   communicationsEnabled?: boolean | null;
+  /** Block Management V2 portfolio / workspace (default OFF). */
+  blockManagementEnabled?: boolean | null;
 };
 
 const FLAG_BY_KEY: Record<CompanyModuleKey, keyof CompanyModuleFlags> = {
@@ -113,6 +118,7 @@ const FLAG_BY_KEY: Record<CompanyModuleKey, keyof CompanyModuleFlags> = {
   maintenance: "maintenanceEnabled",
   hmo_compliance: "hmoComplianceEnabled",
   communications: "communicationsEnabled",
+  block_management: "blockManagementEnabled",
 };
 
 function flagOn(value: boolean | null | undefined): boolean {
@@ -122,7 +128,7 @@ function flagOn(value: boolean | null | undefined): boolean {
 /**
  * Whether a company module is enabled for an organization.
  * Missing/null flags default to enabled (backward compatible) except
- * `hmo_compliance`, which is opt-in (must be explicitly true).
+ * `hmo_compliance` and `block_management`, which are opt-in (must be explicitly true).
  * Rentals and Communications require Tenancies — if Tenancies is OFF, both are OFF.
  * When `plan` is an active AI Inspections subscription, all company modules are OFF.
  */
@@ -143,6 +149,9 @@ export function isCompanyModuleEnabled(
   }
   if (key === "hmo_compliance") {
     return org.hmoComplianceEnabled === true;
+  }
+  if (key === "block_management") {
+    return org.blockManagementEnabled === true;
   }
   return flagOn(org[FLAG_BY_KEY[key]]);
 }
@@ -168,6 +177,7 @@ export function normalizeCompanyModuleFlags(input: {
   maintenanceEnabled?: boolean;
   hmoComplianceEnabled?: boolean;
   communicationsEnabled?: boolean;
+  blockManagementEnabled?: boolean;
 }): {
   rentalsEnabled?: boolean;
   tenanciesEnabled?: boolean;
@@ -175,6 +185,7 @@ export function normalizeCompanyModuleFlags(input: {
   maintenanceEnabled?: boolean;
   hmoComplianceEnabled?: boolean;
   communicationsEnabled?: boolean;
+  blockManagementEnabled?: boolean;
 } {
   const out: {
     rentalsEnabled?: boolean;
@@ -183,6 +194,7 @@ export function normalizeCompanyModuleFlags(input: {
     maintenanceEnabled?: boolean;
     hmoComplianceEnabled?: boolean;
     communicationsEnabled?: boolean;
+    blockManagementEnabled?: boolean;
   } = {};
 
   if (typeof input.tenanciesEnabled === "boolean") {
@@ -196,6 +208,9 @@ export function normalizeCompanyModuleFlags(input: {
   }
   if (typeof input.hmoComplianceEnabled === "boolean") {
     out.hmoComplianceEnabled = input.hmoComplianceEnabled;
+  }
+  if (typeof input.blockManagementEnabled === "boolean") {
+    out.blockManagementEnabled = input.blockManagementEnabled;
   }
 
   const tenanciesOn =
@@ -265,6 +280,10 @@ export function companyModuleAccessFromPlan(
     hmo_compliance: flag(modules.hmo, !!opts?.hmoAddon),
     // Communications follows property-management inclusion (work orders / tenant portal).
     communications: flag(modules.communications ?? modules.work_orders ?? true),
+    // Block Management follows PM inclusion (work orders / compliance) unless explicitly set.
+    block_management: flag(
+      modules.block_management ?? modules.work_orders ?? modules.compliance ?? true,
+    ),
   };
 }
 
@@ -329,5 +348,10 @@ export const COMPANY_MODULE_META: Record<
     label: "Communications",
     description:
       "Operational inbox for tenant requests across categories, with assignment, approvals, and linked maintenance. Requires Tenancies. Enabled by default; turning off hides Communications without deleting cases.",
+  },
+  block_management: {
+    label: "Block Management",
+    description:
+      "Portfolio overview and block workspace projections over existing Blocks, Compliance, Maintenance, and Assets. Opt-in; legacy Blocks CRUD stays available when off.",
   },
 };

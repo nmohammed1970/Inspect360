@@ -91,6 +91,16 @@ export const SEGMENT_LABELS: Record<string, string> = {
   community: "Community",
   "inspection-review": "Inspection review",
   "check-in-review": "Check-in review",
+  "block-management": "Block Management",
+  overview: "Portfolio overview",
+  mobilisation: "Mobilisation",
+  people: "People & stakeholders",
+  ppm: "PPM plans",
+  projects: "Major works & S20",
+  legal: "Lease & legal",
+  risk: "Insurance & risk",
+  documents: "Documents",
+  packs: "Client packs",
 };
 
 export function segmentLabel(segment: string): string {
@@ -203,6 +213,19 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/reports", shell: "staff" },
   { pattern: "/hmo/rules", shell: "staff" },
   { pattern: "/hmo", shell: "staff" },
+  { pattern: "/block-management/mobilisation/:planId", shell: "staff" },
+  { pattern: "/block-management/mobilisation", shell: "staff" },
+  { pattern: "/block-management/overview", shell: "staff" },
+  { pattern: "/block-management/people", shell: "staff" },
+  { pattern: "/block-management/ppm", shell: "staff" },
+  { pattern: "/block-management/projects", shell: "staff" },
+  { pattern: "/block-management/legal", shell: "staff" },
+  { pattern: "/block-management/risk", shell: "staff" },
+  { pattern: "/block-management/documents", shell: "staff" },
+  { pattern: "/block-management/packs", shell: "staff" },
+  { pattern: "/block-management/finance", shell: "staff" },
+  { pattern: "/block-management/blocks/:id", shell: "staff" },
+  { pattern: "/block-management", shell: "staff" },
   { pattern: "/communications/cases/new", shell: "staff" },
   { pattern: "/communications/cases/:caseId", shell: "staff" },
   { pattern: "/communications/analytics", shell: "staff" },
@@ -290,6 +313,7 @@ export const ALLOWED_PARENT_PREFIXES = [
   "/reports",
   "/feedback",
   "/asset-inventory",
+  "/block-management",
   "/tenants",
   "/tenant",
   "/admin",
@@ -494,6 +518,42 @@ function buildStaffHierarchy(
     crumbs.push({
       label: path.endsWith("/new") ? "New" : "Edit",
       current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+
+  // Block Management — dedicated trail so /finance is not mislabeled as Quotes
+  if (path === "/block-management" || path.startsWith("/block-management/")) {
+    const bmLabels: Record<string, string> = {
+      overview: "Portfolio overview",
+      mobilisation: "Mobilisation",
+      people: "People & stakeholders",
+      ppm: "PPM plans",
+      projects: "Major works & S20",
+      legal: "Lease & legal",
+      risk: "Insurance & risk",
+      documents: "Documents",
+      packs: "Client packs",
+      finance: "Service charge finance",
+      blocks: "Block",
+    };
+    crumbs.push({
+      label: "Block Management",
+      href: path === "/block-management" ? undefined : "/block-management",
+      current: path === "/block-management",
+    });
+    const rest = path.slice("/block-management".length).split("/").filter(Boolean);
+    rest.forEach((seg, i) => {
+      const isLast = i === rest.length - 1;
+      const href = "/block-management/" + rest.slice(0, i + 1).join("/");
+      const label = isResourceId(seg)
+        ? "Plan"
+        : bmLabels[seg] || segmentLabel(seg);
+      crumbs.push({
+        label,
+        href: isLast ? undefined : href,
+        current: isLast,
+      });
     });
     return finalizeCurrent(crumbs);
   }

@@ -197,13 +197,19 @@ export default function Maintenance() {
   const params = useParams<{ id?: string }>();
   const maintenanceId = params?.id;
   const urlPropertyId = new URLSearchParams(searchParams).get("propertyId");
+  const urlBlockId = new URLSearchParams(searchParams).get("blockId");
+  const urlStatus = new URLSearchParams(searchParams).get("status");
   const shouldCreate = new URLSearchParams(searchParams).get("create");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isAutoOpening, setIsAutoOpening] = useState(false);
   const [editingRequest, setEditingRequest] = useState<MaintenanceRequestWithDetails | null>(null);
-  const [selectedStatus, setSelectedStatus] = useState<string>("all");
+  const [selectedStatus, setSelectedStatus] = useState<string>(() =>
+    urlStatus === "open" || urlStatus === "in_progress" || urlStatus === "completed" || urlStatus === "closed"
+      ? urlStatus
+      : "all",
+  );
   const [filterProperty, setFilterProperty] = useState<string>(() => urlPropertyId || "all");
-  const [filterBlock, setFilterBlock] = useState<string>("all");
+  const [filterBlock, setFilterBlock] = useState<string>(() => urlBlockId || "all");
   const [requestSearch, setRequestSearch] = useState("");
   const [workOrderSearch, setWorkOrderSearch] = useState("");
   const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>("all");
@@ -867,6 +873,24 @@ export default function Maintenance() {
       setFilterProperty(urlPropertyId);
     }
   }, [urlPropertyId]);
+
+  // Deep-link: filter list to a block (Block Management / BlockDetail jobs)
+  useEffect(() => {
+    if (urlBlockId) {
+      setFilterBlock(urlBlockId);
+    }
+  }, [urlBlockId]);
+
+  useEffect(() => {
+    if (
+      urlStatus === "open" ||
+      urlStatus === "in_progress" ||
+      urlStatus === "completed" ||
+      urlStatus === "closed"
+    ) {
+      setSelectedStatus(urlStatus);
+    }
+  }, [urlStatus]);
 
   // Handle URL parameters for create → dedicated form page
   useEffect(() => {

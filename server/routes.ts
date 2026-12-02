@@ -476,7 +476,7 @@ import {
 import { formatSignerDisplayName, isTenantSignatureField, createSignatureValue } from "@shared/signature";
 import { extractTextFromFile, buildKnowledgeBaseContext } from "./documentProcessor";
 import {
-  insertBlockSchema,
+  createBlockBodySchema,
   insertContactSchema,
   insertInventoryTemplateSchema,
   insertInventorySchema,
@@ -2186,7 +2186,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           req.body?.complianceEnabled === true ||
           req.body?.maintenanceEnabled === true ||
           req.body?.hmoComplianceEnabled === true ||
-          req.body?.communicationsEnabled === true;
+          req.body?.communicationsEnabled === true ||
+          req.body?.blockManagementEnabled === true;
         if (tryingToEnable) {
           return res.status(403).json({
             message: PROPERTY_BUNDLE_UPGRADE_MESSAGE,
@@ -2207,6 +2208,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         maintenanceEnabled,
         hmoComplianceEnabled,
         communicationsEnabled,
+        blockManagementEnabled,
       } = req.body;
 
       if (plan.companyModuleAccess) {
@@ -2217,6 +2219,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           ["maintenance", maintenanceEnabled, COMPANY_MODULE_META.maintenance.label],
           ["hmo_compliance", hmoComplianceEnabled, COMPANY_MODULE_META.hmo_compliance.label],
           ["communications", communicationsEnabled, COMPANY_MODULE_META.communications.label],
+          ["block_management", blockManagementEnabled, COMPANY_MODULE_META.block_management.label],
         ];
         const denied = attempted.filter(
           ([key, value]) => value === true && !plan.companyModuleAccess![key].allowed,
@@ -2241,6 +2244,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           typeof hmoComplianceEnabled === "boolean" ? hmoComplianceEnabled : undefined,
         communicationsEnabled:
           typeof communicationsEnabled === "boolean" ? communicationsEnabled : undefined,
+        blockManagementEnabled:
+          typeof blockManagementEnabled === "boolean" ? blockManagementEnabled : undefined,
       });
 
       const organization = await storage.updateOrganization(organizationId, normalized);
@@ -16293,6 +16298,115 @@ ${optionalNotes || "No details provided."}`;
 
   // NOTE: Duplicate webhook handler removed - all webhook handling consolidated into /api/billing/webhook
 
+  // ==================== BLOCK MANAGEMENT V2 ====================
+
+  app.get(
+    "/api/block-management/portfolio-summary",
+    isAuthenticated,
+    requireCompanyModule("block_management"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const userId = req.user.id;
+        const user = await storage.getUser(userId);
+        if (!user?.organizationId) {
+          return res.status(403).json({ error: "No organization found" });
+        }
+        const organizationId = user.organizationId;
+        const org = await storage.getOrganization(organizationId);
+        const blocksWithStats = await storage.getBlocksWithStats(organizationId);
+        const unitCount = blocksWithStats.reduce(
+          (sum: number, b: any) => sum + (b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0),
+          0,
+        );
+
+        const now = new Date();
+        const blockIdList = blocksWithStats.map((b: any) => b.id as string);
+        const blockIdSet = new Set(blockIdList);
+        const allProps = await storage.getPropertiesByOrganization(organizationId);
+        const propertyIdsInBlocks = allProps
+          .filter((p) => p.blockId && blockIdSet.has(p.blockId))
+          .map((p) => p.id);
+        const propertyIdSet = new Set(propertyIdsInBlocks);
+
+        let criticalComplianceActions = 0;
+        if (isCompanyModuleEnabled(org, "compliance")) {
+          const docs = await storage.getComplianceDocuments(organizationId);
+          criticalComplianceActions = docs.filter((d: any) => {
+            const inScope =
+              (d.blockId && blockIdSet.has(d.blockId)) ||
+              (d.propertyId && propertyIdSet.has(d.propertyId));
+            if (!inScope || !d.expiryDate) return false;
+            return new Date(d.expiryDate) < now;
+          }).length;
+        }
+
+        let openMaintenance = 0;
+        let overdueMaintenance = 0;
+        if (isCompanyModuleEnabled(org, "maintenance")) {
+          const openStatuses = ["open", "in_progress"] as const;
+          const openReqs = await db
+            .select()
+            .from(maintenanceRequests)
+            .where(
+              and(
+                eq(maintenanceRequests.organizationId, organizationId),
+                inArray(maintenanceRequests.status, [...openStatuses]),
+                or(
+                  blockIdList.length > 0
+                    ? inArray(maintenanceRequests.blockId, blockIdList)
+                    : sql`false`,
+                  propertyIdsInBlocks.length > 0
+                    ? inArray(maintenanceRequests.propertyId, propertyIdsInBlocks)
+                    : sql`false`,
+                ),
+              ),
+            );
+          openMaintenance = openReqs.length;
+          overdueMaintenance = openReqs.filter((r) => {
+            if (!r.dueDate) return false;
+            return new Date(r.dueDate) < now;
+          }).length;
+        }
+
+        let budgetVariance: number | null = null;
+        let budgetVarianceStatus: "Unavailable" | "reconciled" = "Unavailable";
+        if ((org as any)?.bmFinanceImportEnabled) {
+          const { getScVariance } = await import("./blockManagement/service");
+          const variance = await getScVariance(organizationId);
+          budgetVariance = variance.budgetVariance;
+          budgetVarianceStatus = variance.budgetVarianceStatus === "reconciled" ? "reconciled" : "Unavailable";
+        }
+
+        res.json({
+          blockCount: blocksWithStats.length,
+          unitCount,
+          criticalComplianceActions,
+          openMaintenance,
+          overdueMaintenance,
+          budgetVariance,
+          budgetVarianceStatus,
+          blocks: blocksWithStats.map((b: any) => ({
+            id: b.id,
+            name: b.name,
+            address: b.address,
+            status: b.status ?? null,
+            useType: b.useType ?? null,
+            reference: b.reference ?? null,
+            unitCount: b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0,
+            occupancyStatus: b.stats?.occupancyStatus ?? null,
+            complianceRate: b.stats?.complianceRate ?? null,
+            overdueInspections: b.stats?.overdueInspections ?? 0,
+            inspectionsDue: b.stats?.inspectionsDue ?? 0,
+          })),
+        });
+      } catch (error) {
+        console.error("Error fetching block management portfolio summary:", error);
+        res.status(500).json({ error: "Failed to fetch portfolio summary" });
+      }
+    },
+  );
+
   // ==================== BLOCK ROUTES ====================
 
   app.post("/api/blocks", isAuthenticated, requireRole("owner", "compliance"), async (req: any, res) => {
@@ -16303,8 +16417,8 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ error: "No organization found" });
       }
 
-      // Validate request body with Zod
-      const parseResult = insertBlockSchema.safeParse(req.body);
+      // Validate request body with Zod (additive metadata optional for older clients)
+      const parseResult = createBlockBodySchema.safeParse(req.body);
       if (!parseResult.success) {
         return res.status(400).json({
           error: "Invalid request data",
@@ -22384,6 +22498,8 @@ ${optionalNotes || "No details provided."}`;
   registerFeedbackRoutes(app);
   const { registerCommunicationsRoutes } = await import("./communications/routes");
   registerCommunicationsRoutes(app);
+  const { registerBlockManagementRoutes } = await import("./blockManagement/routes");
+  registerBlockManagementRoutes(app);
   const { registerRentRoutes } = await import("./rent/routes");
   registerRentRoutes(app);
 

@@ -249,6 +249,7 @@ export type ListCasesFilters = {
   ownerUserId?: string;
   unassigned?: boolean;
   propertyId?: string;
+  blockId?: string;
   tenantId?: string;
   tenancyId?: string;
   q?: string;
@@ -299,6 +300,7 @@ export async function listCases(filters: ListCasesFilters) {
   if (filters.priority) conditions.push(eq(communicationCases.priority, filters.priority));
   if (filters.categoryId) conditions.push(eq(communicationCases.categoryId, filters.categoryId));
   if (filters.propertyId) conditions.push(eq(communicationCases.propertyId, filters.propertyId));
+  if (filters.blockId) conditions.push(eq(communicationCases.blockId, filters.blockId));
   if (filters.tenantId) conditions.push(eq(communicationCases.tenantId, filters.tenantId));
   if (filters.tenancyId) conditions.push(eq(communicationCases.tenancyId, filters.tenancyId));
   if (filters.unassigned) conditions.push(sql`${communicationCases.ownerUserId} IS NULL`);

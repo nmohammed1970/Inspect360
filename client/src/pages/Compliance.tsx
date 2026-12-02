@@ -46,6 +46,7 @@ export default function Compliance() {
   const urlParams = new URLSearchParams(searchParams);
   const propertyIdFromUrl = urlParams.get("propertyId");
   const blockIdFromUrl = urlParams.get("blockId");
+  const statusFromUrl = urlParams.get("status");
   const documentIdFromUrl = urlParams.get("documentId");
   const shouldCreate = urlParams.get("create");
 
@@ -59,7 +60,14 @@ export default function Compliance() {
       setFilterBlock(blockIdFromUrl);
       setFilterProperty("all");
     }
-  }, [propertyIdFromUrl, blockIdFromUrl]);
+    if (
+      statusFromUrl === "expired" ||
+      statusFromUrl === "expiring" ||
+      statusFromUrl === "current"
+    ) {
+      setFilterStatus(statusFromUrl);
+    }
+  }, [propertyIdFromUrl, blockIdFromUrl, statusFromUrl]);
 
   // URL context always wins so a property/block Compliance link cannot show org-wide docs
   const effectivePropertyFilter = propertyIdFromUrl || filterProperty;
@@ -219,7 +227,7 @@ export default function Compliance() {
     },
   });
 
-  const openComplianceEdit = (doc: ComplianceDocument) => {
+  const openComplianceEdit = (doc: { id: string }) => {
     setLocation(`/compliance/${doc.id}/edit`);
   };
 
@@ -751,7 +759,9 @@ export default function Compliance() {
               : doc.createdAt
                 ? new Date(doc.createdAt).toISOString()
                 : null,
-            expiryDate: doc.expiryDate,
+            expiryDate: doc.expiryDate
+              ? new Date(doc.expiryDate).toISOString()
+              : null,
             documentUrl: doc.documentUrl || '',
             createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
           }))}
@@ -763,7 +773,7 @@ export default function Compliance() {
         <h2 className="text-lg md:text-xl font-semibold" data-testid="heading-current">
           Documents ({complianceCounts.total})
         </h2>
-
+        
         {isLoading ? (
           <Card>
             <CardContent className="p-8 text-center text-muted-foreground">
@@ -804,9 +814,9 @@ export default function Compliance() {
           onPageChange={setPage}
           noun="documents"
         />
-      </div>
+              </div>
 
-    </div>
+                </div>
   );
 }
 

@@ -324,30 +324,28 @@ export default function InspectionReport() {
     return String(cleanliness);
   };
 
-  // Fetch inspection data - refetch on mount to ensure fresh data
+  // Align with global QueryClient defaults (Task A): staleTime 30s, refetchOnMount when
+  // stale, no window-focus refetch. Keep Task B single poll: 10s while visible only.
+  // Mutations (status, entries, maintenance) still invalidate explicitly on success.
+  const [reportTabVisible, setReportTabVisible] = useState(
+    () => typeof document === "undefined" || document.visibilityState === "visible",
+  );
+  const reportPollMs = reportTabVisible ? 10_000 : false;
+
+  // Fetch inspection data
   const { data: inspection, isLoading: inspectionLoading, refetch: refetchInspection } = useQuery<Inspection>({
     queryKey: ["/api/inspections", id],
-    enabled: !!id && isAuthenticated && !authLoading, // Only fetch if authenticated
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    staleTime: 0, // Always consider data stale
-    gcTime: 0, // Don't cache (gcTime replaces cacheTime in newer versions)
-    // Poll for updates every 1 second for real-time updates
-    refetchInterval: 1000,
-    refetchIntervalInBackground: true, // Continue polling even when tab is in background
+    enabled: !!id && isAuthenticated && !authLoading,
+    refetchInterval: reportPollMs,
+    refetchIntervalInBackground: false,
   });
 
-  // Fetch all inspection entries - refetch on mount to ensure fresh data including new photos and AI notes
+  // Fetch inspection entries (photos, notes, AI fields)
   const { data: entries = [], isLoading: entriesLoading, refetch: refetchEntries } = useQuery<any[]>({
     queryKey: [`/api/inspections/${id}/entries`],
-    enabled: !!id && isAuthenticated && !authLoading, // Only fetch if authenticated
-    refetchOnMount: "always",
-    refetchOnWindowFocus: true,
-    staleTime: 0, // Always consider data stale
-    gcTime: 0, // Don't cache (gcTime replaces cacheTime in newer versions)
-    // Poll for updates every 1 second for real-time updates
-    refetchInterval: 1000,
-    refetchIntervalInBackground: true, // Continue polling even when tab is in background
+    enabled: !!id && isAuthenticated && !authLoading,
+    refetchInterval: reportPollMs,
+    refetchIntervalInBackground: false,
   });
 
   // Fetch check-in reference data for Check-Out inspections
@@ -376,49 +374,24 @@ export default function InspectionReport() {
     }
   }, [authLoading, isAuthenticated, id]);
 
-  // Refetch entries when component mounts or when page becomes visible to ensure we have the latest data
+  // Pause/resume the single poller and refresh immediately when the tab becomes visible again
   useEffect(() => {
-    // Only run if authenticated
-    if (id && isAuthenticated && !authLoading) {
-      // Immediately invalidate and refetch to get latest data
-      const refetchData = async () => {
-        await queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
-        await queryClient.invalidateQueries({ queryKey: ["/api/inspections", id] });
-        // Force immediate refetch
-        await Promise.all([
-          refetchEntries(),
-          refetchInspection(),
-        ]);
-      };
-      refetchData();
-
-      // Set up interval to continuously refetch every second
-      const interval = setInterval(() => {
-        queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
-        queryClient.invalidateQueries({ queryKey: ["/api/inspections", id] });
-        refetchEntries();
-        refetchInspection();
-      }, 1000);
-
-      return () => clearInterval(interval);
-    }
-  }, [id, queryClient, refetchEntries, refetchInspection, isAuthenticated, authLoading]);
-
-  // Also refetch when page becomes visible (user switches back to tab)
-  useEffect(() => {
-    // Only run if authenticated
     if (!isAuthenticated || authLoading) return;
 
     const handleVisibilityChange = () => {
-      if (document.visibilityState === 'visible' && id) {
-        queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
-        refetchEntries();
+      const visible = document.visibilityState === "visible";
+      setReportTabVisible(visible);
+      if (visible && id) {
+        void queryClient.invalidateQueries({ queryKey: ["/api/inspections", id] });
+        void queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
+        void refetchInspection();
+        void refetchEntries();
       }
     };
 
-    document.addEventListener('visibilitychange', handleVisibilityChange);
-    return () => document.removeEventListener('visibilitychange', handleVisibilityChange);
-  }, [id, queryClient, refetchEntries, isAuthenticated, authLoading]);
+    document.addEventListener("visibilitychange", handleVisibilityChange);
+    return () => document.removeEventListener("visibilitychange", handleVisibilityChange);
+  }, [id, queryClient, refetchEntries, refetchInspection, isAuthenticated, authLoading]);
 
 
   // Fetch user role for edit permissions

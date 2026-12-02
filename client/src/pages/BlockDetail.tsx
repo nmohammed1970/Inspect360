@@ -24,7 +24,7 @@ import { type Tag } from "@shared/schema";
 import { 
   ArrowLeft, Building2, MapPin, Users, CheckCircle2, Calendar as CalendarIcon, 
   AlertTriangle, FileCheck, ClipboardCheck, Upload,
-  Wrench
+  Wrench, Package, FileText, Activity, ExternalLink, LayoutDashboard
 } from "lucide-react";
 import {
   computeDocumentComplianceRate,
@@ -70,6 +70,21 @@ interface Block {
   address: string;
   notes?: string | null;
   imageUrl?: string | null;
+  managerUserId?: string | null;
+  useType?: string | null;
+  status?: string | null;
+  storeys?: number | null;
+  uprn?: string | null;
+  reference?: string | null;
+  managementStart?: string | Date | null;
+  managementEnd?: string | Date | null;
+  dutyholderNotes?: string | null;
+  emergencyContacts?: Array<{
+    name?: string;
+    role?: string;
+    phone?: string;
+    email?: string;
+  }> | null;
   stats?: BlockStats | null;
   openMaintenance?: number;
 }
@@ -98,15 +113,21 @@ export default function BlockDetail() {
   const [propertyPage, setPropertyPage] = useState(1);
   const [selectedComplianceDoc, setSelectedComplianceDoc] = useState<string | null>(null);
   const { toast } = useToast();
-  const { complianceEnabled, maintenanceEnabled } = useCompanyModules();
+  const { complianceEnabled, maintenanceEnabled, tenanciesEnabled, blockManagementEnabled } =
+    useCompanyModules();
   const urlTab = new URLSearchParams(searchParams).get("tab");
   const resolvedTab = (() => {
+    if (urlTab === "overview" && blockManagementEnabled) return "overview";
+    if (urlTab === "people" && tenanciesEnabled) return "people";
+    if (urlTab === "assets") return "assets";
+    if (urlTab === "jobs" && maintenanceEnabled) return "jobs";
+    if (urlTab === "documents" || urlTab === "activity") return "documents";
     if (urlTab === "compliance" || urlTab === "compliance-schedule") {
       return complianceEnabled ? "compliance-schedule" : "properties";
     }
     if (urlTab === "inspection-schedule") return "inspection-schedule";
     if (urlTab === "quotes-invoices" && maintenanceEnabled) return "quotes-invoices";
-    return "properties";
+    return blockManagementEnabled ? "overview" : "properties";
   })();
   const [activeTab, setActiveTab] = useState(resolvedTab);
   useEffect(() => {
@@ -471,10 +492,28 @@ export default function BlockDetail() {
         className="space-y-6 min-w-0"
       >
         <TabsList className={tabsListScroll}>
+          {blockManagementEnabled && (
+            <TabsTrigger value="overview" data-testid="tab-overview" className="shrink-0 gap-1.5">
+              <LayoutDashboard className="h-4 w-4 shrink-0" />
+              <span>Overview</span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="properties" data-testid="tab-properties" className="shrink-0 gap-1.5">
             <Building2 className="h-4 w-4 shrink-0" />
             <span>Properties ({properties.length})</span>
           </TabsTrigger>
+          {blockManagementEnabled && tenanciesEnabled && (
+            <TabsTrigger value="people" data-testid="tab-people" className="shrink-0 gap-1.5">
+              <Users className="h-4 w-4 shrink-0" />
+              <span>People</span>
+            </TabsTrigger>
+          )}
+          {blockManagementEnabled && (
+            <TabsTrigger value="assets" data-testid="tab-assets" className="shrink-0 gap-1.5">
+              <Package className="h-4 w-4 shrink-0" />
+              <span>Assets</span>
+            </TabsTrigger>
+          )}
           <TabsTrigger value="inspection-schedule" data-testid="tab-inspection-schedule" className="shrink-0 gap-1.5">
             <ClipboardCheck className="h-4 w-4 shrink-0" />
             <span>Inspection Schedule</span>
@@ -485,13 +524,282 @@ export default function BlockDetail() {
               <span>Compliance Documents</span>
             </TabsTrigger>
           )}
+          {blockManagementEnabled && maintenanceEnabled && (
+            <TabsTrigger value="jobs" data-testid="tab-jobs" className="shrink-0 gap-1.5">
+              <Wrench className="h-4 w-4 shrink-0" />
+              <span>Jobs</span>
+            </TabsTrigger>
+          )}
           {maintenanceEnabled && (
             <TabsTrigger value="quotes-invoices" data-testid="tab-quotes-invoices" className="shrink-0 gap-1.5">
               <Wrench className="h-4 w-4 shrink-0" />
               <span>Quotes &amp; invoices</span>
             </TabsTrigger>
           )}
+          {blockManagementEnabled && (
+            <TabsTrigger value="documents" data-testid="tab-documents" className="shrink-0 gap-1.5">
+              <FileText className="h-4 w-4 shrink-0" />
+              <span>Documents / Activity</span>
+            </TabsTrigger>
+          )}
         </TabsList>
+
+        {blockManagementEnabled && (
+          <TabsContent value="overview" className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Block metadata</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Status</span>
+                    <span className="capitalize">{block.status || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Use type</span>
+                    <span className="capitalize">{(block.useType || "—").replace(/_/g, " ")}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Reference</span>
+                    <span>{block.reference || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">UPRN</span>
+                    <span>{block.uprn || "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Storeys</span>
+                    <span>{block.storeys ?? "—"}</span>
+                  </div>
+                  <Link href={`/blocks/${blockId}/edit`}>
+                    <Button variant="outline" size="sm" className="mt-2" data-testid="button-edit-block-from-overview">
+                      Edit block
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Critical / open</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-3 text-sm">
+                  {complianceEnabled ? (
+                    <ContextualLink
+                      href={`/compliance?blockId=${encodeURIComponent(blockId!)}&status=expired`}
+                      fromLabel={block.name}
+                      className="flex items-center justify-between hover:underline"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <AlertTriangle className="h-4 w-4 text-destructive" />
+                        Compliance
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                    </ContextualLink>
+                  ) : null}
+                  {maintenanceEnabled ? (
+                    <ContextualLink
+                      href={`/maintenance?blockId=${encodeURIComponent(blockId!)}&status=open`}
+                      fromLabel={block.name}
+                      className="flex items-center justify-between hover:underline"
+                    >
+                      <span className="inline-flex items-center gap-2">
+                        <Wrench className="h-4 w-4" />
+                        Open maintenance ({block.openMaintenance ?? 0})
+                      </span>
+                      <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                    </ContextualLink>
+                  ) : null}
+                  <button
+                    type="button"
+                    className="flex w-full items-center justify-between text-left hover:underline"
+                    onClick={() => setActiveTab("inspection-schedule")}
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ClipboardCheck className="h-4 w-4" />
+                      Upcoming inspections ({block.stats?.inspectionsDue ?? 0})
+                    </span>
+                  </button>
+                  <ContextualLink
+                    href={`/inspections/new?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    className="flex items-center justify-between hover:underline"
+                  >
+                    <span className="inline-flex items-center gap-2">
+                      <ClipboardCheck className="h-4 w-4" />
+                      Start block inspection
+                    </span>
+                    <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
+                  </ContextualLink>
+                  <Link href={`/block-management/mobilisation`}>
+                    <Button variant="outline" size="sm" className="mt-1">
+                      Mobilisation
+                    </Button>
+                  </Link>
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Dutyholder</CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2 text-sm">
+                  <p className="text-muted-foreground whitespace-pre-wrap">
+                    {block.dutyholderNotes || "No dutyholder notes yet."}
+                  </p>
+                  {block.emergencyContacts && block.emergencyContacts.length > 0 ? (
+                    <ul className="space-y-1 pt-2 border-t">
+                      {block.emergencyContacts.map((c, i) => (
+                        <li key={i}>
+                          {[c.name, c.role, c.phone, c.email].filter(Boolean).join(" · ")}
+                        </li>
+                      ))}
+                    </ul>
+                  ) : (
+                    <p className="text-muted-foreground">No emergency contacts listed.</p>
+                  )}
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && tenanciesEnabled && (
+          <TabsContent value="people" className="space-y-4">
+            <Card>
+              <CardContent className="flex flex-col items-start gap-3 py-8">
+                <Users className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <h3 className="font-semibold">People &amp; residents</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Leaseholders and tenants for this block live in the existing tenancy records.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <Link href={`/blocks/${blockId}/tenants`}>
+                    <Button data-testid="button-open-block-tenants">
+                      Open block tenants
+                      <ExternalLink className="ml-2 h-4 w-4" />
+                    </Button>
+                  </Link>
+                  <Link href={`/block-management/people`}>
+                    <Button variant="outline" data-testid="button-open-bm-people">
+                      Stakeholder directory
+                    </Button>
+                  </Link>
+                  <Link href={`/communications?blockId=${encodeURIComponent(blockId!)}`}>
+                    <Button variant="outline">Hub cases</Button>
+                  </Link>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && (
+          <TabsContent value="assets" className="space-y-4">
+            <Card>
+              <CardContent className="flex flex-col items-start gap-3 py-8">
+                <Package className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <h3 className="font-semibold">Assets &amp; plant</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Asset Inventory filtered to this block — no duplicate asset engine.
+                  </p>
+                </div>
+                <ContextualLink href={`/asset-inventory?blockId=${encodeURIComponent(blockId!)}`} fromLabel={block.name}>
+                  <Button data-testid="button-open-block-assets">
+                    Open asset inventory
+                    <ExternalLink className="ml-2 h-4 w-4" />
+                  </Button>
+                </ContextualLink>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && maintenanceEnabled && (
+          <TabsContent value="jobs" className="space-y-4">
+            <Card>
+              <CardContent className="flex flex-col items-start gap-3 py-8">
+                <Wrench className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <h3 className="font-semibold">Maintenance jobs</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Open requests and work for properties in this block.
+                  </p>
+                </div>
+                <ContextualLink
+                  href={`/maintenance?blockId=${encodeURIComponent(blockId!)}`}
+                  fromLabel={block.name}
+                >
+                  <Button data-testid="button-open-block-jobs">
+                    Open maintenance
+                    <ExternalLink className="ml-2 h-4 w-4" />
+                  </Button>
+                </ContextualLink>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && (
+          <TabsContent value="documents" className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium flex items-center gap-2">
+                    <FileText className="h-4 w-4" />
+                    Linked compliance documents
+                  </CardTitle>
+                </CardHeader>
+                <CardContent className="space-y-2">
+                  {!complianceEnabled ? (
+                    <p className="text-sm text-muted-foreground">Compliance module is off.</p>
+                  ) : complianceLoading ? (
+                    <p className="text-sm text-muted-foreground">Loading…</p>
+                  ) : compliance.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">No block-level compliance documents yet.</p>
+                  ) : (
+                    <ul className="space-y-2 text-sm">
+                      {compliance.slice(0, 8).map((doc) => (
+                        <li key={doc.id} className="flex justify-between gap-2">
+                          <span className="truncate">{doc.documentType || doc.documentName}</span>
+                          <Badge variant="outline" className="shrink-0 capitalize">
+                            {doc.status || "—"}
+                          </Badge>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {complianceEnabled ? (
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="mt-2"
+                      onClick={() => setActiveTab("compliance-schedule")}
+                    >
+                      View compliance tab
+                    </Button>
+                  ) : null}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium flex items-center gap-2">
+                    <Activity className="h-4 w-4" />
+                    Recent activity
+                  </CardTitle>
+                </CardHeader>
+                <CardContent>
+                  <p className="text-sm text-muted-foreground">
+                    Full golden-thread activity feed lands in a later phase. For now use Compliance,
+                    Inspections, and Maintenance modules for operational history.
+                  </p>
+                </CardContent>
+              </Card>
+            </div>
+          </TabsContent>
+        )}
 
         {/* Properties Tab */}
         <TabsContent value="properties" className="space-y-4">
