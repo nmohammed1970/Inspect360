@@ -114,6 +114,7 @@ const RESOURCES_WITH_DETAIL_PAGE = new Set([
   "maintenance",
   "comparisons",
   "feedback",
+  "tenants",
 ]);
 
 /**
@@ -184,6 +185,7 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/blocks/:blockId/tenants", shell: "staff" },
   { pattern: "/blocks/:blockId", shell: "staff" },
   { pattern: "/blocks", shell: "staff" },
+  { pattern: "/tenants/:tenantId/edit", shell: "staff" },
   { pattern: "/tenants/:tenantId", shell: "staff" },
   { pattern: "/comparisons/new", shell: "staff" },
   { pattern: "/comparisons/:comparisonId", shell: "staff" },
@@ -288,6 +290,7 @@ export const ALLOWED_PARENT_PREFIXES = [
   "/reports",
   "/feedback",
   "/asset-inventory",
+  "/tenants",
   "/tenant",
   "/admin",
   "/work-orders",

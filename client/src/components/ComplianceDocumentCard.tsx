@@ -128,8 +128,8 @@ export function ComplianceDocumentCard({
   return (
     <Card className="rounded-lg border-border/80 shadow-sm" data-testid={`card-document-${doc.id}`}>
       <CardHeader className="p-4 md:p-6">
-        <div className="flex flex-col gap-4">
-          <div className="flex-1 space-y-2">
+        <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
+          <div className="min-w-0 flex-1 space-y-2">
             <CardTitle className="text-base md:text-lg flex items-center gap-2 flex-wrap">
               <FileText className="w-4 h-4 md:w-5 md:h-5 text-primary flex-shrink-0" />
               <span data-testid={`text-document-type-${doc.id}`} className="break-words">
@@ -137,50 +137,51 @@ export function ComplianceDocumentCard({
               </span>
             </CardTitle>
 
-            <div className="flex flex-wrap items-center gap-2 text-xs md:text-sm text-muted-foreground">
-              {doc.validFrom && (
+            <div className="space-y-1.5 text-xs md:text-sm text-muted-foreground">
+              {!hideEntityChips && propertyName ? (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Home className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
+                  <span className="truncate">{propertyName}</span>
+                </div>
+              ) : null}
+
+              {!hideEntityChips && blockName ? (
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Building2 className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
+                  <span className="truncate">{blockName}</span>
+                </div>
+              ) : null}
+
+              {doc.validFrom ? (
                 <div className="flex items-center gap-1.5">
-                  <Calendar className="w-3 h-3 md:w-4 md:h-4" />
+                  <Calendar className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
                   <span data-testid={`text-valid-from-${doc.id}`}>
                     From {formatDate(new Date(doc.validFrom.toString()), "PPP")}
                   </span>
                 </div>
-              )}
-              {doc.expiryDate && (
+              ) : null}
+
+              {doc.expiryDate ? (
                 <div className="flex items-center gap-1.5">
-                  <Calendar className="w-3 h-3 md:w-4 md:h-4" />
+                  <Calendar className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
                   <span data-testid={`text-expiry-date-${doc.id}`}>
                     Expires {formatDate(new Date(doc.expiryDate.toString()), "PPP")}
                   </span>
                 </div>
-              )}
+              ) : null}
 
-              {!hideEntityChips && propertyName && (
-                <div className="flex items-center gap-1.5">
-                  <Home className="w-3 h-3 md:w-4 md:h-4" />
-                  <span className="truncate max-w-[150px] md:max-w-none">{propertyName}</span>
-                </div>
-              )}
-
-              {!hideEntityChips && blockName && (
-                <div className="flex items-center gap-1.5">
-                  <Building2 className="w-3 h-3 md:w-4 md:h-4" />
-                  <span className="truncate max-w-[150px] md:max-w-none">{blockName}</span>
-                </div>
-              )}
-
-              {doc.sourceWorkOrderId && (
+              {doc.sourceWorkOrderId ? (
                 <div
                   className="flex items-center gap-1.5"
                   data-testid={`text-source-work-order-${doc.id}`}
                 >
-                  <Wrench className="w-3 h-3 md:w-4 md:h-4" />
+                  <Wrench className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
                   <span>Source: Work Order</span>
                 </div>
-              )}
+              ) : null}
             </div>
 
-            {tagsEnabled && (
+            {tagsEnabled ? (
               <div className="flex flex-wrap items-center gap-2">
                 {tagsExpanded &&
                   docTags.map((tag) => (
@@ -209,7 +210,7 @@ export function ComplianceDocumentCard({
                     </Badge>
                   ))}
 
-                {tagsExpanded && (
+                {tagsExpanded ? (
                   <Popover open={tagPopoverOpen} onOpenChange={setTagPopoverOpen}>
                     <PopoverTrigger asChild>
                       <Button
@@ -255,9 +256,9 @@ export function ComplianceDocumentCard({
                       </Command>
                     </PopoverContent>
                   </Popover>
-                )}
+                ) : null}
 
-                {!tagsExpanded && (
+                {!tagsExpanded ? (
                   <Button
                     variant="ghost"
                     size="sm"
@@ -268,12 +269,12 @@ export function ComplianceDocumentCard({
                     <TagIcon className="w-3 h-3 mr-1" />
                     Manage Tags
                   </Button>
-                )}
+                ) : null}
               </div>
-            )}
+            ) : null}
           </div>
 
-          <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2 sm:shrink-0 sm:justify-end">
             {complianceDocumentStatusBadge(doc)}
             <Button
               variant="outline"
@@ -300,13 +301,13 @@ export function ComplianceDocumentCard({
           </div>
         </div>
       </CardHeader>
-      {doc.createdAt && (
+      {doc.createdAt ? (
         <CardContent className="pt-0 px-4 md:px-6 pb-4 md:pb-6">
           <p className="text-xs md:text-sm text-muted-foreground">
             Uploaded {formatDate(new Date(doc.createdAt.toString()), "PPP")}
           </p>
         </CardContent>
-      )}
+      ) : null}
     </Card>
   );
 }

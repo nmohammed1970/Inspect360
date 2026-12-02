@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { useRoute, Link } from "wouter";
+import { useRoute, Link, useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -42,8 +42,7 @@ import {
   type SemanticTone,
 } from "@shared/statusPriorityStyles";
 import { StatusBadge } from "@/components/StatusBadge";
-import EditTenantDialog from "@/components/EditTenantDialog";
-import { queryClient } from "@/lib/queryClient";
+import { navigateWithContext } from "@/navigation";
 
 interface TenantDetails {
   id: string;
@@ -116,8 +115,10 @@ interface TenantPayment {
 export default function TenantDetail() {
   const [, params] = useRoute("/tenants/:id");
   const tenantId = params?.id;
+  const [, navigate] = useLocation();
   const locale = useLocale();
-  const { maintenanceEnabled } = useCompanyModules();
+  const { maintenanceEnabled, tenanciesEnabled, communicationsEnabled } =
+    useCompanyModules();
   const [activeTab, setActiveTab] = useState("overview");
 
   const { data: tenant, isLoading: tenantLoading } = useQuery<TenantDetails>({
@@ -262,25 +263,22 @@ export default function TenantDetail() {
 
   const activeTenancies = tenancyHistory.filter(t => t.isActive);
   const historicalTenancies = tenancyHistory.filter(t => !t.isActive);
-  // Prefer current tenancy for the shared EditTenantDialog (same as Property Tenants page)
+  // Prefer current tenancy for edit page (same as Property Tenants page)
   const editableTenancy = activeTenancies[0] ?? historicalTenancies[0] ?? null;
-  const editTenantPayload = editableTenancy && tenant
-    ? {
-        id: tenant.id,
-        firstName: tenant.firstName,
-        lastName: tenant.lastName,
-        email: tenant.email,
-        phone: tenant.phone,
-        assignment: {
-          id: editableTenancy.id,
-          leaseStartDate: editableTenancy.leaseStartDate,
-          leaseEndDate: editableTenancy.leaseEndDate,
-          monthlyRent: editableTenancy.monthlyRent,
-          depositAmount: editableTenancy.depositAmount,
-          isActive: editableTenancy.isActive,
-        },
-      }
-    : null;
+
+  const openTenantEdit = () => {
+    if (!tenantId || !editableTenancy) return;
+    const params = new URLSearchParams({
+      propertyId: editableTenancy.propertyId,
+      assignmentId: editableTenancy.id,
+    });
+    navigateWithContext(navigate, {
+      href: `/tenants/${tenantId}/edit?${params.toString()}`,
+      fromPath: `/tenants/${tenantId}`,
+      fromLabel: tenantName,
+      trail: [{ href: `/tenants/${tenantId}`, label: tenantName }],
+    });
+  };
 
   return (
     <div className="p-6 space-y-6" data-testid="page-tenant-detail">
@@ -303,30 +301,19 @@ export default function TenantDetail() {
         <Card className="lg:col-span-1">
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle className="text-lg">Contact Details</CardTitle>
-            {tenanciesEnabled && editTenantPayload && editableTenancy && (
-              <EditTenantDialog
-                propertyId={editableTenancy.propertyId}
-                tenant={editTenantPayload}
-                onSuccess={() => {
-                  queryClient.invalidateQueries({ queryKey: ["/api/users", tenantId] });
-                  queryClient.invalidateQueries({ queryKey: ["/api/tenants", tenantId, "history"] });
-                  queryClient.invalidateQueries({
-                    queryKey: ["/api/properties", editableTenancy.propertyId, "tenants"],
-                  });
-                }}
+            {tenanciesEnabled && editableTenancy ? (
+              <Button
+                variant="ghost"
+                size="icon"
+                className="h-8 w-8 shrink-0"
+                data-testid="button-edit-tenant"
+                title="Edit tenant information"
+                aria-label="Edit tenant information"
+                onClick={openTenantEdit}
               >
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  className="h-8 w-8 shrink-0"
-                  data-testid="button-edit-tenant"
-                  title="Edit tenant information"
-                  aria-label="Edit tenant information"
-                >
-                  <Pencil className="h-4 w-4" />
-                </Button>
-              </EditTenantDialog>
-            )}
+                <Pencil className="h-4 w-4" />
+              </Button>
+            ) : null}
           </CardHeader>
           <CardContent className="space-y-4">
             <div className="flex justify-center">
@@ -603,7 +590,25 @@ export default function TenantDetail() {
                   ) : (
                     <div className="space-y-3">
                       {inspections.map(inspection => (
-                        <Link key={inspection.id} href={`/inspections/${inspection.id}`}>
+                        <button
+                          key={inspection.id}
+                          type="button"
+                          className="w-full text-left"
+                          onClick={() => {
+                            if (!tenantId) return;
+                            navigateWithContext(navigate, {
+                              href: `/inspections/${inspection.id}/capture`,
+                              fromPath: `/tenants/${tenantId}`,
+                              fromLabel: tenantName,
+                              trail: [
+                                {
+                                  href: `/tenants/${tenantId}`,
+                                  label: tenantName,
+                                },
+                              ],
+                            });
+                          }}
+                        >
                           <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-blue-500/10">
@@ -623,7 +628,7 @@ export default function TenantDetail() {
                               <ExternalLink className="w-4 h-4 text-muted-foreground" />
                             </div>
                           </div>
-                        </Link>
+                        </button>
                       ))}
                     </div>
                   )}

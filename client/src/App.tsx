@@ -74,6 +74,7 @@ import InspectionReport from "@/pages/InspectionReport";
 import Contacts from "@/pages/Contacts";
 import PropertyTenants from "@/pages/PropertyTenants";
 import TenantDetail from "@/pages/TenantDetail";
+import TenantEditFormPage from "@/pages/TenantEditFormPage";
 import AdminLogin from "@/pages/AdminLogin";
 import AdminDashboard from "@/pages/AdminDashboard";
 import AdminCreditRequests from "@/pages/AdminCreditRequests";
@@ -819,6 +820,13 @@ function AppContent() {
                   {() => (
                     <CompanyModuleRoute module="tenancies">
                       <PropertyTenants />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/tenants/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <TenantEditFormPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>

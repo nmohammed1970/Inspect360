@@ -1592,8 +1592,20 @@ export default function PropertyDetail() {
                 </Button>
                 <Button
                   onClick={() => {
+                    if (!selectedInventoryItem?.id) return;
                     setInventoryDialogOpen(false);
-                    window.location.href = `/asset-inventory?propertyId=${propertyId}`;
+                    const returnPath = propertyId
+                      ? `/properties/${propertyId}?tab=inventory`
+                      : "/properties";
+                    navigateWithContext(navigate, {
+                      href: `/asset-inventory/${selectedInventoryItem.id}/edit`,
+                      fromPath: returnPath,
+                      fromLabel: property?.name || "Property",
+                      trail: [
+                        { href: "/properties", label: "Properties" },
+                        { href: returnPath, label: property?.name || "Property" },
+                      ],
+                    });
                   }}
                 >
                   Edit in Inventory
