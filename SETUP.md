@@ -203,8 +203,12 @@ The application will be available at `http://localhost:5000` (or your configured
 | `REAPIT_CONNECT_URL` | ❌ No | Default `https://connect.reapit.cloud` |
 | `REAPIT_API_URL` | ❌ No | Default `https://platform.reapit.cloud` |
 | `REAPIT_REDIRECT_URI` | ❌ No | OAuth callback override |
-| `INTEGRATION_ENCRYPTION_KEY` | ❌ No | AES-256-GCM key for Reapit tokens (32-byte hex) |
+| `INTEGRATION_ENCRYPTION_KEY` | ❌ No | AES-256-GCM key for Reapit / WhatsApp tokens (32-byte hex) |
 | `ENABLE_REAPIT_WORKER` | ❌ No | Set `false` to disable the Reapit job worker |
+| `META_APP_ID` | ❌ No | Meta app id for WhatsApp Embedded Signup |
+| `META_APP_SECRET` | ❌ No | Meta app secret (server only; never expose to client) |
+| `META_WHATSAPP_CONFIG_ID` | ❌ No | Embedded Signup configuration id from Meta |
+| `META_GRAPH_API_VERSION` | ❌ No | Graph API version (default `v21.0`) |
 
 ## Next Steps
 

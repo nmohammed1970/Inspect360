@@ -26,6 +26,7 @@ import { z } from "zod";
 import Team from "./Team";
 import FixfloIntegrationSettings from "@/components/FixfloIntegrationSettings";
 import ReapitIntegrationSettings from "@/components/ReapitIntegrationSettings";
+import WhatsAppIntegrationSettings from "@/components/WhatsAppIntegrationSettings";
 import SettingsTeamsPanel from "@/components/SettingsTeamsPanel";
 import SettingsMaintenancePriceBookPanel from "@/components/SettingsMaintenancePriceBookPanel";
 import SettingsMaintenanceAdminPanel from "@/components/SettingsMaintenanceAdminPanel";
@@ -1425,6 +1426,7 @@ export default function Settings() {
           {activeSection === 'integrations' && (
             <div className="space-y-6">
               {maintenanceModuleOn && <FixfloIntegrationSettings />}
+              <WhatsAppIntegrationSettings />
               <ReapitIntegrationSettings />
             </div>
           )}

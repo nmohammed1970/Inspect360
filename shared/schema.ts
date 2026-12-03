@@ -4260,6 +4260,9 @@ export * from "./rentSchema";
 /** Internal org messaging */
 export * from "./messagingSchema";
 
+/** WhatsApp Business connection (Embedded Signup) */
+export * from "./whatsappSchema";
+
 /** Nov 2026 self-serve billing catalog + subscriptions */
 export * from "./billingCatalogSchema";
 

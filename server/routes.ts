@@ -22121,6 +22121,8 @@ ${optionalNotes || "No details provided."}`;
   registerCreditRequestRoutes(app, isAuthenticated, isAdminAuthenticated);
   const { registerReapitRoutes } = await import("./reapitRoutes");
   registerReapitRoutes(app, isAuthenticated);
+  const { registerWhatsAppRoutes } = await import("./whatsapp/routes");
+  registerWhatsAppRoutes(app, isAuthenticated);
   const { registerHmoRoutes } = await import("./hmo/routes");
   registerHmoRoutes(app);
   const { registerFeedbackRoutes } = await import("./feedback/routes");
