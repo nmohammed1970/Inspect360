@@ -24,7 +24,8 @@ import { type Tag } from "@shared/schema";
 import { 
   ArrowLeft, Building2, MapPin, Users, CheckCircle2, Calendar as CalendarIcon, 
   AlertTriangle, FileCheck, ClipboardCheck, Upload,
-  Wrench, Package, FileText, Activity, ExternalLink, LayoutDashboard
+  Wrench, Package, FileText, Activity, ExternalLink, LayoutDashboard,
+  Layers, Landmark
 } from "lucide-react";
 import {
   computeDocumentComplianceRate,
@@ -33,6 +34,8 @@ import {
 } from "@shared/complianceDocTypes";
 import { cn } from "@/lib/utils";
 import { pagePad, formGrid2, textBreak, tabsListScroll } from "@/lib/responsive";
+import { BlockLocationsPanel } from "@/pages/block-management/BlockLocationsPanel";
+import type { BmAuditEvent } from "@shared/blockManagementSchema";
 
 interface PropertyStats {
   totalUnits: number;
@@ -74,6 +77,7 @@ interface Block {
   useType?: string | null;
   status?: string | null;
   storeys?: number | null;
+  heightMetres?: string | number | null;
   uprn?: string | null;
   reference?: string | null;
   managementStart?: string | Date | null;
@@ -117,22 +121,43 @@ export default function BlockDetail() {
     useCompanyModules();
   const urlTab = new URLSearchParams(searchParams).get("tab");
   const resolvedTab = (() => {
-    if (urlTab === "overview" && blockManagementEnabled) return "overview";
+    if (blockManagementEnabled) {
+      if (urlTab === "overview") return "overview";
+      if (urlTab === "locations") return "locations";
+      if (urlTab === "people" && tenanciesEnabled) return "people";
+      if (urlTab === "assets") return "assets";
+      if (urlTab === "compliance" || urlTab === "compliance-schedule") {
+        return complianceEnabled ? "compliance" : "overview";
+      }
+      if (urlTab === "jobs" && maintenanceEnabled) return "jobs";
+      if (urlTab === "finance") return "finance";
+      if (urlTab === "documents") return "documents";
+      if (urlTab === "activity") return "activity";
+      if (urlTab === "properties") return "locations";
+      if (urlTab === "inspection-schedule") return "overview";
+      if (urlTab === "quotes-invoices" && maintenanceEnabled) return "finance";
+      return "overview";
+    }
     if (urlTab === "people" && tenanciesEnabled) return "people";
-    if (urlTab === "assets") return "assets";
-    if (urlTab === "jobs" && maintenanceEnabled) return "jobs";
-    if (urlTab === "documents" || urlTab === "activity") return "documents";
     if (urlTab === "compliance" || urlTab === "compliance-schedule") {
       return complianceEnabled ? "compliance-schedule" : "properties";
     }
     if (urlTab === "inspection-schedule") return "inspection-schedule";
     if (urlTab === "quotes-invoices" && maintenanceEnabled) return "quotes-invoices";
-    return blockManagementEnabled ? "overview" : "properties";
+    return "properties";
   })();
   const [activeTab, setActiveTab] = useState(resolvedTab);
   useEffect(() => {
     setActiveTab(resolvedTab);
   }, [resolvedTab]);
+
+  const setBlockTab = (tab: string) => {
+    setActiveTab(tab);
+    if (!blockId) return;
+    const params = new URLSearchParams(searchParams);
+    params.set("tab", tab);
+    navigate(`/blocks/${blockId}?${params.toString()}`, { replace: true });
+  };
 
   const { data: block, isLoading: blockLoading } = useQuery<Block>({
     queryKey: ["/api/blocks", blockId],
@@ -143,6 +168,11 @@ export default function BlockDetail() {
     },
     enabled: !!blockId,
   });
+
+  const blockTrail = [
+    { href: "/blocks", label: "Blocks" },
+    { href: `/blocks/${blockId}`, label: block?.name || "Block" },
+  ];
 
   const updateBlockImage = useMutation({
     mutationFn: async (imageUrl: string) => {
@@ -253,8 +283,39 @@ export default function BlockDetail() {
   });
 
   const blockComplianceReturnPath = blockId
-    ? `/blocks/${blockId}?tab=compliance-schedule`
+    ? `/blocks/${blockId}?tab=${blockManagementEnabled ? "compliance" : "compliance-schedule"}`
     : "/blocks";
+
+  const { data: bmActivity = [], isLoading: bmActivityLoading } = useQuery<BmAuditEvent[]>({
+    queryKey: ["/api/block-management/blocks", blockId, "activity"],
+    queryFn: async () => {
+      const res = await fetch(`/api/block-management/blocks/${blockId}/activity?limit=40`, {
+        credentials: "include",
+      });
+      if (!res.ok) return [];
+      return res.json();
+    },
+    enabled: !!blockId && blockManagementEnabled,
+  });
+
+  const { data: financeSummary } = useQuery<{
+    annualBudget?: number | null;
+    actualYtd?: number | null;
+    committedTotal?: number | null;
+    arrears?: number | null;
+    budgetVarianceStatus?: string | null;
+  } | null>({
+    queryKey: ["/api/block-management/finance/summary", blockId],
+    queryFn: async () => {
+      const res = await fetch(
+        `/api/block-management/finance/summary?blockId=${encodeURIComponent(blockId!)}`,
+        { credentials: "include" },
+      );
+      if (!res.ok) return null;
+      return res.json();
+    },
+    enabled: !!blockId && blockManagementEnabled,
+  });
 
   const openComplianceEdit = (doc: ComplianceDocumentCardDoc) => {
     navigateWithContext(navigate, {
@@ -488,59 +549,78 @@ export default function BlockDetail() {
       {/* Tabs */}
       <Tabs
         value={activeTab}
-        onValueChange={setActiveTab}
+        onValueChange={setBlockTab}
         className="space-y-6 min-w-0"
       >
         <TabsList className={tabsListScroll}>
-          {blockManagementEnabled && (
-            <TabsTrigger value="overview" data-testid="tab-overview" className="shrink-0 gap-1.5">
-              <LayoutDashboard className="h-4 w-4 shrink-0" />
-              <span>Overview</span>
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="properties" data-testid="tab-properties" className="shrink-0 gap-1.5">
-            <Building2 className="h-4 w-4 shrink-0" />
-            <span>Properties ({properties.length})</span>
-          </TabsTrigger>
-          {blockManagementEnabled && tenanciesEnabled && (
-            <TabsTrigger value="people" data-testid="tab-people" className="shrink-0 gap-1.5">
-              <Users className="h-4 w-4 shrink-0" />
-              <span>People</span>
-            </TabsTrigger>
-          )}
-          {blockManagementEnabled && (
-            <TabsTrigger value="assets" data-testid="tab-assets" className="shrink-0 gap-1.5">
-              <Package className="h-4 w-4 shrink-0" />
-              <span>Assets</span>
-            </TabsTrigger>
-          )}
-          <TabsTrigger value="inspection-schedule" data-testid="tab-inspection-schedule" className="shrink-0 gap-1.5">
-            <ClipboardCheck className="h-4 w-4 shrink-0" />
-            <span>Inspection Schedule</span>
-          </TabsTrigger>
-          {complianceEnabled && (
-            <TabsTrigger value="compliance-schedule" data-testid="tab-compliance-schedule" className="shrink-0 gap-1.5">
-              <FileCheck className="h-4 w-4 shrink-0" />
-              <span>Compliance Documents</span>
-            </TabsTrigger>
-          )}
-          {blockManagementEnabled && maintenanceEnabled && (
-            <TabsTrigger value="jobs" data-testid="tab-jobs" className="shrink-0 gap-1.5">
-              <Wrench className="h-4 w-4 shrink-0" />
-              <span>Jobs</span>
-            </TabsTrigger>
-          )}
-          {maintenanceEnabled && (
-            <TabsTrigger value="quotes-invoices" data-testid="tab-quotes-invoices" className="shrink-0 gap-1.5">
-              <Wrench className="h-4 w-4 shrink-0" />
-              <span>Quotes &amp; invoices</span>
-            </TabsTrigger>
-          )}
-          {blockManagementEnabled && (
-            <TabsTrigger value="documents" data-testid="tab-documents" className="shrink-0 gap-1.5">
-              <FileText className="h-4 w-4 shrink-0" />
-              <span>Documents / Activity</span>
-            </TabsTrigger>
+          {blockManagementEnabled ? (
+            <>
+              <TabsTrigger value="overview" data-testid="tab-overview" className="shrink-0 gap-1.5">
+                <LayoutDashboard className="h-4 w-4 shrink-0" />
+                <span>Overview</span>
+              </TabsTrigger>
+              <TabsTrigger value="locations" data-testid="tab-locations" className="shrink-0 gap-1.5">
+                <Layers className="h-4 w-4 shrink-0" />
+                <span>Locations</span>
+              </TabsTrigger>
+              {tenanciesEnabled && (
+                <TabsTrigger value="people" data-testid="tab-people" className="shrink-0 gap-1.5">
+                  <Users className="h-4 w-4 shrink-0" />
+                  <span>People</span>
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="assets" data-testid="tab-assets" className="shrink-0 gap-1.5">
+                <Package className="h-4 w-4 shrink-0" />
+                <span>Assets</span>
+              </TabsTrigger>
+              {complianceEnabled && (
+                <TabsTrigger value="compliance" data-testid="tab-compliance" className="shrink-0 gap-1.5">
+                  <FileCheck className="h-4 w-4 shrink-0" />
+                  <span>Compliance</span>
+                </TabsTrigger>
+              )}
+              {maintenanceEnabled && (
+                <TabsTrigger value="jobs" data-testid="tab-jobs" className="shrink-0 gap-1.5">
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Jobs</span>
+                </TabsTrigger>
+              )}
+              <TabsTrigger value="finance" data-testid="tab-finance" className="shrink-0 gap-1.5">
+                <Landmark className="h-4 w-4 shrink-0" />
+                <span>Finance</span>
+              </TabsTrigger>
+              <TabsTrigger value="documents" data-testid="tab-documents" className="shrink-0 gap-1.5">
+                <FileText className="h-4 w-4 shrink-0" />
+                <span>Documents</span>
+              </TabsTrigger>
+              <TabsTrigger value="activity" data-testid="tab-activity" className="shrink-0 gap-1.5">
+                <Activity className="h-4 w-4 shrink-0" />
+                <span>Activity</span>
+              </TabsTrigger>
+            </>
+          ) : (
+            <>
+              <TabsTrigger value="properties" data-testid="tab-properties" className="shrink-0 gap-1.5">
+                <Building2 className="h-4 w-4 shrink-0" />
+                <span>Properties ({properties.length})</span>
+              </TabsTrigger>
+              <TabsTrigger value="inspection-schedule" data-testid="tab-inspection-schedule" className="shrink-0 gap-1.5">
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span>Inspection Schedule</span>
+              </TabsTrigger>
+              {complianceEnabled && (
+                <TabsTrigger value="compliance-schedule" data-testid="tab-compliance-schedule" className="shrink-0 gap-1.5">
+                  <FileCheck className="h-4 w-4 shrink-0" />
+                  <span>Compliance Documents</span>
+                </TabsTrigger>
+              )}
+              {maintenanceEnabled && (
+                <TabsTrigger value="quotes-invoices" data-testid="tab-quotes-invoices" className="shrink-0 gap-1.5">
+                  <Wrench className="h-4 w-4 shrink-0" />
+                  <span>Quotes &amp; invoices</span>
+                </TabsTrigger>
+              )}
+            </>
           )}
         </TabsList>
 
@@ -572,6 +652,21 @@ export default function BlockDetail() {
                     <span className="text-muted-foreground">Storeys</span>
                     <span>{block.storeys ?? "—"}</span>
                   </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Height (m)</span>
+                    <span>{block.heightMetres != null && block.heightMetres !== "" ? String(block.heightMetres) : "—"}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Management</span>
+                    <span className="text-right">
+                      {block.managementStart
+                        ? new Date(block.managementStart).toLocaleDateString("en-GB")
+                        : "—"}
+                      {block.managementEnd
+                        ? ` → ${new Date(block.managementEnd).toLocaleDateString("en-GB")}`
+                        : ""}
+                    </span>
+                  </div>
                   <Link href={`/blocks/${blockId}/edit`}>
                     <Button variant="outline" size="sm" className="mt-2" data-testid="button-edit-block-from-overview">
                       Edit block
@@ -588,6 +683,7 @@ export default function BlockDetail() {
                     <ContextualLink
                       href={`/compliance?blockId=${encodeURIComponent(blockId!)}&status=expired`}
                       fromLabel={block.name}
+                      trail={blockTrail}
                       className="flex items-center justify-between hover:underline"
                     >
                       <span className="inline-flex items-center gap-2">
@@ -601,6 +697,7 @@ export default function BlockDetail() {
                     <ContextualLink
                       href={`/maintenance?blockId=${encodeURIComponent(blockId!)}&status=open`}
                       fromLabel={block.name}
+                      trail={blockTrail}
                       className="flex items-center justify-between hover:underline"
                     >
                       <span className="inline-flex items-center gap-2">
@@ -613,21 +710,22 @@ export default function BlockDetail() {
                   <button
                     type="button"
                     className="flex w-full items-center justify-between text-left hover:underline"
-                    onClick={() => setActiveTab("inspection-schedule")}
+                    onClick={() => setBlockTab("locations")}
                   >
                     <span className="inline-flex items-center gap-2">
-                      <ClipboardCheck className="h-4 w-4" />
-                      Upcoming inspections ({block.stats?.inspectionsDue ?? 0})
+                      <Layers className="h-4 w-4" />
+                      Locations &amp; units ({properties.length})
                     </span>
                   </button>
                   <ContextualLink
                     href={`/inspections/new?blockId=${encodeURIComponent(blockId!)}`}
                     fromLabel={block.name}
+                    trail={blockTrail}
                     className="flex items-center justify-between hover:underline"
                   >
                     <span className="inline-flex items-center gap-2">
                       <ClipboardCheck className="h-4 w-4" />
-                      Start block inspection
+                      Start block inspection ({block.stats?.inspectionsDue ?? 0} due)
                     </span>
                     <ExternalLink className="h-3.5 w-3.5 text-muted-foreground" />
                   </ContextualLink>
@@ -663,6 +761,16 @@ export default function BlockDetail() {
           </TabsContent>
         )}
 
+        {blockManagementEnabled && (
+          <TabsContent value="locations" className="space-y-4">
+            <BlockLocationsPanel
+              blockId={blockId!}
+              blockName={block.name}
+              fromPath={`/blocks/${blockId}?tab=locations`}
+            />
+          </TabsContent>
+        )}
+
         {blockManagementEnabled && tenanciesEnabled && (
           <TabsContent value="people" className="space-y-4">
             <Card>
@@ -671,24 +779,36 @@ export default function BlockDetail() {
                 <div>
                   <h3 className="font-semibold">People &amp; residents</h3>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Leaseholders and tenants for this block live in the existing tenancy records.
+                    Leaseholders and tenants for this block live in existing tenancy and stakeholder records.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
-                  <Link href={`/blocks/${blockId}/tenants`}>
+                  <ContextualLink
+                    href={`/blocks/${blockId}/tenants`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
                     <Button data-testid="button-open-block-tenants">
                       Open block tenants
                       <ExternalLink className="ml-2 h-4 w-4" />
                     </Button>
-                  </Link>
-                  <Link href={`/block-management/people`}>
+                  </ContextualLink>
+                  <ContextualLink
+                    href={`/block-management/people`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
                     <Button variant="outline" data-testid="button-open-bm-people">
                       Stakeholder directory
                     </Button>
-                  </Link>
-                  <Link href={`/communications?blockId=${encodeURIComponent(blockId!)}`}>
+                  </ContextualLink>
+                  <ContextualLink
+                    href={`/communications?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
                     <Button variant="outline">Hub cases</Button>
-                  </Link>
+                  </ContextualLink>
                 </div>
               </CardContent>
             </Card>
@@ -703,15 +823,24 @@ export default function BlockDetail() {
                 <div>
                   <h3 className="font-semibold">Assets &amp; plant</h3>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Asset Inventory filtered to this block — no duplicate asset engine.
+                    Asset Inventory filtered to this block — locations bind plant to floors and common areas.
                   </p>
                 </div>
-                <ContextualLink href={`/asset-inventory?blockId=${encodeURIComponent(blockId!)}`} fromLabel={block.name}>
-                  <Button data-testid="button-open-block-assets">
-                    Open asset inventory
-                    <ExternalLink className="ml-2 h-4 w-4" />
+                <div className="flex flex-wrap gap-2">
+                  <ContextualLink
+                    href={`/asset-inventory?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button data-testid="button-open-block-assets">
+                      Open asset inventory
+                      <ExternalLink className="ml-2 h-4 w-4" />
+                    </Button>
+                  </ContextualLink>
+                  <Button variant="outline" onClick={() => setBlockTab("locations")}>
+                    Manage locations
                   </Button>
-                </ContextualLink>
+                </div>
               </CardContent>
             </Card>
           </TabsContent>
@@ -725,18 +854,108 @@ export default function BlockDetail() {
                 <div>
                   <h3 className="font-semibold">Maintenance jobs</h3>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Open requests and work for properties in this block.
+                    Open requests and work for this block. Quotes &amp; invoices stay in the finance engine.
                   </p>
                 </div>
-                <ContextualLink
-                  href={`/maintenance?blockId=${encodeURIComponent(blockId!)}`}
-                  fromLabel={block.name}
-                >
-                  <Button data-testid="button-open-block-jobs">
-                    Open maintenance
-                    <ExternalLink className="ml-2 h-4 w-4" />
+                <div className="flex flex-wrap gap-2">
+                  <ContextualLink
+                    href={`/maintenance?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button data-testid="button-open-block-jobs">
+                      Open maintenance
+                      <ExternalLink className="ml-2 h-4 w-4" />
+                    </Button>
+                  </ContextualLink>
+                  <ContextualLink
+                    href={`/block-management/maintenance?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button variant="outline">Jobs board</Button>
+                  </ContextualLink>
+                  <ContextualLink
+                    href={`/block-management/ppm?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button variant="outline">PPM plans</Button>
+                  </ContextualLink>
+                  <Button variant="outline" onClick={() => setBlockTab("finance")}>
+                    Quotes &amp; invoices
                   </Button>
-                </ContextualLink>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && (
+          <TabsContent value="finance" className="space-y-4">
+            <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Budget</CardTitle>
+                </CardHeader>
+                <CardContent className="text-2xl font-bold">
+                  {financeSummary?.annualBudget != null ? financeSummary.annualBudget.toLocaleString() : "—"}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Actual YTD</CardTitle>
+                </CardHeader>
+                <CardContent className="text-2xl font-bold">
+                  {financeSummary?.actualYtd != null ? financeSummary.actualYtd.toLocaleString() : "—"}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Commitments</CardTitle>
+                </CardHeader>
+                <CardContent className="text-2xl font-bold">
+                  {financeSummary?.committedTotal != null
+                    ? financeSummary.committedTotal.toLocaleString()
+                    : "—"}
+                </CardContent>
+              </Card>
+              <Card>
+                <CardHeader className="pb-2">
+                  <CardTitle className="text-sm font-medium">Arrears</CardTitle>
+                </CardHeader>
+                <CardContent className="text-2xl font-bold">
+                  {financeSummary?.arrears != null ? financeSummary.arrears.toLocaleString() : "—"}
+                </CardContent>
+              </Card>
+            </div>
+            <Card>
+              <CardContent className="flex flex-col items-start gap-3 py-6">
+                <Landmark className="h-8 w-8 text-muted-foreground" />
+                <div>
+                  <h3 className="font-semibold">Service charge &amp; site finance</h3>
+                  <p className="text-sm text-muted-foreground mt-1">
+                    Imported SC budgets/balances and maintenance quotes for this block — no duplicate ledger.
+                  </p>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  <ContextualLink
+                    href={`/block-management/finance?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button data-testid="button-open-block-finance">
+                      Open SC finance
+                      <ExternalLink className="ml-2 h-4 w-4" />
+                    </Button>
+                  </ContextualLink>
+                </div>
+                {maintenanceEnabled && blockId ? (
+                  <div className="w-full pt-4 border-t space-y-3">
+                    <h4 className="text-sm font-medium">Quotes &amp; invoices</h4>
+                    <SiteMaintenanceFinancePanel scope="block" scopeId={blockId} />
+                  </div>
+                ) : null}
               </CardContent>
             </Card>
           </TabsContent>
@@ -744,64 +963,101 @@ export default function BlockDetail() {
 
         {blockManagementEnabled && (
           <TabsContent value="documents" className="space-y-4">
-            <div className="grid gap-4 md:grid-cols-2">
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <FileText className="h-4 w-4" />
-                    Linked compliance documents
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-2">
-                  {!complianceEnabled ? (
-                    <p className="text-sm text-muted-foreground">Compliance module is off.</p>
-                  ) : complianceLoading ? (
-                    <p className="text-sm text-muted-foreground">Loading…</p>
-                  ) : compliance.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No block-level compliance documents yet.</p>
-                  ) : (
-                    <ul className="space-y-2 text-sm">
-                      {compliance.slice(0, 8).map((doc) => (
-                        <li key={doc.id} className="flex justify-between gap-2">
-                          <span className="truncate">{doc.documentType || doc.documentName}</span>
-                          <Badge variant="outline" className="shrink-0 capitalize">
-                            {doc.status || "—"}
-                          </Badge>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                  <FileText className="h-4 w-4" />
+                  Linked compliance documents
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-2">
+                {!complianceEnabled ? (
+                  <p className="text-sm text-muted-foreground">Compliance module is off.</p>
+                ) : complianceLoading ? (
+                  <p className="text-sm text-muted-foreground">Loading…</p>
+                ) : compliance.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">No block-level compliance documents yet.</p>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {compliance.slice(0, 8).map((doc) => (
+                      <li key={doc.id} className="flex justify-between gap-2">
+                        <span className="truncate">{doc.documentType || doc.documentName}</span>
+                        <Badge variant="outline" className="shrink-0 capitalize">
+                          {doc.status || "—"}
+                        </Badge>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="flex flex-wrap gap-2 mt-2">
                   {complianceEnabled ? (
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="mt-2"
-                      onClick={() => setActiveTab("compliance-schedule")}
-                    >
+                    <Button variant="outline" size="sm" onClick={() => setBlockTab("compliance")}>
                       View compliance tab
                     </Button>
                   ) : null}
-                </CardContent>
-              </Card>
-              <Card>
-                <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium flex items-center gap-2">
-                    <Activity className="h-4 w-4" />
-                    Recent activity
-                  </CardTitle>
-                </CardHeader>
-                <CardContent>
-                  <p className="text-sm text-muted-foreground">
-                    Full golden-thread activity feed lands in a later phase. For now use Compliance,
-                    Inspections, and Maintenance modules for operational history.
-                  </p>
-                </CardContent>
-              </Card>
-            </div>
+                  <ContextualLink
+                    href={`/block-management/documents?blockId=${encodeURIComponent(blockId!)}`}
+                    fromLabel={block.name}
+                    trail={blockTrail}
+                  >
+                    <Button variant="outline" size="sm">
+                      Building documents
+                      <ExternalLink className="ml-2 h-3.5 w-3.5" />
+                    </Button>
+                  </ContextualLink>
+                </div>
+              </CardContent>
+            </Card>
           </TabsContent>
         )}
 
-        {/* Properties Tab */}
+        {blockManagementEnabled && (
+          <TabsContent value="activity" className="space-y-4">
+            <Card>
+              <CardHeader className="pb-2">
+                <CardTitle className="text-sm font-medium flex items-center gap-2">
+                  <Activity className="h-4 w-4" />
+                  Block activity
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {bmActivityLoading ? (
+                  <p className="text-sm text-muted-foreground">Loading…</p>
+                ) : bmActivity.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    No BM audit events yet. Location creates and moves will appear here.
+                  </p>
+                ) : (
+                  <ul className="space-y-2 text-sm">
+                    {bmActivity.map((ev) => (
+                      <li
+                        key={ev.id}
+                        className="flex flex-col gap-0.5 border-b border-border/60 pb-2 last:border-0"
+                      >
+                        <div className="flex justify-between gap-2">
+                          <span className="font-medium capitalize">
+                            {ev.action.replace(/_/g, " ")} · {ev.entityType.replace(/_/g, " ")}
+                          </span>
+                          <span className="text-xs text-muted-foreground shrink-0">
+                            {ev.createdAt
+                              ? new Date(ev.createdAt).toLocaleString("en-GB")
+                              : ""}
+                          </span>
+                        </div>
+                        {ev.summary ? (
+                          <span className="text-muted-foreground">{ev.summary}</span>
+                        ) : null}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+        )}
+
+        {/* Properties Tab (non-BM workspace) */}
+        {!blockManagementEnabled && (
         <TabsContent value="properties" className="space-y-4">
           {properties.length === 0 ? (
             <Card>
@@ -905,16 +1161,19 @@ export default function BlockDetail() {
             noun="properties"
           />
         </TabsContent>
+        )}
 
-        {/* Inspection Schedule Tab */}
+        {/* Inspection Schedule Tab (non-BM) */}
+        {!blockManagementEnabled && (
         <TabsContent value="inspection-schedule" className="space-y-6">
           <ComplianceCalendar 
             entityType="block"
             entityId={blockId}
           />
         </TabsContent>
+        )}
 
-        {maintenanceEnabled && blockId ? (
+        {!blockManagementEnabled && maintenanceEnabled && blockId ? (
           <TabsContent value="quotes-invoices" className="space-y-4">
             <div className="space-y-1">
               <h2 className="text-xl font-semibold">Quotes &amp; invoices</h2>
@@ -927,7 +1186,34 @@ export default function BlockDetail() {
         ) : null}
 
         {/* Compliance Documents Tab */}
-        <TabsContent value="compliance-schedule" className="space-y-6">
+        {complianceEnabled && (
+        <TabsContent
+          value={blockManagementEnabled ? "compliance" : "compliance-schedule"}
+          className="space-y-6"
+        >
+          {blockManagementEnabled ? (
+            <div className="flex flex-wrap gap-2">
+              <ContextualLink
+                href={`/compliance?blockId=${encodeURIComponent(blockId!)}`}
+                fromLabel={block.name}
+                trail={blockTrail}
+              >
+                <Button variant="outline" size="sm">
+                  Open compliance module
+                  <ExternalLink className="ml-2 h-3.5 w-3.5" />
+                </Button>
+              </ContextualLink>
+              <ContextualLink
+                href={`/inspections/new?blockId=${encodeURIComponent(blockId!)}`}
+                fromLabel={block.name}
+                trail={blockTrail}
+              >
+                <Button variant="outline" size="sm">
+                  Start block inspection
+                </Button>
+              </ContextualLink>
+            </div>
+          ) : null}
           <ComplianceDocumentCalendar 
             entityType="block"
             entityId={blockId}
@@ -990,6 +1276,7 @@ export default function BlockDetail() {
             </div>
           )}
         </TabsContent>
+        )}
       </Tabs>
     </div>
   );

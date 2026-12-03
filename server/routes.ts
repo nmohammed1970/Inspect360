@@ -15019,6 +15019,22 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
 
       const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId } = validation.data;
       const propertyIds = req.body.propertyIds as string[] | undefined;
+      const issuer =
+        req.body?.issuer != null ? String(req.body.issuer).trim() || null : null;
+      const evidenceScope =
+        req.body?.evidenceScope != null ? String(req.body.evidenceScope).trim() || null : null;
+      const evidenceOutcome =
+        req.body?.evidenceOutcome != null
+          ? String(req.body.evidenceOutcome).trim() || null
+          : null;
+      const evidenceReviewStatusRaw = String(req.body?.evidenceReviewStatus || "pending")
+        .trim()
+        .toLowerCase();
+      const evidenceReviewStatus = ["none", "pending", "approved", "rejected"].includes(
+        evidenceReviewStatusRaw,
+      )
+        ? evidenceReviewStatusRaw
+        : "pending";
 
       if (expiryDate && isExpiryDateInPast(expiryDate)) {
         return res.status(400).json({ message: "Expiry date cannot be in the past" });
@@ -15040,7 +15056,11 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         // expiryDate is already a Date object from z.coerce.date() validation
         expiryDate: expiryDate || null,
         uploadedBy: userId,
-      });
+        issuer,
+        evidenceScope,
+        evidenceOutcome,
+        evidenceReviewStatus,
+      } as any);
 
       const clearNotApplicable = async (
         entityType: "property" | "block",
@@ -15397,6 +15417,74 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       res.status(500).json({ message: "Failed to update compliance document" });
     }
   });
+
+  app.post(
+    "/api/compliance/:id/evidence-review",
+    isAuthenticated,
+    requireCompanyModule("compliance"),
+    requireRole("owner", "compliance"),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(403).json({ message: "User must belong to an organization" });
+        }
+        const doc = await storage.getComplianceDocument(req.params.id);
+        if (!doc || doc.organizationId !== user.organizationId) {
+          return res.status(404).json({ message: "Compliance document not found" });
+        }
+
+        const decision = String(req.body?.decision || "").toLowerCase();
+        if (decision !== "approve" && decision !== "reject" && decision !== "submit") {
+          return res.status(400).json({
+            message: "decision must be approve, reject, or submit",
+            code: "INVALID_DECISION",
+          });
+        }
+        const notes = req.body?.notes != null ? String(req.body.notes) : null;
+        if (decision === "reject" && !notes?.trim()) {
+          return res.status(400).json({
+            message: "Rejection requires a reason",
+            code: "REJECT_REASON_REQUIRED",
+          });
+        }
+
+        const patch: Record<string, unknown> = {
+          updatedAt: new Date(),
+        };
+        if (req.body?.issuer != null) patch.issuer = String(req.body.issuer).trim() || null;
+        if (req.body?.evidenceScope != null) {
+          patch.evidenceScope = String(req.body.evidenceScope).trim() || null;
+        }
+        if (req.body?.evidenceOutcome != null) {
+          patch.evidenceOutcome = String(req.body.evidenceOutcome).trim() || null;
+        }
+
+        if (decision === "submit") {
+          patch.evidenceReviewStatus = "pending";
+          patch.reviewNotes = notes;
+        } else if (decision === "approve") {
+          patch.evidenceReviewStatus = "approved";
+          patch.reviewedAt = new Date();
+          patch.reviewedBy = user.id;
+          patch.reviewNotes = notes;
+          patch.verifiedAt = new Date();
+        } else {
+          patch.evidenceReviewStatus = "rejected";
+          patch.reviewedAt = new Date();
+          patch.reviewedBy = user.id;
+          patch.reviewNotes = notes;
+          patch.verifiedAt = null;
+        }
+
+        const updated = await storage.updateComplianceDocument(doc.id, patch as any);
+        res.json(updated);
+      } catch (error) {
+        console.error("Error reviewing compliance evidence:", error);
+        res.status(500).json({ message: "Failed to review compliance evidence" });
+      }
+    },
+  );
 
   // ==================== MAINTENANCE ROUTES ====================
 
@@ -16086,12 +16174,25 @@ ${optionalNotes || "No details provided."}`;
         safeUpdates.status === "closed"
       ) {
         const { assertHmoMaintenanceCloseable } = await import("./hmo/maintenanceVerification");
-        const gate = assertHmoMaintenanceCloseable(
+        const hmoGate = assertHmoMaintenanceCloseable(
           existingRequest as any,
           safeUpdates.status,
         );
-        if (!gate.ok) {
-          return res.status(400).json({ message: gate.message, code: "HMO_VERIFICATION_REQUIRED" });
+        if (!hmoGate.ok) {
+          return res.status(400).json({ message: hmoGate.message, code: "HMO_VERIFICATION_REQUIRED" });
+        }
+        const { assertComplianceMaintenanceCloseable } = await import(
+          "./blockManagement/complianceVerification"
+        );
+        const bmGate = assertComplianceMaintenanceCloseable(
+          existingRequest as any,
+          safeUpdates.status,
+        );
+        if (!bmGate.ok) {
+          return res.status(400).json({
+            message: bmGate.message,
+            code: "COMPLIANCE_VERIFICATION_REQUIRED",
+          });
         }
       }
 
@@ -16304,7 +16405,7 @@ ${optionalNotes || "No details provided."}`;
     "/api/block-management/portfolio-summary",
     isAuthenticated,
     requireCompanyModule("block_management"),
-    requireRole("owner", "compliance"),
+    requireRole("owner", "compliance", "clerk", "maintenance_admin"),
     async (req: any, res) => {
       try {
         const userId = req.user.id;
@@ -16314,7 +16415,45 @@ ${optionalNotes || "No details provided."}`;
         }
         const organizationId = user.organizationId;
         const org = await storage.getOrganization(organizationId);
-        const blocksWithStats = await storage.getBlocksWithStats(organizationId);
+        const filterBlockId = (req.query.blockId as string | undefined)?.trim() || undefined;
+        const filterManagerId = (req.query.managerUserId as string | undefined)?.trim() || undefined;
+        const filterRisk = (req.query.risk as string | undefined)?.trim()?.toLowerCase() || undefined;
+        const filterPeriod = (req.query.period as string | undefined)?.trim() || undefined;
+        const filterStatus = (req.query.status as string | undefined)?.trim()?.toLowerCase() || undefined;
+
+        let blocksWithStats = await storage.getBlocksWithStats(organizationId);
+
+        // Assigned-block scoping: clerks only see blocks where they are managerUserId.
+        // Owners / compliance / maintenance_admin remain org-wide.
+        const {
+          isOrgWideBmRole,
+          assertBlockAccessible,
+        } = await import("./blockManagement/service");
+        if (!isOrgWideBmRole(user.role)) {
+          blocksWithStats = blocksWithStats.filter((b: any) => b.managerUserId === userId);
+        }
+        if (filterBlockId) {
+          await assertBlockAccessible(organizationId, filterBlockId, user);
+          blocksWithStats = blocksWithStats.filter((b: any) => b.id === filterBlockId);
+        }
+        if (filterManagerId) {
+          blocksWithStats = blocksWithStats.filter((b: any) => b.managerUserId === filterManagerId);
+        }
+        if (filterStatus) {
+          blocksWithStats = blocksWithStats.filter(
+            (b: any) => String(b.status || "").toLowerCase() === filterStatus,
+          );
+        }
+        if (filterRisk) {
+          blocksWithStats = blocksWithStats.filter((b: any) => {
+            const rate = b.stats?.complianceRate;
+            if (filterRisk === "high") return rate != null && rate < 70;
+            if (filterRisk === "medium") return rate != null && rate >= 70 && rate < 90;
+            if (filterRisk === "low") return rate != null && rate >= 90;
+            return true;
+          });
+        }
+
         const unitCount = blocksWithStats.reduce(
           (sum: number, b: any) => sum + (b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0),
           0,
@@ -16329,17 +16468,26 @@ ${optionalNotes || "No details provided."}`;
           .map((p) => p.id);
         const propertyIdSet = new Set(propertyIdsInBlocks);
 
-        let criticalComplianceActions = 0;
+        let criticalVerified = 0;
+        let criticalProvisional = 0;
         if (isCompanyModuleEnabled(org, "compliance")) {
           const docs = await storage.getComplianceDocuments(organizationId);
-          criticalComplianceActions = docs.filter((d: any) => {
+          for (const d of docs as any[]) {
             const inScope =
               (d.blockId && blockIdSet.has(d.blockId)) ||
               (d.propertyId && propertyIdSet.has(d.propertyId));
-            if (!inScope || !d.expiryDate) return false;
-            return new Date(d.expiryDate) < now;
-          }).length;
+            if (!inScope || !d.expiryDate) continue;
+            if (new Date(d.expiryDate) >= now) continue;
+            const verified =
+              d.evidenceReviewStatus === "approved" ||
+              d.verificationStatus === "verified" ||
+              d.status === "verified" ||
+              d.verifiedAt != null;
+            if (verified) criticalVerified += 1;
+            else criticalProvisional += 1;
+          }
         }
+        const criticalComplianceActions = criticalVerified + criticalProvisional;
 
         let openMaintenance = 0;
         let overdueMaintenance = 0;
@@ -16370,39 +16518,172 @@ ${optionalNotes || "No details provided."}`;
         }
 
         let budgetVariance: number | null = null;
-        let budgetVarianceStatus: "Unavailable" | "reconciled" = "Unavailable";
+        let budgetVarianceStatus: "Unavailable" | "reconciled" | "draft" | "stale" = "Unavailable";
+        let financeFreshness: string | null = null;
         if ((org as any)?.bmFinanceImportEnabled) {
-          const { getScVariance } = await import("./blockManagement/service");
-          const variance = await getScVariance(organizationId);
-          budgetVariance = variance.budgetVariance;
-          budgetVarianceStatus = variance.budgetVarianceStatus === "reconciled" ? "reconciled" : "Unavailable";
+          const { getScFinanceSummary } = await import("./blockManagement/service");
+          const summary = await getScFinanceSummary(
+            organizationId,
+            {
+              blockId: filterBlockId,
+              periodLabel: filterPeriod,
+            },
+            user.role,
+          );
+          budgetVariance = summary.budgetVariance;
+          budgetVarianceStatus =
+            summary.budgetVarianceStatus === "Unavailable" || summary.budgetVarianceStatus === "masked"
+              ? "Unavailable"
+              : summary.budgetVarianceStatus === "reconciled"
+                ? "reconciled"
+                : "draft";
+          financeFreshness = summary.financeMasked
+            ? "masked"
+            : summary.budgetVarianceStatus === "reconciled"
+              ? "reconciled"
+              : summary.budgetVarianceStatus;
+        }
+
+        let userMap = new Map<string, string>();
+        try {
+          const orgUsers = await storage.getUsersByOrganization(organizationId);
+          for (const u of orgUsers || []) {
+            const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
+            userMap.set(u.id, name || u.email || u.id);
+          }
+        } catch {
+          userMap = new Map();
         }
 
         res.json({
           blockCount: blocksWithStats.length,
           unitCount,
           criticalComplianceActions,
+          criticalVerified,
+          criticalProvisional,
           openMaintenance,
           overdueMaintenance,
           budgetVariance,
           budgetVarianceStatus,
-          blocks: blocksWithStats.map((b: any) => ({
-            id: b.id,
-            name: b.name,
-            address: b.address,
-            status: b.status ?? null,
-            useType: b.useType ?? null,
-            reference: b.reference ?? null,
-            unitCount: b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0,
-            occupancyStatus: b.stats?.occupancyStatus ?? null,
-            complianceRate: b.stats?.complianceRate ?? null,
-            overdueInspections: b.stats?.overdueInspections ?? 0,
-            inspectionsDue: b.stats?.inspectionsDue ?? 0,
-          })),
+          financeFreshness,
+          filters: {
+            blockId: filterBlockId || null,
+            managerUserId: filterManagerId || null,
+            risk: filterRisk || null,
+            period: filterPeriod || null,
+            status: filterStatus || null,
+          },
+          blocks: blocksWithStats.map((b: any) => {
+            const rate = b.stats?.complianceRate ?? null;
+            let riskBand: "high" | "medium" | "low" | "unknown" = "unknown";
+            if (rate != null) {
+              if (rate < 70) riskBand = "high";
+              else if (rate < 90) riskBand = "medium";
+              else riskBand = "low";
+            }
+            return {
+              id: b.id,
+              name: b.name,
+              address: b.address,
+              status: b.status ?? null,
+              useType: b.useType ?? null,
+              reference: b.reference ?? null,
+              managerUserId: b.managerUserId ?? null,
+              managerName: b.managerUserId ? userMap.get(b.managerUserId) || null : null,
+              unitCount: b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0,
+              occupancyStatus: b.stats?.occupancyStatus ?? null,
+              complianceRate: rate,
+              riskBand,
+              overdueInspections: b.stats?.overdueInspections ?? 0,
+              inspectionsDue: b.stats?.inspectionsDue ?? 0,
+              openMaintenance: b.openMaintenance ?? null,
+              nextObligationHint:
+                (b.stats?.overdueInspections ?? 0) > 0
+                  ? `${b.stats.overdueInspections} overdue inspection(s)`
+                  : (b.stats?.inspectionsDue ?? 0) > 0
+                    ? `${b.stats.inspectionsDue} inspection(s) due soon`
+                    : null,
+              sourceFreshness: "live",
+            };
+          }),
         });
       } catch (error) {
         console.error("Error fetching block management portfolio summary:", error);
         res.status(500).json({ error: "Failed to fetch portfolio summary" });
+      }
+    },
+  );
+
+  app.get(
+    "/api/block-management/portfolio-export",
+    isAuthenticated,
+    requireCompanyModule("block_management"),
+    requireRole("owner", "compliance", "clerk", "maintenance_admin"),
+    async (req: any, res) => {
+      try {
+        const userId = req.user.id;
+        const user = await storage.getUser(userId);
+        if (!user?.organizationId) {
+          return res.status(403).json({ error: "No organization found" });
+        }
+        const filterBlockId = (req.query.blockId as string | undefined)?.trim() || undefined;
+        const filterManagerId = (req.query.managerUserId as string | undefined)?.trim() || undefined;
+        const filterRisk = (req.query.risk as string | undefined)?.trim()?.toLowerCase() || undefined;
+        const filterStatus = (req.query.status as string | undefined)?.trim()?.toLowerCase() || undefined;
+        const {
+          isOrgWideBmRole,
+          assertBlockAccessible,
+        } = await import("./blockManagement/service");
+
+        let blocksWithStats = await storage.getBlocksWithStats(user.organizationId);
+        if (!isOrgWideBmRole(user.role)) {
+          blocksWithStats = blocksWithStats.filter((b: any) => b.managerUserId === userId);
+        }
+        if (filterBlockId) {
+          await assertBlockAccessible(user.organizationId, filterBlockId, user);
+          blocksWithStats = blocksWithStats.filter((b: any) => b.id === filterBlockId);
+        }
+        if (filterManagerId) {
+          blocksWithStats = blocksWithStats.filter((b: any) => b.managerUserId === filterManagerId);
+        }
+        if (filterStatus) {
+          blocksWithStats = blocksWithStats.filter(
+            (b: any) => String(b.status || "").toLowerCase() === filterStatus,
+          );
+        }
+        if (filterRisk) {
+          blocksWithStats = blocksWithStats.filter((b: any) => {
+            const rate = b.stats?.complianceRate;
+            if (filterRisk === "high") return rate != null && rate < 70;
+            if (filterRisk === "medium") return rate != null && rate >= 70 && rate < 90;
+            if (filterRisk === "low") return rate != null && rate >= 90;
+            return true;
+          });
+        }
+
+        const lines = [
+          ["Block", "Address", "Units", "ManagerId", "Compliance%", "Status", "OverdueInspections"].join(","),
+          ...blocksWithStats.map((b: any) =>
+            [
+              JSON.stringify(b.name || ""),
+              JSON.stringify(b.address || ""),
+              b.stats?.totalUnits ?? b.stats?.totalProperties ?? 0,
+              b.managerUserId || "",
+              b.stats?.complianceRate ?? "",
+              b.status || "",
+              b.stats?.overdueInspections ?? 0,
+            ].join(","),
+          ),
+        ];
+        res.setHeader("Content-Type", "text/csv; charset=utf-8");
+        res.setHeader(
+          "Content-Disposition",
+          `attachment; filename="bm-portfolio-${new Date().toISOString().slice(0, 10)}.csv"`,
+        );
+        res.send(lines.join("\n"));
+      } catch (error) {
+        console.error("Error exporting BM portfolio:", error);
+        res.status(500).json({ error: "Failed to export portfolio" });
       }
     },
   );
@@ -16595,12 +16876,15 @@ ${optionalNotes || "No details provided."}`;
         if (!block || block.organizationId !== user.organizationId) {
           return res.status(404).json({ message: "Block not found" });
         }
-        const notApplicable = await storage.getComplianceNotApplicableTypes(
+        const details = await storage.getComplianceApplicabilityDetails(
           user.organizationId,
           "block",
           block.id,
         );
-        res.json({ notApplicable });
+        res.json({
+          notApplicable: details.map((d) => d.documentType),
+          details,
+        });
       } catch (error) {
         console.error("Error fetching block compliance applicability:", error);
         res.status(500).json({ message: "Failed to fetch compliance applicability" });
@@ -16624,9 +16908,60 @@ ${optionalNotes || "No details provided."}`;
           return res.status(404).json({ message: "Block not found" });
         }
 
-        const requested = Array.isArray(req.body?.notApplicable)
-          ? req.body.notApplicable.map((t: unknown) => String(t || "").trim()).filter(Boolean)
-          : [];
+        const raw = Array.isArray(req.body?.notApplicable) ? req.body.notApplicable : [];
+        const requireDocumentedBasis = raw.some((t: unknown) => t && typeof t === "object");
+        const requested = raw
+          .map((t: unknown) => {
+            if (typeof t === "string") {
+              const documentType = t.trim();
+              return documentType
+                ? {
+                    documentType,
+                    reason: null as string | null,
+                    recheckAt: null as string | null,
+                    documented: false,
+                  }
+                : null;
+            }
+            if (t && typeof t === "object") {
+              const o = t as Record<string, unknown>;
+              const documentType = String(o.documentType || "").trim();
+              if (!documentType) return null;
+              return {
+                documentType,
+                reason: o.reason != null ? String(o.reason) : null,
+                recheckAt: o.recheckAt != null ? String(o.recheckAt) : null,
+                documented: true,
+              };
+            }
+            return null;
+          })
+          .filter(Boolean) as Array<{
+          documentType: string;
+          reason: string | null;
+          recheckAt: string | null;
+          documented: boolean;
+        }>;
+
+        // BM Screen 06 sends object entries — reason + recheck required.
+        // Legacy calendar still posts string[] and remains allowed.
+        if (requireDocumentedBasis) {
+          for (const row of requested) {
+            if (!row.documented) continue;
+            if (!row.reason?.trim()) {
+              return res.status(400).json({
+                message: `Not applicable requires a documented reason for: ${row.documentType}`,
+                code: "NA_REASON_REQUIRED",
+              });
+            }
+            if (!row.recheckAt) {
+              return res.status(400).json({
+                message: `Not applicable requires a scheduled recheck for: ${row.documentType}`,
+                code: "NA_RECHECK_REQUIRED",
+              });
+            }
+          }
+        }
 
         const allDocs = await storage.getComplianceDocuments(user.organizationId);
         const typesWithDocs = new Set(
@@ -16634,7 +16969,9 @@ ${optionalNotes || "No details provided."}`;
             .filter((d: any) => d.blockId === block.id)
             .map((d: any) => d.documentType),
         );
-        const blocked = requested.filter((t: string) => typesWithDocs.has(t));
+        const blocked = requested
+          .map((t) => t.documentType)
+          .filter((t: string) => typesWithDocs.has(t));
         if (blocked.length > 0) {
           return res.status(400).json({
             message: `Cannot mark as not applicable while documents exist: ${blocked.join(", ")}`,
@@ -16647,8 +16984,14 @@ ${optionalNotes || "No details provided."}`;
           "block",
           block.id,
           requested,
+          { setBy: user.id },
         );
-        res.json({ notApplicable });
+        const details = await storage.getComplianceApplicabilityDetails(
+          user.organizationId,
+          "block",
+          block.id,
+        );
+        res.json({ notApplicable, details });
       } catch (error) {
         console.error("Error updating block compliance applicability:", error);
         res.status(500).json({ message: "Failed to update compliance applicability" });
@@ -17737,15 +18080,56 @@ ${optionalNotes || "No details provided."}`;
 
       const validatedData = insertAssetInventorySchema.parse(req.body);
 
+      if (validatedData.assetStatus === "retired" && !String(validatedData.retirementReason || "").trim()) {
+        return res.status(400).json({ error: "Retirement requires a reason" });
+      }
+
+      const assetRef = validatedData.assetRef?.trim() || null;
+      if (assetRef) {
+        const clash = await storage.findAssetInventoryByRef(user.organizationId, assetRef);
+        if (clash) {
+          return res.status(409).json({
+            error: "Asset reference already exists in this organisation",
+            code: "ASSET_REF_DUPLICATE",
+          });
+        }
+      }
+
+      let serialWarning: { message: string; assetIds: string[] } | undefined;
+      if (validatedData.serialNumber?.trim()) {
+        const dupes = await storage.findDuplicateSerialAssets(
+          user.organizationId,
+          validatedData.serialNumber,
+        );
+        if (dupes.length > 0) {
+          serialWarning = {
+            message: "Duplicate serial number flagged (not blocked)",
+            assetIds: dupes.map((d) => d.id),
+          };
+        }
+      }
+
       const asset = await storage.createAssetInventory({
         ...validatedData,
+        assetRef,
         organizationId: user.organizationId,
+        assetStatus: validatedData.assetStatus || "active",
+        retiredAt:
+          validatedData.assetStatus === "retired"
+            ? validatedData.retiredAt || new Date()
+            : validatedData.retiredAt || null,
       });
-      res.status(201).json(asset);
+      res.status(201).json(serialWarning ? { ...asset, serialWarning } : asset);
     } catch (error: any) {
       safeErrorLog("Error creating asset inventory:", error);
       if (error.name === "ZodError") {
         return res.status(400).json({ error: "Invalid request data", details: error.errors });
+      }
+      if (String(error?.message || "").includes("uq_asset_inventory_org_ref")) {
+        return res.status(409).json({
+          error: "Asset reference already exists in this organisation",
+          code: "ASSET_REF_DUPLICATE",
+        });
       }
       res.status(500).json({ error: "Failed to create asset inventory" });
     }
@@ -18038,6 +18422,45 @@ ${optionalNotes || "No details provided."}`;
     }
   });
 
+  app.get("/api/asset-inventory/summary", isAuthenticated, async (req: any, res) => {
+    try {
+      const userId = req.user.id;
+      const user = await storage.getUser(userId);
+      if (!user?.organizationId) {
+        return res.status(403).json({ error: "No organization found" });
+      }
+      const scopeId = String(req.query.scopeId || "").trim();
+      const assets = scopeId
+        ? (
+            await storage.listAssetInventoryPage(user.organizationId, {
+              page: 1,
+              pageSize: 5000,
+              scopeId,
+            })
+          ).items
+        : await storage.getAssetInventoryByOrganization(user.organizationId);
+
+      const now = Date.now();
+      const in30Days = now + 30 * 24 * 60 * 60 * 1000;
+      const registered = assets.filter((a) => (a.assetStatus || "active") !== "retired").length;
+      const ppmDue = assets.filter((a) => {
+        if ((a.assetStatus || "active") === "retired" || !a.nextMaintenanceDate) return false;
+        const t = new Date(a.nextMaintenanceDate).getTime();
+        return !Number.isNaN(t) && t <= in30Days;
+      }).length;
+      const highRisk = assets.filter(
+        (a) =>
+          (a.assetStatus || "active") !== "retired" &&
+          (a.riskLevel === "high" || a.riskLevel === "critical"),
+      ).length;
+      const qrTagged = assets.filter((a) => Boolean(a.qrToken)).length;
+      res.json({ registered, ppmDue, highRisk, qrTagged, total: assets.length });
+    } catch (error) {
+      console.error("Error fetching asset inventory summary:", error);
+      res.status(500).json({ error: "Failed to fetch asset inventory summary" });
+    }
+  });
+
   app.get("/api/asset-inventory/:id", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.id;
@@ -18086,12 +18509,64 @@ ${optionalNotes || "No details provided."}`;
       // Validate and coerce dates
       const validatedData = insertAssetInventorySchema.partial().parse(updateData);
 
+      const nextStatus = validatedData.assetStatus ?? existing.assetStatus;
+      if (nextStatus === "retired") {
+        const reason = String(
+          validatedData.retirementReason ?? existing.retirementReason ?? "",
+        ).trim();
+        if (!reason) {
+          return res.status(400).json({ error: "Retirement requires a reason" });
+        }
+        if (!validatedData.retiredAt && existing.assetStatus !== "retired") {
+          validatedData.retiredAt = new Date();
+        }
+      }
+
+      if (validatedData.assetRef !== undefined) {
+        const assetRef = validatedData.assetRef?.trim() || null;
+        validatedData.assetRef = assetRef as any;
+        if (assetRef) {
+          const clash = await storage.findAssetInventoryByRef(
+            user.organizationId,
+            assetRef,
+            existing.id,
+          );
+          if (clash) {
+            return res.status(409).json({
+              error: "Asset reference already exists in this organisation",
+              code: "ASSET_REF_DUPLICATE",
+            });
+          }
+        }
+      }
+
+      let serialWarning: { message: string; assetIds: string[] } | undefined;
+      if (validatedData.serialNumber?.trim()) {
+        const dupes = await storage.findDuplicateSerialAssets(
+          user.organizationId,
+          validatedData.serialNumber,
+          existing.id,
+        );
+        if (dupes.length > 0) {
+          serialWarning = {
+            message: "Duplicate serial number flagged (not blocked)",
+            assetIds: dupes.map((d) => d.id),
+          };
+        }
+      }
+
       const asset = await storage.updateAssetInventory(req.params.id, validatedData);
-      res.json(asset);
+      res.json(serialWarning ? { ...asset, serialWarning } : asset);
     } catch (error: any) {
       safeErrorLog("Error updating asset inventory:", error);
       if (error.name === "ZodError") {
         return res.status(400).json({ error: "Invalid request data", details: error.errors });
+      }
+      if (String(error?.message || "").includes("uq_asset_inventory_org_ref")) {
+        return res.status(409).json({
+          error: "Asset reference already exists in this organisation",
+          code: "ASSET_REF_DUPLICATE",
+        });
       }
       res.status(500).json({ error: "Failed to update asset inventory" });
     }

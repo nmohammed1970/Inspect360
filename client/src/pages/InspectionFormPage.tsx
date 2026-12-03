@@ -453,6 +453,7 @@ function CreateInspectionForm() {
   const urlParams = new URLSearchParams(search);
   const urlPropertyId = urlParams.get("propertyId");
   const urlBlockId = urlParams.get("blockId");
+  const urlTemplateId = urlParams.get("templateId");
   const urlTypeRaw = urlParams.get("type");
   const urlType = inspectionTypeValues.includes(urlTypeRaw as (typeof inspectionTypeValues)[number])
     ? (urlTypeRaw as (typeof inspectionTypeValues)[number])
@@ -481,7 +482,7 @@ function CreateInspectionForm() {
       tenantId: "",
       type: urlType,
       scheduledDate: new Date().toISOString().split("T")[0],
-      templateId: "__none__",
+      templateId: urlTemplateId || "__none__",
       completionChecklistId: "__none__",
       clerkId: "",
       notes: "",

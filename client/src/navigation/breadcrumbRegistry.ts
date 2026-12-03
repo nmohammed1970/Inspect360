@@ -99,8 +99,10 @@ export const SEGMENT_LABELS: Record<string, string> = {
   projects: "Major works & S20",
   legal: "Lease & legal",
   risk: "Insurance & risk",
-  documents: "Documents",
-  packs: "Client packs",
+  documents: "Documents / golden thread",
+  packs: "Client reporting",
+  // BM /reports and /finance labels live in buildStaffHierarchy bmLabels —
+  // do not redeclare reports/finance here (clash with Reports + Quotes & Invoicing).
 };
 
 export function segmentLabel(segment: string): string {
@@ -216,12 +218,23 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/block-management/mobilisation/:planId", shell: "staff" },
   { pattern: "/block-management/mobilisation", shell: "staff" },
   { pattern: "/block-management/overview", shell: "staff" },
+  { pattern: "/block-management/people/:stakeholderId", shell: "staff" },
+  { pattern: "/block-management/projects/:projectId", shell: "staff" },
+  { pattern: "/block-management/legal/leases/:leaseId", shell: "staff" },
+  { pattern: "/block-management/legal/:caseId", shell: "staff" },
+  { pattern: "/block-management/risk/:recordId", shell: "staff" },
   { pattern: "/block-management/people", shell: "staff" },
   { pattern: "/block-management/ppm", shell: "staff" },
+  { pattern: "/block-management/maintenance", shell: "staff" },
   { pattern: "/block-management/projects", shell: "staff" },
   { pattern: "/block-management/legal", shell: "staff" },
   { pattern: "/block-management/risk", shell: "staff" },
+  { pattern: "/block-management/compliance/:obligationId", shell: "staff" },
+  { pattern: "/block-management/compliance", shell: "staff" },
+  { pattern: "/block-management/documents/:documentId", shell: "staff" },
   { pattern: "/block-management/documents", shell: "staff" },
+  { pattern: "/block-management/reports/:reportId", shell: "staff" },
+  { pattern: "/block-management/reports", shell: "staff" },
   { pattern: "/block-management/packs", shell: "staff" },
   { pattern: "/block-management/finance", shell: "staff" },
   { pattern: "/block-management/blocks/:id", shell: "staff" },
@@ -529,12 +542,16 @@ function buildStaffHierarchy(
       mobilisation: "Mobilisation",
       people: "People & stakeholders",
       ppm: "PPM plans",
+      maintenance: "Maintenance jobs",
       projects: "Major works & S20",
       legal: "Lease & legal",
       risk: "Insurance & risk",
-      documents: "Documents",
-      packs: "Client packs",
+      documents: "Documents / golden thread",
+      packs: "Client reporting",
+      reports: "Client reporting",
       finance: "Service charge finance",
+      compliance: "Compliance & Safety",
+      assets: "Assets & plant",
       blocks: "Block",
     };
     crumbs.push({
@@ -546,9 +563,17 @@ function buildStaffHierarchy(
     rest.forEach((seg, i) => {
       const isLast = i === rest.length - 1;
       const href = "/block-management/" + rest.slice(0, i + 1).join("/");
-      const label = isResourceId(seg)
-        ? "Plan"
-        : bmLabels[seg] || segmentLabel(seg);
+      const prev = rest[i - 1];
+      let label = bmLabels[seg] || segmentLabel(seg);
+      if (isResourceId(seg) || seg.startsWith("na:") || seg.startsWith("missing:")) {
+        if (prev === "compliance") label = "Obligation";
+        else if (prev === "people") label = "Stakeholder";
+        else if (prev === "mobilisation") label = "Plan";
+        else if (prev === "assets") label = "Asset";
+        else if (prev === "documents") label = "Document";
+        else if (prev === "reports" || prev === "packs") label = "Report";
+        else label = "Details";
+      }
       crumbs.push({
         label,
         href: isLast ? undefined : href,
@@ -701,5 +726,65 @@ export function resourceKeyFromPath(pathname: string): string | null {
   // Form-only compliance routes — enable returnTo from property/block pages
   if (matched.pattern === "/compliance/:id/edit" && p.id) return `compliance:${p.id}`;
   if (matched.pattern === "/compliance/new") return "compliance:new";
+  // Canonical Compliance list (BM Compliance → Open Compliance)
+  if (matched.pattern === "/compliance") return "compliance:list";
+  // Maintenance list / WO detail (PPM / BM jobs board → Maintenance)
+  if (matched.pattern === "/maintenance") return "maintenance:list";
+  if (matched.pattern === "/maintenance/new") return "maintenance:new";
+  if (matched.pattern === "/maintenance/:maintenanceRequestId" && p.maintenanceRequestId) {
+    return `maintenance:${p.maintenanceRequestId}`;
+  }
+  if (matched.pattern === "/maintenance/:id/edit" && p.id) {
+    return `maintenance-edit:${p.id}`;
+  }
+  if (matched.pattern === "/maintenance/work-orders/:workOrderId" && p.workOrderId) {
+    return `workOrder:${p.workOrderId}`;
+  }
+  // Communications list / case create (People / Legal / Finance → Hub)
+  if (matched.pattern === "/communications") return "communications:list";
+  if (matched.pattern === "/communications/cases/new") return "communications-case:new";
+  if (matched.pattern === "/communications/cases/:caseId" && p.caseId) {
+    return `communications-case:${p.caseId}`;
+  }
+  // Asset inventory (so Block Management → Assets & plant keeps a BM breadcrumb trail)
+  if (matched.pattern === "/asset-inventory") return "asset-inventory:list";
+  if (matched.pattern === "/asset-inventory/new") return "asset-inventory:new";
+  if (matched.pattern === "/asset-inventory/:id/edit" && p.id) {
+    return `asset-inventory:${p.id}`;
+  }
+  // Block Management section pages (hub → section trail)
+  if (matched.pattern.startsWith("/block-management")) {
+    if (matched.pattern === "/block-management") return "bm:hub";
+    if (p.planId) return `bm-mobilisation:${p.planId}`;
+    if (p.stakeholderId && matched.pattern === "/block-management/people/:stakeholderId") {
+      return `bm-stakeholder:${p.stakeholderId}`;
+    }
+    if (p.projectId && matched.pattern === "/block-management/projects/:projectId") {
+      return `bm-project:${p.projectId}`;
+    }
+    if (p.leaseId && matched.pattern === "/block-management/legal/leases/:leaseId") {
+      return `bm-lease:${p.leaseId}`;
+    }
+    if (p.caseId && matched.pattern === "/block-management/legal/:caseId") {
+      return `bm-legal-case:${p.caseId}`;
+    }
+    if (p.recordId && matched.pattern === "/block-management/risk/:recordId") {
+      return `bm-risk:${p.recordId}`;
+    }
+    if (p.obligationId && matched.pattern === "/block-management/compliance/:obligationId") {
+      return `bm-compliance:${p.obligationId}`;
+    }
+    if (p.documentId && matched.pattern === "/block-management/documents/:documentId") {
+      return `bm-document:${p.documentId}`;
+    }
+    if (p.reportId && matched.pattern === "/block-management/reports/:reportId") {
+      return `bm-report:${p.reportId}`;
+    }
+    if (p.id && matched.pattern === "/block-management/blocks/:id") {
+      return `bm-block:${p.id}`;
+    }
+    const seg = matched.pattern.replace("/block-management/", "").split("/")[0];
+    if (seg && !seg.startsWith(":")) return `bm:${seg}`;
+  }
   return null;
 }

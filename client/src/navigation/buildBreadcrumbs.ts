@@ -73,7 +73,62 @@ function applyTrail(
   }
 
   // Current page leaf
-  const leaf = currentLeafLabel(pathname, meta);
+  let leaf = currentLeafLabel(pathname, meta);
+  // Prefer BM hub wording when arriving at Asset Inventory from Block Management
+  if (
+    pathname.startsWith("/asset-inventory") &&
+    ctx.trail.some(
+      (t) =>
+        t.href === "/block-management" || t.href.startsWith("/block-management/"),
+    )
+  ) {
+    if (pathname === "/asset-inventory") {
+      leaf = "Assets & plant";
+    }
+  }
+  // PPM / BM jobs board → Maintenance list keeps BM trail wording
+  if (
+    pathname === "/maintenance" &&
+    ctx.trail.some(
+      (t) =>
+        t.href === "/block-management/ppm" ||
+        t.href === "/block-management/maintenance" ||
+        t.href === "/block-management/compliance" ||
+        t.href.startsWith("/block-management/"),
+    )
+  ) {
+    leaf = "Jobs";
+  }
+  if (
+    (pathname === "/maintenance/new" || pathname.startsWith("/maintenance/")) &&
+    ctx.trail.some(
+      (t) =>
+        t.href === "/block-management/maintenance" ||
+        t.href === "/block-management/compliance" ||
+        t.href.startsWith("/block-management/"),
+    )
+  ) {
+    if (pathname === "/maintenance/new") leaf = "New job";
+  }
+  // BM → canonical Compliance list
+  if (
+    pathname === "/compliance" &&
+    ctx.trail.some(
+      (t) =>
+        t.href === "/block-management/compliance" ||
+        t.href.startsWith("/block-management/"),
+    )
+  ) {
+    leaf = "Compliance register";
+  }
+  // BM → Communications Hub
+  if (
+    (pathname === "/communications" || pathname.startsWith("/communications/")) &&
+    ctx.trail.some((t) => t.href.startsWith("/block-management"))
+  ) {
+    if (pathname === "/communications") leaf = "Hub cases";
+    else if (pathname === "/communications/cases/new") leaf = "New case";
+  }
   crumbs.push({ label: leaf, current: true });
   return crumbs;
 }

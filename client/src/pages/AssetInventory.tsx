@@ -10,7 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocale } from "@/contexts/LocaleContext";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
-import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download } from "lucide-react";
+import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download, QrCode, AlertTriangle } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { AssetInventory, Property, Block } from "@shared/schema";
 import { formatPropertyLocationLabel, formatBlockLocationLabel } from "@shared/locationLabels";
@@ -26,6 +26,8 @@ import {
   ASSET_CATEGORIES,
   ASSET_CONDITION_LABELS,
   ASSET_CLEANLINESS_LABELS,
+  ASSET_RISK_LABELS,
+  type AssetRiskLevel,
 } from "@shared/assetInventory";
 const conditionLabels = ASSET_CONDITION_LABELS;
 const cleanlinessLabels = ASSET_CLEANLINESS_LABELS;
@@ -213,11 +215,58 @@ export default function AssetInventory() {
     }
   }, [blockIdFromUrl, propertyIdFromUrl]);
 
-  // Deep-link ?assetId= → dedicated edit page
+  // Deep-link ?assetId= → dedicated edit page; ?qr= → resolve opaque token
   useEffect(() => {
     if (!assetIdFromUrl) return;
     setLocation(`/asset-inventory/${assetIdFromUrl}/edit`);
   }, [assetIdFromUrl, setLocation]);
+
+  const qrFromUrl = urlParams.get("qr");
+  useEffect(() => {
+    if (!qrFromUrl) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/block-management/assets/by-qr/${encodeURIComponent(qrFromUrl)}`, {
+          credentials: "include",
+        });
+        if (!res.ok) throw new Error("QR not found");
+        const asset = await res.json();
+        if (!cancelled && asset?.id) {
+          setLocation(`/asset-inventory/${asset.id}/edit`);
+        }
+      } catch {
+        if (!cancelled) {
+          toast({
+            title: "QR not recognised",
+            description: "Token may have been rotated or revoked.",
+            variant: "destructive",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [qrFromUrl, setLocation, toast]);
+
+  const { data: summary } = useQuery<{
+    registered: number;
+    ppmDue: number;
+    highRisk: number;
+    qrTagged: number;
+  }>({
+    queryKey: ["/api/asset-inventory/summary", filterPropertyBlock],
+    queryFn: async () => {
+      const params = new URLSearchParams();
+      if (filterPropertyBlock !== "all") params.set("scopeId", filterPropertyBlock);
+      const res = await fetch(`/api/asset-inventory/summary?${params.toString()}`, {
+        credentials: "include",
+      });
+      if (!res.ok) throw new Error("Failed to load summary");
+      return res.json();
+    },
+  });
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -368,12 +417,30 @@ export default function AssetInventory() {
         actions={
           <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
             <Button data-testid="button-add-asset">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Asset
-            </Button>
+                <Plus className="w-4 h-4 mr-2" />
+                Add Asset
+              </Button>
           </Link>
         }
       />
+
+      {summary ? (
+        <div className="grid grid-cols-2 gap-3 md:grid-cols-4">
+          {[
+            { label: "Registered", value: summary.registered },
+            { label: "PPM due (30d)", value: summary.ppmDue },
+            { label: "High risk", value: summary.highRisk },
+            { label: "QR tagged", value: summary.qrTagged },
+          ].map((kpi) => (
+            <Card key={kpi.label} className="shadow-sm">
+              <CardContent className="p-4">
+                <p className="text-xs text-muted-foreground">{kpi.label}</p>
+                <p className="text-2xl font-semibold tabular-nums">{kpi.value}</p>
+              </CardContent>
+            </Card>
+          ))}
+        </div>
+      ) : null}
 
       <FiltersSection headingId="asset-inventory-filters-heading">
       <div className="hidden md:flex flex-col lg:flex-row gap-3 items-stretch lg:items-center flex-wrap">
@@ -578,9 +645,9 @@ export default function AssetInventory() {
             {!searchTerm && filterCategory === "all" && filterCondition === "all" && filterPropertyBlock === "all" && filterSpecificLocation === "all" && (
               <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
                 <Button data-testid="button-add-first-asset">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Your First Asset
-                </Button>
+                <Plus className="w-4 h-4 mr-2" />
+                Add Your First Asset
+              </Button>
               </Link>
             )}
           </CardContent>
@@ -593,6 +660,9 @@ export default function AssetInventory() {
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">
                     <CardTitle className="text-lg truncate">{asset.name}</CardTitle>
+                    {asset.assetRef ? (
+                      <p className="mt-0.5 font-mono text-xs text-muted-foreground">{asset.assetRef}</p>
+                    ) : null}
                     <div className="flex gap-2 mt-2 flex-wrap">
                       {asset.category && (
                         <Badge variant="outline" className="text-xs">
@@ -608,6 +678,30 @@ export default function AssetInventory() {
                       } className="text-xs">
                         {conditionLabels[asset.condition]}
                       </Badge>
+                      {asset.riskLevel && asset.riskLevel in ASSET_RISK_LABELS ? (
+                        <Badge
+                          variant={
+                            asset.riskLevel === "critical" || asset.riskLevel === "high"
+                              ? "destructive"
+                              : "secondary"
+                          }
+                          className="text-xs"
+                        >
+                          <AlertTriangle className="mr-1 h-3 w-3" />
+                          {ASSET_RISK_LABELS[asset.riskLevel as AssetRiskLevel]}
+                        </Badge>
+                      ) : null}
+                      {asset.qrToken ? (
+                        <Badge variant="outline" className="text-xs">
+                          <QrCode className="mr-1 h-3 w-3" />
+                          QR
+                        </Badge>
+                      ) : null}
+                      {(asset.assetStatus as string) === "retired" ? (
+                        <Badge variant="outline" className="text-xs">
+                          Retired
+                        </Badge>
+                      ) : null}
                     </div>
                   </div>
 
@@ -619,7 +713,7 @@ export default function AssetInventory() {
                       data-testid={`button-edit-${asset.id}`}
                     >
                       <Link href={`/asset-inventory/${asset.id}/edit`}>
-                        <Edit2 className="w-4 h-4" />
+                      <Edit2 className="w-4 h-4" />
                       </Link>
                     </Button>
                     <Button

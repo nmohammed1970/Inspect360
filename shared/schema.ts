@@ -267,6 +267,15 @@ export const organizations = pgTable("organizations", {
   bmS20Enabled: boolean("bm_s20_enabled").notNull().default(false),
   bmFinanceImportEnabled: boolean("bm_finance_import_enabled").notNull().default(false),
   bmPortalsEnabled: boolean("bm_portals_enabled").notNull().default(false),
+  /** Org S20 applicability rules (thresholds/routes). Process control — not legal advice. */
+  bmS20PolicyJson: jsonb("bm_s20_policy_json").$type<{
+    worksThresholdPerLeaseholderGbp?: number;
+    longTermAgreementThresholdGbpPerYear?: number;
+    longTermAgreementMonths?: number;
+    requireLegalReview?: boolean;
+    requireNamedExceptionBasis?: boolean;
+    notes?: string;
+  } | null>(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -418,6 +427,10 @@ export const contacts = pgTable("contacts", {
   profileImageUrl: varchar("profile_image_url"),
   tags: text("tags").array(),
   linkedUserId: varchar("linked_user_id"),
+  /** unverified | pending | approved | rejected | expired — contractor vetting for PPM/BM */
+  vettingStatus: varchar("vetting_status").notNull().default("unverified"),
+  insuranceExpiryDate: timestamp("insurance_expiry_date"),
+  competencies: text("competencies").array().default(sql`'{}'::text[]`),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -446,6 +459,8 @@ export const blocks = pgTable("blocks", {
   /** e.g. active, mobilising, archived. */
   status: varchar("status"),
   storeys: integer("storeys"),
+  /** Approximate building height in metres (optional; complements storeys). */
+  heightMetres: numeric("height_metres", { precision: 8, scale: 2 }),
   uprn: varchar("uprn"),
   reference: varchar("reference"),
   managementStart: timestamp("management_start"),
@@ -454,6 +469,11 @@ export const blocks = pgTable("blocks", {
   emergencyContacts: jsonb("emergency_contacts").$type<
     Array<{ name?: string; role?: string; phone?: string; email?: string }>
   >(),
+  /**
+   * Assessed building-safety classification (e.g. standard|higher_risk|hrb).
+   * Drives golden-thread applicability for building documents.
+   */
+  assessedBuildingClassification: varchar("assessed_building_classification"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -477,6 +497,15 @@ export const createBlockBodySchema = z.object({
   useType: z.string().max(64).optional().nullable(),
   status: z.string().max(64).optional().nullable(),
   storeys: z.number().int().min(0).max(200).optional().nullable(),
+  heightMetres: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = typeof v === "number" ? v : Number.parseFloat(v);
+      return Number.isFinite(n) ? String(n) : null;
+    }),
   uprn: z.string().max(64).optional().nullable(),
   reference: z.string().max(128).optional().nullable(),
   managementStart: z.preprocess(
@@ -499,6 +528,7 @@ export const createBlockBodySchema = z.object({
     )
     .optional()
     .nullable(),
+  assessedBuildingClassification: z.string().max(64).optional().nullable(),
 });
 
 // Properties (Buildings/Locations)
@@ -1370,6 +1400,17 @@ export const complianceDocuments = pgTable("compliance_documents", {
   status: complianceStatusEnum("status").notNull().default("current"),
   uploadedBy: varchar("uploaded_by").notNull(),
   sourceWorkOrderId: varchar("source_work_order_id"),
+  /** Certificate / report issuer for evidence review. */
+  issuer: varchar("issuer"),
+  evidenceScope: text("evidence_scope"),
+  evidenceOutcome: varchar("evidence_outcome"),
+  /** none | pending | approved | rejected */
+  evidenceReviewStatus: varchar("evidence_review_status").notNull().default("none"),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewNotes: text("review_notes"),
+  /** Set when evidence is approved — drives verified-critical KPIs. */
+  verifiedAt: timestamp("verified_at"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -1416,6 +1457,11 @@ export const complianceTypeApplicability = pgTable("compliance_type_applicabilit
   documentType: varchar("document_type").notNull(),
   /** Stored as false for not-applicable exceptions only. */
   applicable: boolean("applicable").notNull().default(false),
+  /** Documented basis required when marking not applicable. */
+  reason: text("reason"),
+  /** Scheduled recheck date for not-applicable exceptions. */
+  recheckAt: timestamp("recheck_at"),
+  setBy: varchar("set_by"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
@@ -1469,6 +1515,9 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   verifiedAt: timestamp("verified_at"),
   verifiedBy: varchar("verified_by"),
   verificationNotes: text("verification_notes"),
+  /** Optional BM plant / common-area links for jobs board filters */
+  assetId: varchar("asset_id"),
+  locationId: varchar("location_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -2283,6 +2332,22 @@ export const assetInventory = pgTable("asset_inventory", {
   locationId: varchar("location_id"),
   /** Opaque staff QR token for asset scan (unique when set). */
   qrToken: varchar("qr_token"),
+  /** When the current QR was last rotated (previous token revoked). */
+  qrRotatedAt: timestamp("qr_rotated_at"),
+  /** Org-unique plant/asset reference (e.g. PMP-001). */
+  assetRef: varchar("asset_ref"),
+  /** active | retired — retired assets remain searchable. */
+  assetStatus: varchar("asset_status").notNull().default("active"),
+  retirementReason: text("retirement_reason"),
+  retiredAt: timestamp("retired_at"),
+  /** low | medium | high | critical */
+  riskLevel: varchar("risk_level"),
+  /** reactive | ppm_monthly | ppm_quarterly | ppm_annual | statutory | other */
+  serviceRegime: varchar("service_regime"),
+  /** Free-text owner / dutyholder label for BM register. */
+  assetOwner: varchar("asset_owner"),
+  manufacturer: varchar("manufacturer"),
+  installationDate: timestamp("installation_date"),
   name: varchar("name").notNull(),
   category: varchar("category"), // e.g., "HVAC", "Appliances", "Furniture", "Plumbing", "Electrical"
   description: text("description"),
@@ -2306,9 +2371,31 @@ export const assetInventory = pgTable("asset_inventory", {
   documents: text("documents").array(), // Array of document URLs (manuals, warranties)
   inspectionId: varchar("inspection_id"), // Link to source inspection for audit trail
   inspectionEntryId: varchar("inspection_entry_id"), // Link to specific inspection entry if relevant
+  /** Lifecycle / replacement forecast (not a valuation). */
+  replacementYear: integer("replacement_year"),
+  replacementEstimate: numeric("replacement_estimate", { precision: 14, scale: 2 }),
+  replacementCurrency: varchar("replacement_currency").default("GBP"),
+  replacementEstimateDate: timestamp("replacement_estimate_date"),
+  replacementEstimateSource: text("replacement_estimate_source"),
+  /** low | medium | high */
+  replacementConfidence: varchar("replacement_confidence"),
+  replacementConditionBasis: text("replacement_condition_basis"),
+  /** none | draft | submitted | approved | rejected | converted */
+  fundingProposalStatus: varchar("funding_proposal_status").default("none"),
+  fundingProposalNotes: text("funding_proposal_notes"),
+  fundingProposalReviewerUserId: varchar("funding_proposal_reviewer_user_id"),
+  fundingProposalReviewedAt: timestamp("funding_proposal_reviewed_at"),
+  /** CAPEX bm_projects row created from an approved funding proposal. */
+  capexProjectId: varchar("capex_project_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("uq_asset_inventory_org_ref")
+    .on(table.organizationId, table.assetRef)
+    .where(sql`${table.assetRef} IS NOT NULL`),
+  index("idx_asset_inventory_org_status").on(table.organizationId, table.assetStatus),
+  index("idx_asset_inventory_location").on(table.locationId),
+]);
 
 export const insertAssetInventorySchema = createInsertSchema(assetInventory).omit({
   id: true,
@@ -2319,6 +2406,11 @@ export const insertAssetInventorySchema = createInsertSchema(assetInventory).omi
   warrantyExpiryDate: z.coerce.date().nullable().optional(),
   lastMaintenanceDate: z.coerce.date().nullable().optional(),
   nextMaintenanceDate: z.coerce.date().nullable().optional(),
+  installationDate: z.coerce.date().nullable().optional(),
+  retiredAt: z.coerce.date().nullable().optional(),
+  replacementEstimateDate: z.coerce.date().nullable().optional(),
+  fundingProposalReviewedAt: z.coerce.date().nullable().optional(),
+  qrRotatedAt: z.coerce.date().nullable().optional(),
 });
 export type AssetInventory = typeof assetInventory.$inferSelect;
 export type InsertAssetInventory = z.infer<typeof insertAssetInventorySchema>;
@@ -3084,6 +3176,9 @@ export const updateContactSchema = z.object({
   profileImageUrl: z.string().url().optional(),
   tags: z.array(z.string()).optional(),
   linkedUserId: z.string().optional(),
+  vettingStatus: z.enum(["unverified", "pending", "approved", "rejected", "expired"]).optional(),
+  insuranceExpiryDate: z.coerce.date().nullable().optional(),
+  competencies: z.array(z.string()).optional(),
 });
 
 // Tag update schema
@@ -3126,6 +3221,15 @@ export const updateBlockSchema = z.object({
   useType: z.string().max(64).optional().nullable(),
   status: z.string().max(64).optional().nullable(),
   storeys: z.number().int().min(0).max(200).optional().nullable(),
+  heightMetres: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = typeof v === "number" ? v : Number.parseFloat(v);
+      return Number.isFinite(n) ? String(n) : null;
+    }),
   uprn: z.string().max(64).optional().nullable(),
   reference: z.string().max(128).optional().nullable(),
   managementStart: z.preprocess(
@@ -3148,6 +3252,7 @@ export const updateBlockSchema = z.object({
     )
     .optional()
     .nullable(),
+  assessedBuildingClassification: z.string().max(64).optional().nullable(),
 });
 
 // Subscription Plans

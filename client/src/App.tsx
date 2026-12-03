@@ -55,19 +55,29 @@ import BlockTenants from "@/pages/BlockTenants";
 import Settings from "@/pages/Settings";
 import AssetInventory from "@/pages/AssetInventory";
 import AssetInventoryFormPage from "@/pages/AssetInventoryFormPage";
+import AssetQrPrintPage from "@/pages/AssetQrPrintPage";
 import PropertyFormPage from "@/pages/PropertyFormPage";
 import BlockFormPage from "@/pages/BlockFormPage";
 import BlockManagementOverview from "@/pages/block-management/BlockManagementOverview";
 import BlockManagementHub from "@/pages/block-management/BlockManagementHub";
 import MobilisationPage from "@/pages/block-management/MobilisationPage";
 import PeopleDirectoryPage from "@/pages/block-management/PeopleDirectoryPage";
+import StakeholderProfilePage from "@/pages/block-management/StakeholderProfilePage";
 import PpmPage from "@/pages/block-management/PpmPage";
+import MaintenanceBoardPage from "@/pages/block-management/MaintenanceBoardPage";
 import ProjectsPage from "@/pages/block-management/ProjectsPage";
+import ProjectDetailPage from "@/pages/block-management/ProjectDetailPage";
 import LegalPage from "@/pages/block-management/LegalPage";
+import LegalCaseDetailPage from "@/pages/block-management/LegalCaseDetailPage";
+import LeaseDetailPage from "@/pages/block-management/LeaseDetailPage";
 import RiskPage from "@/pages/block-management/RiskPage";
+import RiskRecordDetailPage from "@/pages/block-management/RiskRecordDetailPage";
 import DocumentsPage from "@/pages/block-management/DocumentsPage";
+import DocumentDetailPage from "@/pages/block-management/DocumentDetailPage";
 import PacksPage from "@/pages/block-management/PacksPage";
+import ReportDetailPage from "@/pages/block-management/ReportDetailPage";
 import FinancePage from "@/pages/block-management/FinancePage";
+import CompliancePage from "@/pages/block-management/CompliancePage";
 import InspectionFormPage from "@/pages/InspectionFormPage";
 import ComparisonFormPage from "@/pages/ComparisonFormPage";
 import MaintenanceFormPage from "@/pages/MaintenanceFormPage";
@@ -835,6 +845,13 @@ function AppContent() {
                     </CompanyModuleRoute>
                   )}
                 </Route>
+                <Route path="/block-management/people/:stakeholderId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StakeholderProfilePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/block-management/people">
                   {() => (
                     <CompanyModuleRoute module="block_management">
@@ -849,10 +866,38 @@ function AppContent() {
                     </CompanyModuleRoute>
                   )}
                 </Route>
+                <Route path="/block-management/maintenance">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MaintenanceBoardPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/projects/:projectId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ProjectDetailPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/block-management/projects">
                   {() => (
                     <CompanyModuleRoute module="block_management">
                       <ProjectsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/legal/leases/:leaseId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <LeaseDetailPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/legal/:caseId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <LegalCaseDetailPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -863,6 +908,13 @@ function AppContent() {
                     </CompanyModuleRoute>
                   )}
                 </Route>
+                <Route path="/block-management/risk/:recordId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <RiskRecordDetailPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/block-management/risk">
                   {() => (
                     <CompanyModuleRoute module="block_management">
@@ -870,10 +922,45 @@ function AppContent() {
                     </CompanyModuleRoute>
                   )}
                 </Route>
+                <Route path="/block-management/compliance/:obligationId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <CompliancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/compliance">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <CompliancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/documents/:documentId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <DocumentDetailPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/block-management/documents">
                   {() => (
                     <CompanyModuleRoute module="block_management">
                       <DocumentsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/reports/:reportId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ReportDetailPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/reports">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PacksPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -888,6 +975,20 @@ function AppContent() {
                   {() => (
                     <CompanyModuleRoute module="block_management">
                       <FinancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/assets/:id">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <AssetInventoryFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/assets">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <AssetInventory />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -1148,6 +1249,7 @@ function AppContent() {
                 <Route path="/contacts/:id/edit" component={ContactFormPage} />
                 <Route path="/contacts" component={Contacts} />
                 <Route path="/asset-inventory/new" component={AssetInventoryFormPage} />
+                <Route path="/asset-inventory/:id/qr-print" component={AssetQrPrintPage} />
                 <Route path="/asset-inventory/:id/edit" component={AssetInventoryFormPage} />
                 <Route path="/asset-inventory" component={AssetInventory} />
                 <Route path="/inspection-templates/new" component={TemplateFormPage} />

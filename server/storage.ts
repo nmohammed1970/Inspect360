@@ -405,6 +405,18 @@ export interface IStorage {
     entityType: "property" | "block",
     entityId: string,
   ): Promise<string[]>;
+  getComplianceApplicabilityDetails(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+  ): Promise<
+    Array<{
+      documentType: string;
+      reason: string | null;
+      recheckAt: Date | null;
+      setBy: string | null;
+    }>
+  >;
   getComplianceNotApplicableMap(
     organizationId: string,
     entityType: "property" | "block",
@@ -414,7 +426,15 @@ export interface IStorage {
     organizationId: string,
     entityType: "property" | "block",
     entityId: string,
-    notApplicable: string[],
+    notApplicable: Array<
+      | string
+      | {
+          documentType: string;
+          reason?: string | null;
+          recheckAt?: Date | string | null;
+        }
+    >,
+    options?: { setBy?: string | null },
   ): Promise<string[]>;
 
   // Maintenance operations
@@ -637,6 +657,8 @@ export interface IStorage {
   getTeamByCategory(organizationId: string, category: string): Promise<Team | undefined>;
 
   // Asset Inventory operations
+  findAssetInventoryByRef(organizationId: string, assetRef: string, excludeId?: string): Promise<AssetInventory | undefined>;
+  findDuplicateSerialAssets(organizationId: string, serialNumber: string, excludeId?: string): Promise<AssetInventory[]>;
   createAssetInventory(asset: InsertAssetInventory): Promise<AssetInventory>;
   getAssetInventoryByOrganization(organizationId: string): Promise<AssetInventory[]>;
   listAssetInventoryPage(organizationId: string, options: {
@@ -2062,8 +2084,33 @@ export class DatabaseStorage implements IStorage {
     entityType: "property" | "block",
     entityId: string,
   ): Promise<string[]> {
+    const details = await this.getComplianceApplicabilityDetails(
+      organizationId,
+      entityType,
+      entityId,
+    );
+    return details.map((r) => r.documentType);
+  }
+
+  async getComplianceApplicabilityDetails(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+  ): Promise<
+    Array<{
+      documentType: string;
+      reason: string | null;
+      recheckAt: Date | null;
+      setBy: string | null;
+    }>
+  > {
     const rows = await db
-      .select({ documentType: complianceTypeApplicability.documentType })
+      .select({
+        documentType: complianceTypeApplicability.documentType,
+        reason: complianceTypeApplicability.reason,
+        recheckAt: complianceTypeApplicability.recheckAt,
+        setBy: complianceTypeApplicability.setBy,
+      })
       .from(complianceTypeApplicability)
       .where(
         and(
@@ -2074,7 +2121,12 @@ export class DatabaseStorage implements IStorage {
         ),
       )
       .orderBy(asc(complianceTypeApplicability.documentType));
-    return rows.map((r) => r.documentType);
+    return rows.map((r) => ({
+      documentType: r.documentType,
+      reason: r.reason ?? null,
+      recheckAt: r.recheckAt ?? null,
+      setBy: r.setBy ?? null,
+    }));
   }
 
   async getComplianceNotApplicableMap(
@@ -2110,15 +2162,43 @@ export class DatabaseStorage implements IStorage {
     organizationId: string,
     entityType: "property" | "block",
     entityId: string,
-    notApplicable: string[],
+    notApplicable: Array<
+      | string
+      | {
+          documentType: string;
+          reason?: string | null;
+          recheckAt?: Date | string | null;
+        }
+    >,
+    options?: { setBy?: string | null },
   ): Promise<string[]> {
-    const cleaned = Array.from(
-      new Set(
-        notApplicable
-          .map((t) => String(t || "").trim())
-          .filter(Boolean),
-      ),
-    );
+    const byType = new Map<
+      string,
+      { documentType: string; reason: string | null; recheckAt: Date | null }
+    >();
+    for (const entry of notApplicable || []) {
+      if (typeof entry === "string") {
+        const documentType = entry.trim();
+        if (!documentType) continue;
+        if (!byType.has(documentType)) {
+          byType.set(documentType, { documentType, reason: null, recheckAt: null });
+        }
+        continue;
+      }
+      const documentType = String(entry?.documentType || "").trim();
+      if (!documentType) continue;
+      let recheckAt: Date | null = null;
+      if (entry.recheckAt) {
+        const d = entry.recheckAt instanceof Date ? entry.recheckAt : new Date(entry.recheckAt);
+        if (!Number.isNaN(d.getTime())) recheckAt = d;
+      }
+      byType.set(documentType, {
+        documentType,
+        reason: entry.reason != null ? String(entry.reason).trim() || null : null,
+        recheckAt,
+      });
+    }
+    const cleaned = Array.from(byType.values());
 
     await db
       .delete(complianceTypeApplicability)
@@ -2132,17 +2212,20 @@ export class DatabaseStorage implements IStorage {
 
     if (cleaned.length > 0) {
       await db.insert(complianceTypeApplicability).values(
-        cleaned.map((documentType) => ({
+        cleaned.map((row) => ({
           organizationId,
           entityType,
           entityId,
-          documentType,
+          documentType: row.documentType,
           applicable: false,
+          reason: row.reason,
+          recheckAt: row.recheckAt,
+          setBy: options?.setBy || null,
         })),
       );
     }
 
-    return cleaned;
+    return cleaned.map((r) => r.documentType);
   }
 
   // Maintenance operations
@@ -3833,6 +3916,45 @@ export class DatabaseStorage implements IStorage {
   }
 
   // Asset Inventory operations
+  async findAssetInventoryByRef(
+    organizationId: string,
+    assetRef: string,
+    excludeId?: string,
+  ): Promise<AssetInventory | undefined> {
+    const ref = assetRef.trim();
+    if (!ref) return undefined;
+    const filters = [
+      eq(assetInventory.organizationId, organizationId),
+      eq(assetInventory.assetRef, ref),
+    ];
+    if (excludeId) filters.push(ne(assetInventory.id, excludeId));
+    const [row] = await db
+      .select()
+      .from(assetInventory)
+      .where(and(...filters))
+      .limit(1);
+    return row;
+  }
+
+  async findDuplicateSerialAssets(
+    organizationId: string,
+    serialNumber: string,
+    excludeId?: string,
+  ): Promise<AssetInventory[]> {
+    const serial = serialNumber.trim();
+    if (!serial) return [];
+    const filters = [
+      eq(assetInventory.organizationId, organizationId),
+      eq(assetInventory.serialNumber, serial),
+    ];
+    if (excludeId) filters.push(ne(assetInventory.id, excludeId));
+    return db
+      .select()
+      .from(assetInventory)
+      .where(and(...filters))
+      .limit(10);
+  }
+
   async createAssetInventory(assetData: InsertAssetInventory): Promise<AssetInventory> {
     const [asset] = await db.insert(assetInventory).values(assetData).returning();
     return asset;
@@ -3878,6 +4000,9 @@ export class DatabaseStorage implements IStorage {
         ilike(assetInventory.name, pattern),
         ilike(assetInventory.description, pattern),
         ilike(assetInventory.location, pattern),
+        ilike(assetInventory.assetRef, pattern),
+        ilike(assetInventory.serialNumber, pattern),
+        ilike(assetInventory.manufacturer, pattern),
         sql`exists (
           select 1 from properties p
           where p.id = ${assetInventory.propertyId}

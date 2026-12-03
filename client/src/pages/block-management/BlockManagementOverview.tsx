@@ -1,10 +1,12 @@
+import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import {
   AlertTriangle,
   Building2,
   Boxes,
   CheckCircle2,
+  Download,
   Home,
   Wrench,
   PoundSterling,
@@ -13,11 +15,21 @@ import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { ContextualLink } from "@/navigation";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { apiRequest } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
+import { BmBlockSelect, useBmStaffUsers, useBmUserLabelMap } from "./BmBlockSelect";
 
 type PortfolioBlockRow = {
   id: string;
@@ -26,23 +38,61 @@ type PortfolioBlockRow = {
   status: string | null;
   useType: string | null;
   reference: string | null;
+  managerUserId?: string | null;
+  managerName?: string | null;
   unitCount: number;
   occupancyStatus: string | null;
   complianceRate: number | null;
+  riskBand?: "high" | "medium" | "low" | "unknown";
   overdueInspections: number;
   inspectionsDue: number;
+  openMaintenance?: number | null;
+  nextObligationHint?: string | null;
+  sourceFreshness?: string | null;
 };
 
 type PortfolioSummary = {
   blockCount: number;
   unitCount: number;
   criticalComplianceActions: number;
+  criticalVerified?: number;
+  criticalProvisional?: number;
   openMaintenance: number;
   overdueMaintenance: number;
-  budgetVariance: null;
-  budgetVarianceStatus: "Unavailable";
+  budgetVariance: number | null;
+  budgetVarianceStatus: "Unavailable" | "reconciled" | "draft" | "stale";
+  financeFreshness?: string | null;
   blocks: PortfolioBlockRow[];
 };
+
+function usePortfolioFilters() {
+  const search = useSearch();
+  const [location, setLocation] = useLocation();
+  const params = useMemo(() => new URLSearchParams(search || ""), [search]);
+  const pathname = location.split("?")[0] || "/block-management/overview";
+  return {
+    blockId: params.get("blockId") || "",
+    managerUserId: params.get("managerUserId") || "",
+    risk: params.get("risk") || "",
+    period: params.get("period") || "",
+    status: params.get("status") || "",
+    setParam: (key: string, value: string) => {
+      const next = new URLSearchParams(params);
+      if (!value || value === "all") next.delete(key);
+      else next.set(key, value);
+      const qs = next.toString();
+      setLocation(qs ? `${pathname}?${qs}` : pathname);
+    },
+    queryString: (() => {
+      const q = new URLSearchParams();
+      for (const [k, v] of params.entries()) {
+        if (v) q.set(k, v);
+      }
+      const s = q.toString();
+      return s ? `?${s}` : "";
+    })(),
+  };
+}
 
 function KpiTile({
   title,
@@ -96,22 +146,53 @@ function KpiTile({
 
   if (!href) return content;
   return (
-    <ContextualLink href={href} fromLabel="Block Management">
+    <ContextualLink
+      href={href}
+      fromLabel="Portfolio overview"
+      trail={[
+        { href: "/block-management", label: "Block Management" },
+        { href: "/block-management/overview", label: "Portfolio overview" },
+      ]}
+    >
       {content}
     </ContextualLink>
   );
 }
 
+function formatMoney(n: number | null | undefined) {
+  if (n == null || !Number.isFinite(n)) return "—";
+  return n.toLocaleString(undefined, {
+    style: "currency",
+    currency: "GBP",
+    maximumFractionDigits: 0,
+  });
+}
+
 export default function BlockManagementOverview() {
   const { complianceEnabled, maintenanceEnabled } = useCompanyModules();
+  const filters = usePortfolioFilters();
+  const { data: staff = [] } = useBmStaffUsers();
+  const staffLabels = useBmUserLabelMap(staff);
 
-  const { data, isLoading, isError, error } = useQuery<PortfolioSummary>({
-    queryKey: ["/api/block-management/portfolio-summary"],
+  const { data, isLoading, isError, error, refetch } = useQuery<PortfolioSummary>({
+    queryKey: [
+      "/api/block-management/portfolio-summary",
+      filters.blockId,
+      filters.managerUserId,
+      filters.risk,
+      filters.period,
+      filters.status,
+    ],
     queryFn: async () => {
-      const res = await apiRequest("GET", "/api/block-management/portfolio-summary");
+      const res = await apiRequest(
+        "GET",
+        `/api/block-management/portfolio-summary${filters.queryString}`,
+      );
       return res.json();
     },
   });
+
+  const exportHref = `/api/block-management/portfolio-export${filters.queryString}`;
 
   return (
     <div
@@ -121,7 +202,7 @@ export default function BlockManagementOverview() {
       <PageHeader
         icon={Boxes}
         title="Portfolio overview"
-        description="Health across managed blocks — deep links into Compliance, Maintenance, and Blocks."
+        description="Health across managed blocks — deep links into Compliance, Maintenance, Finance, and Blocks."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link href="/block-management">
@@ -129,6 +210,12 @@ export default function BlockManagementOverview() {
                 Hub
               </Button>
             </Link>
+            <a href={exportHref} download>
+              <Button variant="outline" data-testid="button-bm-export">
+                <Download className="h-4 w-4 mr-1.5" />
+                Export
+              </Button>
+            </a>
             <Link href="/blocks">
               <Button variant="outline" data-testid="button-bm-all-blocks">
                 All blocks
@@ -140,6 +227,95 @@ export default function BlockManagementOverview() {
           </div>
         }
       />
+
+      <Card className="rounded-lg border-border/80 shadow-sm">
+        <CardContent className="p-4 sm:p-5">
+          <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
+            <BmBlockSelect
+              value={filters.blockId}
+              onValueChange={(v) => {
+                filters.setParam("blockId", v);
+                refetch();
+              }}
+              label="Block"
+              optional
+            />
+            <div className="space-y-2">
+              <Label>Manager</Label>
+              <Select
+                value={filters.managerUserId || "all"}
+                onValueChange={(v) => {
+                  filters.setParam("managerUserId", v === "all" ? "" : v);
+                  refetch();
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue placeholder="All managers" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All managers</SelectItem>
+                  {staff.map((u) => (
+                    <SelectItem key={u.id} value={u.id}>
+                      {staffLabels.get(u.id) || u.email || u.id}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Risk</Label>
+              <Select
+                value={filters.risk || "all"}
+                onValueChange={(v) => {
+                  filters.setParam("risk", v === "all" ? "" : v);
+                  refetch();
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All risk</SelectItem>
+                  <SelectItem value="high">High</SelectItem>
+                  <SelectItem value="medium">Medium</SelectItem>
+                  <SelectItem value="low">Low</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>Status</Label>
+              <Select
+                value={filters.status || "all"}
+                onValueChange={(v) => {
+                  filters.setParam("status", v === "all" ? "" : v);
+                  refetch();
+                }}
+              >
+                <SelectTrigger>
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All statuses</SelectItem>
+                  <SelectItem value="active">Active</SelectItem>
+                  <SelectItem value="draft">Draft</SelectItem>
+                  <SelectItem value="archived">Archived</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+            <div className="space-y-2">
+              <Label>SC period</Label>
+              <Input
+                value={filters.period}
+                placeholder="FY2026"
+                onChange={(e) => {
+                  filters.setParam("period", e.target.value);
+                  refetch();
+                }}
+              />
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {isLoading ? (
         <div className="text-sm text-muted-foreground">Loading portfolio…</div>
@@ -156,11 +332,11 @@ export default function BlockManagementOverview() {
               title="Blocks"
               value={data.blockCount}
               icon={Boxes}
-              href="/blocks"
+              href={`/blocks${filters.blockId ? `?highlight=${filters.blockId}` : ""}`}
               testId="kpi-bm-blocks"
             />
             <KpiTile
-              title="Units"
+              title="Properties"
               value={data.unitCount}
               hint="Properties linked to blocks"
               icon={Home}
@@ -170,9 +346,13 @@ export default function BlockManagementOverview() {
             <KpiTile
               title="Critical compliance"
               value={complianceEnabled ? data.criticalComplianceActions : "—"}
-              hint={complianceEnabled ? "Expired docs on block portfolio" : "Compliance module off"}
+              hint={
+                complianceEnabled
+                  ? `Verified ${data.criticalVerified ?? 0} · Provisional ${data.criticalProvisional ?? 0}`
+                  : "Compliance module off"
+              }
               icon={AlertTriangle}
-              href={complianceEnabled ? "/compliance?status=expired" : undefined}
+              href={complianceEnabled ? "/block-management/compliance" : undefined}
               tone={
                 complianceEnabled && data.criticalComplianceActions > 0 ? "critical" : "default"
               }
@@ -199,10 +379,19 @@ export default function BlockManagementOverview() {
             />
             <KpiTile
               title="Budget variance"
-              value={data.budgetVarianceStatus}
-              hint="Service charge finance — Phase 3"
+              value={
+                data.budgetVarianceStatus === "Unavailable"
+                  ? "Unavailable"
+                  : formatMoney(data.budgetVariance)
+              }
+              hint={
+                data.budgetVarianceStatus === "Unavailable"
+                  ? "Commit SC import to unlock"
+                  : `Status: ${data.financeFreshness || data.budgetVarianceStatus}`
+              }
               icon={PoundSterling}
-              tone="muted"
+              href="/block-management/finance"
+              tone={data.budgetVarianceStatus === "Unavailable" ? "muted" : "default"}
               testId="kpi-bm-budget"
             />
           </div>
@@ -214,9 +403,9 @@ export default function BlockManagementOverview() {
             <CardContent className="p-0">
               {data.blocks.length === 0 ? (
                 <div className="px-6 py-14 text-center">
-                  <p className="text-sm font-medium">No blocks yet</p>
+                  <p className="text-sm font-medium">No blocks match filters</p>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Create a block to start the portfolio.
+                    Adjust filters or create a block to start the portfolio.
                   </p>
                   <Link href="/blocks/new" className="inline-block mt-4">
                     <Button size="sm">New block</Button>
@@ -229,9 +418,11 @@ export default function BlockManagementOverview() {
                       <tr className="border-b text-left text-muted-foreground">
                         <th className="px-4 py-3 font-medium">Name</th>
                         <th className="px-4 py-3 font-medium">Units</th>
-                        <th className="px-4 py-3 font-medium">Occupancy</th>
+                        <th className="px-4 py-3 font-medium">Manager</th>
+                        <th className="px-4 py-3 font-medium">Risk</th>
                         <th className="px-4 py-3 font-medium">Compliance</th>
-                        <th className="px-4 py-3 font-medium">Inspections</th>
+                        <th className="px-4 py-3 font-medium">Next obligation</th>
+                        <th className="px-4 py-3 font-medium">Freshness</th>
                         <th className="px-4 py-3 font-medium">Status</th>
                       </tr>
                     </thead>
@@ -241,7 +432,11 @@ export default function BlockManagementOverview() {
                           <td className="px-4 py-3">
                             <ContextualLink
                               href={`/blocks/${block.id}`}
-                              fromLabel="Block Management"
+                              fromLabel="Portfolio overview"
+                              trail={[
+                                { href: "/block-management", label: "Block Management" },
+                                { href: "/block-management/overview", label: "Portfolio overview" },
+                              ]}
                             >
                               <span className="font-medium text-foreground hover:underline inline-flex items-center gap-2">
                                 <Building2 className="h-4 w-4 text-primary shrink-0" />
@@ -255,7 +450,22 @@ export default function BlockManagementOverview() {
                             </ContextualLink>
                           </td>
                           <td className="px-4 py-3">{block.unitCount}</td>
-                          <td className="px-4 py-3">{block.occupancyStatus ?? "—"}</td>
+                          <td className="px-4 py-3 text-muted-foreground">
+                            {block.managerName || "—"}
+                          </td>
+                          <td className="px-4 py-3 capitalize">
+                            <Badge
+                              variant={
+                                block.riskBand === "high"
+                                  ? "destructive"
+                                  : block.riskBand === "medium"
+                                    ? "secondary"
+                                    : "outline"
+                              }
+                            >
+                              {block.riskBand || "unknown"}
+                            </Badge>
+                          </td>
                           <td className="px-4 py-3">
                             {complianceEnabled && block.complianceRate != null ? (
                               <Badge
@@ -267,17 +477,16 @@ export default function BlockManagementOverview() {
                               "—"
                             )}
                           </td>
-                          <td className="px-4 py-3">
-                            {(block.overdueInspections ?? 0) > 0 ? (
-                              <span className="text-destructive">
-                                {block.overdueInspections} overdue
-                              </span>
-                            ) : (
-                              <span className="inline-flex items-center gap-1 text-muted-foreground">
+                          <td className="px-4 py-3 text-muted-foreground text-xs">
+                            {block.nextObligationHint || (
+                              <span className="inline-flex items-center gap-1">
                                 <CheckCircle2 className="h-3.5 w-3.5" />
-                                {block.inspectionsDue} due soon
+                                Clear
                               </span>
                             )}
+                          </td>
+                          <td className="px-4 py-3 text-xs text-muted-foreground capitalize">
+                            {block.sourceFreshness || "live"}
                           </td>
                           <td className="px-4 py-3 capitalize">{block.status || "—"}</td>
                         </tr>

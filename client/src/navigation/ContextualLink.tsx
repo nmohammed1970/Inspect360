@@ -1,15 +1,17 @@
-import type { ComponentProps, MouseEvent, ReactNode } from "react";
+import type { MouseEvent, ReactNode } from "react";
 import { Link, useLocation } from "wouter";
 import { recordNavigationToDetail } from "./navContext";
 import type { NavTrailEntry } from "./types";
 
-type ContextualLinkProps = Omit<ComponentProps<typeof Link>, "href"> & {
+type ContextualLinkProps = {
   href: string;
   /** Label for the current page when recording trail (e.g. "Properties") */
   fromLabel: string;
   /** Optional full trail; defaults to single entry from current location */
   trail?: NavTrailEntry[];
   children: ReactNode;
+  className?: string;
+  onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 };
 
 /**
@@ -21,7 +23,7 @@ export function ContextualLink({
   trail,
   onClick,
   children,
-  ...rest
+  className,
 }: ContextualLinkProps) {
   const [location] = useLocation();
 
@@ -36,8 +38,8 @@ export function ContextualLink({
   };
 
   return (
-    <Link href={href} onClick={handleClick} {...rest}>
-      {children}
+    <Link href={href} onClick={handleClick} className={className}>
+      {children as any}
     </Link>
   );
 }

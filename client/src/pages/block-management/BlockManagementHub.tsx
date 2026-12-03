@@ -7,6 +7,7 @@ import {
   FolderKanban,
   Scale,
   ShieldAlert,
+  ShieldCheck,
   FileText,
   BarChart3,
   PoundSterling,
@@ -24,6 +25,7 @@ import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useQuery } from "@tanstack/react-query";
 import type { Organization } from "@shared/schema";
 import { useAuth } from "@/hooks/useAuth";
+import { ContextualLink } from "@/navigation";
 
 const LINKS = [
   {
@@ -55,9 +57,23 @@ const LINKS = [
     always: true,
   },
   {
+    href: "/block-management/compliance",
+    title: "Compliance & Safety",
+    description: "Obligations, evidence review, remedial jobs, safety pack",
+    icon: ShieldCheck,
+    always: true,
+  },
+  {
+    href: "/block-management/maintenance",
+    title: "Maintenance & PPM",
+    description: "Jobs board projecting Maintenance; PPM plans emit once",
+    icon: Wrench,
+    flag: "bmPpmEnabled" as const,
+  },
+  {
     href: "/block-management/ppm",
     title: "PPM plans",
-    description: "Recurring jobs into Maintenance",
+    description: "Recurring schedules into Maintenance jobs",
     icon: Wrench,
     flag: "bmPpmEnabled" as const,
   },
@@ -91,8 +107,8 @@ const LINKS = [
   },
   {
     href: "/block-management/packs",
-    title: "Client packs",
-    description: "Board packs with frozen snapshots",
+    title: "Client reporting",
+    description: "Board packs with frozen snapshots and portal delivery",
     icon: BarChart3,
     always: true,
   },
@@ -163,7 +179,13 @@ export default function BlockManagementHub() {
             if (!enabled) return null;
             const Icon = item.icon;
             return (
-              <Link key={item.href} href={item.href} className="group block h-full min-w-0">
+              <ContextualLink
+                key={item.href}
+                href={item.href}
+                fromLabel="Block Management"
+                trail={[{ href: "/block-management", label: "Block Management" }]}
+                className="group block h-full min-w-0"
+              >
                 <Card className="h-full rounded-lg border-border/80 shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/20">
                   <CardContent className="flex h-full items-start gap-3 p-4 sm:p-5">
                     <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary/15">
@@ -182,7 +204,7 @@ export default function BlockManagementHub() {
                     </div>
                   </CardContent>
                 </Card>
-              </Link>
+              </ContextualLink>
             );
           })}
         </div>

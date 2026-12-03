@@ -1,4 +1,10 @@
-export type { BreadcrumbItem, ResourceMeta, NavContextRecord, ShellKind } from "./types";
+export type {
+  BreadcrumbItem,
+  ResourceMeta,
+  NavContextRecord,
+  NavTrailEntry,
+  ShellKind,
+} from "./types";
 export {
   BREADCRUMB_EXCLUSIONS,
   isBreadcrumbExcluded,

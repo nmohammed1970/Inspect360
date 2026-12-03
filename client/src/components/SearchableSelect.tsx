@@ -251,7 +251,7 @@ type BlockSelectProps = Omit<
 export function BlockSelect({
   blocks,
   placeholder = "Select block",
-  searchPlaceholder = "Search blocks by code or name...",
+  searchPlaceholder = "Search blocks...",
   ...rest
 }: BlockSelectProps) {
   const options = useMemo(
@@ -273,6 +273,137 @@ export function BlockSelect({
       placeholder={placeholder}
       searchPlaceholder={searchPlaceholder}
       emptyText="No blocks found."
+      {...rest}
+    />
+  );
+}
+
+type ContactEntity = {
+  id: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  companyName?: string | null;
+  type?: string | null;
+};
+
+export function formatContactOptionLabel(contact: ContactEntity): string {
+  const name = [contact.firstName, contact.lastName].filter(Boolean).join(" ").trim();
+  if (name) return name;
+  if (contact.companyName?.trim()) return contact.companyName.trim();
+  return contact.email?.trim() || "Unnamed contact";
+}
+
+type ContactSelectProps = Omit<
+  SearchableSelectProps,
+  "options" | "searchPlaceholder" | "emptyText" | "placeholder"
+> & {
+  contacts: ContactEntity[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+};
+
+export function ContactSelect({
+  contacts,
+  placeholder = "Select contact",
+  searchPlaceholder = "Search contacts...",
+  ...rest
+}: ContactSelectProps) {
+  const options = useMemo(
+    () =>
+      [...contacts]
+        .sort((a, b) =>
+          formatContactOptionLabel(a).localeCompare(formatContactOptionLabel(b), undefined, {
+            sensitivity: "base",
+            numeric: true,
+          }),
+        )
+        .map((contact) => ({
+          value: contact.id,
+          label: formatContactOptionLabel(contact),
+          description:
+            [contact.companyName, contact.email, contact.type].filter(Boolean).join(" · ") ||
+            undefined,
+          keywords: [
+            contact.firstName,
+            contact.lastName,
+            contact.companyName,
+            contact.email,
+            contact.type,
+            contact.id,
+          ]
+            .filter(Boolean)
+            .join(" "),
+        })),
+    [contacts],
+  );
+
+  return (
+    <SearchableSelect
+      options={options}
+      placeholder={placeholder}
+      searchPlaceholder={searchPlaceholder}
+      emptyText="No contacts found."
+      {...rest}
+    />
+  );
+}
+
+type UserEntity = {
+  id: string;
+  firstName?: string | null;
+  lastName?: string | null;
+  email?: string | null;
+  role?: string | null;
+};
+
+export function formatUserOptionLabel(user: UserEntity): string {
+  const name = [user.firstName, user.lastName].filter(Boolean).join(" ").trim();
+  if (name) return name;
+  return user.email?.trim() || "Team member";
+}
+
+type UserSelectProps = Omit<
+  SearchableSelectProps,
+  "options" | "searchPlaceholder" | "emptyText" | "placeholder"
+> & {
+  users: UserEntity[];
+  placeholder?: string;
+  searchPlaceholder?: string;
+};
+
+export function UserSelect({
+  users,
+  placeholder = "Select team member",
+  searchPlaceholder = "Search team...",
+  ...rest
+}: UserSelectProps) {
+  const options = useMemo(
+    () =>
+      [...users]
+        .sort((a, b) =>
+          formatUserOptionLabel(a).localeCompare(formatUserOptionLabel(b), undefined, {
+            sensitivity: "base",
+            numeric: true,
+          }),
+        )
+        .map((user) => ({
+          value: user.id,
+          label: formatUserOptionLabel(user),
+          description: [user.role, user.email].filter(Boolean).join(" · ") || undefined,
+          keywords: [user.firstName, user.lastName, user.email, user.role, user.id]
+            .filter(Boolean)
+            .join(" "),
+        })),
+    [users],
+  );
+
+  return (
+    <SearchableSelect
+      options={options}
+      placeholder={placeholder}
+      searchPlaceholder={searchPlaceholder}
+      emptyText="No team members found."
       {...rest}
     />
   );

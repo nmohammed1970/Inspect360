@@ -1,10 +1,14 @@
-# Section 20 applicability policy (placeholder)
+# Section 20 applicability policy
 
-**Status:** Required client artefact before treating S20 UI as compliance advice.
+**Status:** Configurable org rules via `organizations.bm_s20_policy_json` and `GET/PUT /api/block-management/s20-policy` (Projects UI). Still **not** certified legal advice.
 
-England-first guardrails from the master spec:
-- Common qualifying thresholds often cited: over £250 per leaseholder for works; over £100 per leaseholder per year for qualifying long-term agreements (>12 months).
+England-first default guardrails (overridable per org):
+- Works threshold: over £250 per leaseholder (default).
+- Qualifying long-term agreements: over £100 per leaseholder per year for agreements >12 months (default).
 - Routes vary by works/agreement and lease — **legal review must confirm** applicability per project.
-- System behaviour: award is blocked without recorded legal + finance approvals; expired consultation deadlines are flagged, not auto-approved; exception/dispensation requires named basis.
+- Exception/dispensation requires named basis when org policy `requireNamedExceptionBasis` is true.
 
-Until the client supplies a written applicability policy, operators must treat consultation decisions as process controls, not certified legal outcomes.
+System behaviour:
+- Award is blocked without recorded legal + finance approvals.
+- Expired consultation deadlines are flagged, not auto-approved.
+- Operators treat consultation decisions as process controls, not certified legal outcomes.

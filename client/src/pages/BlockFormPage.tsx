@@ -18,16 +18,18 @@ import { TagInput } from "@/components/TagInput";
 import { FormPageLayout } from "@/components/FormPageLayout";
 import { FormSection } from "@/components/FormSection";
 import { UnsavedChangesDialog, useUnsavedChangesWarning } from "@/components/UnsavedChangesDialog";
+import { UserSelect } from "@/components/SearchableSelect";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useBackHref } from "@/navigation/useBackHref";
 import type { Block, Tag } from "@shared/schema";
 
-type ClerkUser = {
+type StaffUser = {
   id: string;
   firstName?: string | null;
   lastName?: string | null;
   email?: string | null;
+  role?: string | null;
 };
 
 type BlockFormPayload = {
@@ -38,6 +40,7 @@ type BlockFormPayload = {
   useType?: string | null;
   status?: string | null;
   storeys?: number | null;
+  heightMetres?: string | null;
   uprn?: string | null;
   reference?: string | null;
   managementStart?: string | null;
@@ -108,6 +111,7 @@ export default function BlockFormPage() {
   const [useType, setUseType] = useState("");
   const [status, setStatus] = useState("");
   const [storeys, setStoreys] = useState("");
+  const [heightMetres, setHeightMetres] = useState("");
   const [uprn, setUprn] = useState("");
   const [reference, setReference] = useState("");
   const [managementStart, setManagementStart] = useState("");
@@ -124,8 +128,14 @@ export default function BlockFormPage() {
     enabled: Boolean(blockId),
   });
 
-  const { data: clerks = [] } = useQuery<ClerkUser[]>({
-    queryKey: ["/api/users/clerks"],
+  const { data: staffUsers = [] } = useQuery<StaffUser[]>({
+    queryKey: ["/api/users", "block-manager-picker"],
+    queryFn: async () => {
+      const res = await fetch("/api/users", { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to load team");
+      const users = (await res.json()) as StaffUser[];
+      return users.filter((u) => u.role !== "tenant");
+    },
   });
 
   useEffect(() => {
@@ -137,6 +147,11 @@ export default function BlockFormPage() {
       setUseType(existing.useType || "");
       setStatus(existing.status || "");
       setStoreys(existing.storeys != null ? String(existing.storeys) : "");
+      setHeightMetres(
+        existing.heightMetres != null && existing.heightMetres !== ""
+          ? String(existing.heightMetres)
+          : "",
+      );
       setUprn(existing.uprn || "");
       setReference(existing.reference || "");
       setManagementStart(dateInputValue(existing.managementStart));
@@ -152,6 +167,10 @@ export default function BlockFormPage() {
           useType: existing.useType || "",
           status: existing.status || "",
           storeys: existing.storeys != null ? String(existing.storeys) : "",
+          heightMetres:
+            existing.heightMetres != null && existing.heightMetres !== ""
+              ? String(existing.heightMetres)
+              : "",
           uprn: existing.uprn || "",
           reference: existing.reference || "",
           managementStart: dateInputValue(existing.managementStart),
@@ -178,6 +197,7 @@ export default function BlockFormPage() {
       setUseType("");
       setStatus("active");
       setStoreys("");
+      setHeightMetres("");
       setUprn("");
       setReference("");
       setManagementStart("");
@@ -194,6 +214,7 @@ export default function BlockFormPage() {
           useType: "",
           status: "active",
           storeys: "",
+          heightMetres: "",
           uprn: "",
           reference: "",
           managementStart: "",
@@ -213,6 +234,7 @@ export default function BlockFormPage() {
     useType,
     status,
     storeys,
+    heightMetres,
     uprn,
     reference,
     managementStart,
@@ -248,6 +270,7 @@ export default function BlockFormPage() {
 
   const buildPayload = (): BlockFormPayload => {
     const storeysNum = storeys.trim() === "" ? null : Number.parseInt(storeys, 10);
+    const heightTrim = heightMetres.trim();
     return {
       name,
       address,
@@ -256,6 +279,7 @@ export default function BlockFormPage() {
       useType: emptyToNull(useType),
       status: emptyToNull(status),
       storeys: Number.isFinite(storeysNum as number) ? (storeysNum as number) : null,
+      heightMetres: heightTrim === "" ? null : heightTrim,
       uprn: emptyToNull(uprn),
       reference: emptyToNull(reference),
       managementStart: emptyToNull(managementStart),
@@ -344,11 +368,6 @@ export default function BlockFormPage() {
   if (blockId && isLoading) {
     return <div className="container mx-auto p-6">Loading...</div>;
   }
-
-  const clerkLabel = (u: ClerkUser) => {
-    const name = [u.firstName, u.lastName].filter(Boolean).join(" ").trim();
-    return name || u.email || u.id;
-  };
 
   return (
     <>
@@ -446,6 +465,19 @@ export default function BlockFormPage() {
                 />
               </div>
               <div className="space-y-2">
+                <Label htmlFor="heightMetres">Height (metres)</Label>
+                <Input
+                  id="heightMetres"
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  value={heightMetres}
+                  onChange={(e) => setHeightMetres(e.target.value)}
+                  placeholder="e.g. 18.5"
+                  data-testid="input-block-height-metres"
+                />
+              </div>
+              <div className="space-y-2">
                 <Label>Use type</Label>
                 <Select value={useType || undefined} onValueChange={(v) => setUseType(v || "")}>
                   <SelectTrigger data-testid="select-block-use-type">
@@ -490,22 +522,17 @@ export default function BlockFormPage() {
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">
                 <Label>Block manager</Label>
-                <Select
-                  value={managerUserId || "__none__"}
-                  onValueChange={(v) => setManagerUserId(v === "__none__" ? "" : v)}
-                >
-                  <SelectTrigger data-testid="select-block-manager">
-                    <SelectValue placeholder="Unassigned" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="__none__">Unassigned</SelectItem>
-                    {clerks.map((u) => (
-                      <SelectItem key={u.id} value={u.id}>
-                        {clerkLabel(u)}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                <UserSelect
+                  users={staffUsers}
+                  value={managerUserId}
+                  onValueChange={setManagerUserId}
+                  allowNone
+                  noneLabel="Unassigned"
+                  noneValue=""
+                  placeholder="Search or select manager"
+                  searchPlaceholder="Search team..."
+                  data-testid="select-block-manager"
+                />
               </div>
               <div className="space-y-2">
                 <Label htmlFor="managementStart">Management start</Label>
