@@ -4,12 +4,13 @@ import { storage } from "../storage";
 import { whatsappConnectBodySchema } from "@shared/schema";
 import {
   connectWhatsAppForOrg,
-  disconnectWhatsAppForOrg,
-  getPublicConnectionStatus,
+  disconnectWhatsAppConnection,
+  listConnectionsForOrg,
   recordConnectError,
-  refreshWhatsAppConnectionStatus,
+  refreshWhatsAppConnection,
 } from "./connectionService";
 import { WhatsAppGraphError } from "./graphClient";
+import { registerWhatsAppWebhookRoutes } from "./webhookRoutes";
 
 type Guard = (req: any, res: any, next: any) => void;
 
@@ -24,9 +25,11 @@ async function orgId(req: any, res: Response): Promise<string | null> {
 
 function handleWhatsAppError(res: Response, error: unknown, fallback: string) {
   if (error instanceof WhatsAppGraphError) {
-    return res.status(error.status >= 400 && error.status < 600 ? error.status : 502).json({
-      message: error.message,
-    });
+    return res
+      .status(error.status >= 400 && error.status < 600 ? error.status : 502)
+      .json({
+        message: error.message,
+      });
   }
   const message = error instanceof Error ? error.message : fallback;
   console.error(`[WhatsApp] ${fallback}:`, message);
@@ -34,18 +37,20 @@ function handleWhatsAppError(res: Response, error: unknown, fallback: string) {
 }
 
 export function registerWhatsAppRoutes(app: Express, isAuthenticated: Guard) {
+  registerWhatsAppWebhookRoutes(app);
+
   app.get(
-    "/api/whatsapp/connection",
+    "/api/whatsapp/connections",
     isAuthenticated,
     requireRole("owner", "clerk"),
     async (req: any, res) => {
       try {
         const organizationId = await orgId(req, res);
         if (!organizationId) return;
-        const status = await getPublicConnectionStatus(organizationId);
-        res.json(status);
+        const payload = await listConnectionsForOrg(organizationId);
+        res.json(payload);
       } catch (error) {
-        handleWhatsAppError(res, error, "Failed to load WhatsApp connection");
+        handleWhatsAppError(res, error, "Failed to load WhatsApp connections");
       }
     },
   );
@@ -67,18 +72,22 @@ export function registerWhatsAppRoutes(app: Express, isAuthenticated: Guard) {
       }
 
       try {
-        const status = await connectWhatsAppForOrg({
+        const connection = await connectWhatsAppForOrg({
           organizationId,
           code: parsed.data.code,
           wabaId: parsed.data.wabaId,
           phoneNumberId: parsed.data.phoneNumberId,
         });
-        res.json(status);
+        res.json(connection);
       } catch (error) {
         const message =
           error instanceof Error ? error.message : "Failed to connect WhatsApp";
         try {
-          await recordConnectError(organizationId, message);
+          await recordConnectError({
+            organizationId,
+            phoneNumberId: parsed.data.phoneNumberId,
+            message,
+          });
         } catch {
           /* ignore */
         }
@@ -88,15 +97,18 @@ export function registerWhatsAppRoutes(app: Express, isAuthenticated: Guard) {
   );
 
   app.post(
-    "/api/whatsapp/disconnect",
+    "/api/whatsapp/connections/:id/disconnect",
     isAuthenticated,
     requireRole("owner"),
     async (req: any, res) => {
       try {
         const organizationId = await orgId(req, res);
         if (!organizationId) return;
-        const status = await disconnectWhatsAppForOrg(organizationId);
-        res.json(status);
+        const connection = await disconnectWhatsAppConnection(
+          organizationId,
+          String(req.params.id),
+        );
+        res.json(connection);
       } catch (error) {
         handleWhatsAppError(res, error, "Failed to disconnect WhatsApp");
       }
@@ -104,15 +116,18 @@ export function registerWhatsAppRoutes(app: Express, isAuthenticated: Guard) {
   );
 
   app.post(
-    "/api/whatsapp/refresh-status",
+    "/api/whatsapp/connections/:id/refresh-status",
     isAuthenticated,
     requireRole("owner", "clerk"),
     async (req: any, res) => {
       try {
         const organizationId = await orgId(req, res);
         if (!organizationId) return;
-        const status = await refreshWhatsAppConnectionStatus(organizationId);
-        res.json(status);
+        const connection = await refreshWhatsAppConnection(
+          organizationId,
+          String(req.params.id),
+        );
+        res.json(connection);
       } catch (error) {
         handleWhatsAppError(res, error, "Failed to refresh WhatsApp status");
       }

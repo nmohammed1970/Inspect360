@@ -68,7 +68,8 @@ function isRawBodyWebhookPath(req: { originalUrl?: string; url?: string; path?: 
   return (
     pathOnly === "/api/billing/webhook" ||
     pathOnly === "/api/webhooks/stripe" || // legacy Stripe dashboard URL
-    pathOnly === "/api/webhooks/reapit"
+    pathOnly === "/api/webhooks/reapit" ||
+    pathOnly === "/api/webhooks/whatsapp"
   );
 }
 

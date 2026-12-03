@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, desc, eq } from "drizzle-orm";
 import { db } from "../db";
 import { whatsappConnections, type WhatsAppConnection } from "@shared/schema";
 import { encryptSecret, decryptSecret } from "./crypto";
@@ -8,9 +8,13 @@ import {
   subscribeAppToWaba,
   WhatsAppGraphError,
 } from "./graphClient";
-import { getWhatsAppPublicSdkConfig, isWhatsAppConnectConfigured } from "./config";
+import {
+  getWhatsAppPublicSdkConfig,
+  isWhatsAppConnectConfigured,
+} from "./config";
 
-export type WhatsAppConnectionPublicStatus = {
+export type WhatsAppConnectionPublicItem = {
+  id: string;
   status: string;
   wabaId: string | null;
   phoneNumberId: string | null;
@@ -19,50 +23,88 @@ export type WhatsAppConnectionPublicStatus = {
   lastError: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
+};
+
+export type WhatsAppConnectionsListResponse = {
   configured: boolean;
   appId: string | null;
   configId: string | null;
   graphApiVersion: string;
+  connections: WhatsAppConnectionPublicItem[];
 };
 
-function toPublicStatus(
-  row: WhatsAppConnection | null | undefined,
-): WhatsAppConnectionPublicStatus {
-  const sdk = getWhatsAppPublicSdkConfig();
+function toPublicItem(
+  row: WhatsAppConnection,
+): WhatsAppConnectionPublicItem {
   return {
-    status: row?.status || "disconnected",
-    wabaId: row?.wabaId || null,
-    phoneNumberId: row?.phoneNumberId || null,
-    displayPhoneNumber: row?.displayPhoneNumber || null,
-    verifiedName: row?.verifiedName || null,
-    lastError: row?.lastError || null,
-    connectedAt: row?.connectedAt ? row.connectedAt.toISOString() : null,
-    disconnectedAt: row?.disconnectedAt
+    id: row.id,
+    status: row.status || "disconnected",
+    wabaId: row.wabaId || null,
+    phoneNumberId: row.phoneNumberId || null,
+    displayPhoneNumber: row.displayPhoneNumber || null,
+    verifiedName: row.verifiedName || null,
+    lastError: row.lastError || null,
+    connectedAt: row.connectedAt ? row.connectedAt.toISOString() : null,
+    disconnectedAt: row.disconnectedAt
       ? row.disconnectedAt.toISOString()
       : null,
-    configured: sdk.configured,
-    appId: sdk.appId,
-    configId: sdk.configId,
-    graphApiVersion: sdk.graphApiVersion,
   };
 }
 
-export async function getConnectionByOrg(
+export async function getConnectionByIdForOrg(
   organizationId: string,
+  connectionId: string,
 ): Promise<WhatsAppConnection | null> {
   const [row] = await db
     .select()
     .from(whatsappConnections)
-    .where(eq(whatsappConnections.organizationId, organizationId))
+    .where(
+      and(
+        eq(whatsappConnections.id, connectionId),
+        eq(whatsappConnections.organizationId, organizationId),
+      ),
+    )
     .limit(1);
   return row ?? null;
 }
 
-export async function getPublicConnectionStatus(
+async function findByOrgAndPhone(
   organizationId: string,
-): Promise<WhatsAppConnectionPublicStatus> {
-  const row = await getConnectionByOrg(organizationId);
-  return toPublicStatus(row);
+  phoneNumberId: string,
+): Promise<WhatsAppConnection | null> {
+  const [row] = await db
+    .select()
+    .from(whatsappConnections)
+    .where(
+      and(
+        eq(whatsappConnections.organizationId, organizationId),
+        eq(whatsappConnections.phoneNumberId, phoneNumberId),
+      ),
+    )
+    .limit(1);
+  return row ?? null;
+}
+
+export async function listConnectionsForOrg(
+  organizationId: string,
+): Promise<WhatsAppConnectionsListResponse> {
+  const sdk = getWhatsAppPublicSdkConfig();
+  const rows = await db
+    .select()
+    .from(whatsappConnections)
+    .where(eq(whatsappConnections.organizationId, organizationId))
+    .orderBy(
+      desc(whatsappConnections.connectedAt),
+      desc(whatsappConnections.createdAt),
+    );
+
+  return {
+    configured: sdk.configured,
+    appId: sdk.appId,
+    configId: sdk.configId,
+    graphApiVersion: sdk.graphApiVersion,
+    connections: rows.map(toPublicItem),
+  };
 }
 
 export async function connectWhatsAppForOrg(input: {
@@ -70,7 +112,7 @@ export async function connectWhatsAppForOrg(input: {
   code: string;
   wabaId: string;
   phoneNumberId: string;
-}): Promise<WhatsAppConnectionPublicStatus> {
+}): Promise<WhatsAppConnectionPublicItem> {
   if (!isWhatsAppConnectConfigured()) {
     throw new WhatsAppGraphError("WhatsApp platform is not configured", 503);
   }
@@ -107,7 +149,10 @@ export async function connectWhatsAppForOrg(input: {
 
   const encryptedAccessToken = encryptSecret(accessToken);
   const now = new Date();
-  const existing = await getConnectionByOrg(input.organizationId);
+  const existing = await findByOrgAndPhone(
+    input.organizationId,
+    input.phoneNumberId,
+  );
 
   if (existing) {
     const [updated] = await db
@@ -124,9 +169,9 @@ export async function connectWhatsAppForOrg(input: {
         disconnectedAt: null,
         updatedAt: now,
       })
-      .where(eq(whatsappConnections.organizationId, input.organizationId))
+      .where(eq(whatsappConnections.id, existing.id))
       .returning();
-    return toPublicStatus(updated);
+    return toPublicItem(updated);
   }
 
   const [created] = await db
@@ -144,27 +189,16 @@ export async function connectWhatsAppForOrg(input: {
       disconnectedAt: null,
     })
     .returning();
-  return toPublicStatus(created);
+  return toPublicItem(created);
 }
 
-export async function disconnectWhatsAppForOrg(
+export async function disconnectWhatsAppConnection(
   organizationId: string,
-): Promise<WhatsAppConnectionPublicStatus> {
-  const existing = await getConnectionByOrg(organizationId);
-  const now = new Date();
-
+  connectionId: string,
+): Promise<WhatsAppConnectionPublicItem> {
+  const existing = await getConnectionByIdForOrg(organizationId, connectionId);
   if (!existing) {
-    const [created] = await db
-      .insert(whatsappConnections)
-      .values({
-        organizationId,
-        status: "disconnected",
-        encryptedAccessToken: null,
-        disconnectedAt: now,
-        lastError: null,
-      })
-      .returning();
-    return toPublicStatus(created);
+    throw new WhatsAppGraphError("WhatsApp connection not found", 404);
   }
 
   const [updated] = await db
@@ -172,21 +206,30 @@ export async function disconnectWhatsAppForOrg(
     .set({
       status: "disconnected",
       encryptedAccessToken: null,
-      disconnectedAt: now,
+      disconnectedAt: new Date(),
       lastError: null,
-      updatedAt: now,
+      updatedAt: new Date(),
     })
-    .where(eq(whatsappConnections.organizationId, organizationId))
+    .where(
+      and(
+        eq(whatsappConnections.id, connectionId),
+        eq(whatsappConnections.organizationId, organizationId),
+      ),
+    )
     .returning();
-  return toPublicStatus(updated);
+  return toPublicItem(updated);
 }
 
-export async function refreshWhatsAppConnectionStatus(
+export async function refreshWhatsAppConnection(
   organizationId: string,
-): Promise<WhatsAppConnectionPublicStatus> {
-  const existing = await getConnectionByOrg(organizationId);
-  if (!existing?.encryptedAccessToken || !existing.phoneNumberId) {
-    return toPublicStatus(existing);
+  connectionId: string,
+): Promise<WhatsAppConnectionPublicItem> {
+  const existing = await getConnectionByIdForOrg(organizationId, connectionId);
+  if (!existing) {
+    throw new WhatsAppGraphError("WhatsApp connection not found", 404);
+  }
+  if (!existing.encryptedAccessToken || !existing.phoneNumberId) {
+    return toPublicItem(existing);
   }
 
   try {
@@ -204,9 +247,9 @@ export async function refreshWhatsAppConnectionStatus(
         lastError: null,
         updatedAt: new Date(),
       })
-      .where(eq(whatsappConnections.organizationId, organizationId))
+      .where(eq(whatsappConnections.id, existing.id))
       .returning();
-    return toPublicStatus(updated);
+    return toPublicItem(updated);
   } catch (err) {
     const message =
       err instanceof Error ? err.message : "Failed to refresh WhatsApp status";
@@ -217,32 +260,31 @@ export async function refreshWhatsAppConnectionStatus(
         lastError: message,
         updatedAt: new Date(),
       })
-      .where(eq(whatsappConnections.organizationId, organizationId))
+      .where(eq(whatsappConnections.id, existing.id))
       .returning();
-    return toPublicStatus(updated);
+    return toPublicItem(updated);
   }
 }
 
-export async function recordConnectError(
-  organizationId: string,
-  message: string,
-): Promise<void> {
-  const existing = await getConnectionByOrg(organizationId);
-  const now = new Date();
-  if (existing) {
-    await db
-      .update(whatsappConnections)
-      .set({
-        status: existing.status === "connected" ? "error" : existing.status,
-        lastError: message,
-        updatedAt: now,
-      })
-      .where(eq(whatsappConnections.organizationId, organizationId));
-    return;
-  }
-  await db.insert(whatsappConnections).values({
-    organizationId,
-    status: "error",
-    lastError: message,
-  });
+export async function recordConnectError(input: {
+  organizationId: string;
+  phoneNumberId?: string | null;
+  message: string;
+}): Promise<void> {
+  if (!input.phoneNumberId) return;
+
+  const existing = await findByOrgAndPhone(
+    input.organizationId,
+    input.phoneNumberId,
+  );
+  if (!existing) return;
+
+  await db
+    .update(whatsappConnections)
+    .set({
+      status: existing.status === "connected" ? "error" : existing.status,
+      lastError: input.message,
+      updatedAt: new Date(),
+    })
+    .where(eq(whatsappConnections.id, existing.id));
 }

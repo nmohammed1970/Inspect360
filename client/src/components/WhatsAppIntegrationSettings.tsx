@@ -8,7 +8,8 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 
-type WhatsAppConnectionStatus = {
+type WhatsAppConnectionItem = {
+  id: string;
   status: string;
   wabaId: string | null;
   phoneNumberId: string | null;
@@ -17,10 +18,14 @@ type WhatsAppConnectionStatus = {
   lastError: string | null;
   connectedAt: string | null;
   disconnectedAt: string | null;
+};
+
+type WhatsAppConnectionsResponse = {
   configured: boolean;
   appId: string | null;
   configId: string | null;
   graphApiVersion: string;
+  connections: WhatsAppConnectionItem[];
 };
 
 type FbLoginResponse = {
@@ -142,11 +147,15 @@ export default function WhatsAppIntegrationSettings() {
   const { user } = useAuth();
   const isOwner = user?.role === "owner";
   const [connectingUi, setConnectingUi] = useState(false);
+  const [busyConnectionId, setBusyConnectionId] = useState<string | null>(null);
   const sessionPayloadRef = useRef<unknown>(null);
 
-  const { data, isLoading } = useQuery<WhatsAppConnectionStatus>({
-    queryKey: ["/api/whatsapp/connection"],
+  const { data, isLoading } = useQuery<WhatsAppConnectionsResponse>({
+    queryKey: ["/api/whatsapp/connections"],
   });
+
+  const connections = data?.connections ?? [];
+  const connectedCount = connections.filter((c) => c.status === "connected").length;
 
   const connectMutation = useMutation({
     mutationFn: async (payload: {
@@ -155,10 +164,10 @@ export default function WhatsAppIntegrationSettings() {
       phoneNumberId: string;
     }) => {
       const res = await apiRequest("POST", "/api/whatsapp/connect", payload);
-      return res.json() as Promise<WhatsAppConnectionStatus>;
+      return res.json() as Promise<WhatsAppConnectionItem>;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connection"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connections"] });
       toast({
         title: "WhatsApp connected",
         description: "Your WhatsApp Business number is linked to Inspect360.",
@@ -175,12 +184,16 @@ export default function WhatsAppIntegrationSettings() {
   });
 
   const disconnectMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/whatsapp/disconnect");
-      return res.json() as Promise<WhatsAppConnectionStatus>;
+    mutationFn: async (connectionId: string) => {
+      setBusyConnectionId(connectionId);
+      const res = await apiRequest(
+        "POST",
+        `/api/whatsapp/connections/${connectionId}/disconnect`,
+      );
+      return res.json() as Promise<WhatsAppConnectionItem>;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connection"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connections"] });
       toast({
         title: "WhatsApp disconnected",
         description: "Inspect360 will no longer use this WhatsApp number.",
@@ -193,15 +206,20 @@ export default function WhatsAppIntegrationSettings() {
         description: error.message,
       });
     },
+    onSettled: () => setBusyConnectionId(null),
   });
 
   const refreshMutation = useMutation({
-    mutationFn: async () => {
-      const res = await apiRequest("POST", "/api/whatsapp/refresh-status");
-      return res.json() as Promise<WhatsAppConnectionStatus>;
+    mutationFn: async (connectionId: string) => {
+      setBusyConnectionId(connectionId);
+      const res = await apiRequest(
+        "POST",
+        `/api/whatsapp/connections/${connectionId}/refresh-status`,
+      );
+      return res.json() as Promise<WhatsAppConnectionItem>;
     },
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connection"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/whatsapp/connections"] });
       toast({ title: "Status refreshed" });
     },
     onError: (error: Error) => {
@@ -211,6 +229,7 @@ export default function WhatsAppIntegrationSettings() {
         description: error.message,
       });
     },
+    onSettled: () => setBusyConnectionId(null),
   });
 
   const startEmbeddedSignup = useCallback(async () => {
@@ -309,7 +328,6 @@ export default function WhatsAppIntegrationSettings() {
     }
   }, [connectMutation, data, toast]);
 
-  const connected = data?.status === "connected";
   const busy =
     connectingUi ||
     connectMutation.isPending ||
@@ -326,23 +344,24 @@ export default function WhatsAppIntegrationSettings() {
               WhatsApp
             </CardTitle>
             <CardDescription>
-              Connect your WhatsApp Business account so Inspect360 can message
-              tenants and contractors on your number. Messaging features will
-              use this connection once enabled.
+              Connect one or more WhatsApp Business numbers to this organisation.
+              Messaging features will use these connections once enabled.
             </CardDescription>
           </div>
           <Badge
-            variant={connected ? "default" : "outline"}
+            variant={connectedCount > 0 ? "default" : "outline"}
             data-testid="badge-whatsapp-status"
           >
-            {data?.status || "disconnected"}
+            {connectedCount > 0
+              ? `${connectedCount} connected`
+              : "none connected"}
           </Badge>
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
         {isLoading ? (
           <p className="text-sm text-muted-foreground">
-            Loading WhatsApp connection…
+            Loading WhatsApp connections…
           </p>
         ) : (
           <>
@@ -356,61 +375,93 @@ export default function WhatsAppIntegrationSettings() {
               </p>
             )}
 
-            {data?.verifiedName && (
-              <p className="text-sm" data-testid="text-whatsapp-verified-name">
-                <span className="text-muted-foreground">Business name: </span>
-                {data.verifiedName}
+            {connections.length === 0 ? (
+              <p
+                className="text-sm text-muted-foreground"
+                data-testid="text-whatsapp-empty"
+              >
+                No WhatsApp numbers linked yet.
               </p>
-            )}
-            {data?.displayPhoneNumber && (
-              <p className="text-sm" data-testid="text-whatsapp-phone">
-                <span className="text-muted-foreground">Phone: </span>
-                {data.displayPhoneNumber}
-              </p>
-            )}
-            {data?.connectedAt && connected && (
-              <p className="text-sm text-muted-foreground">
-                Connected {new Date(data.connectedAt).toLocaleString()}
-              </p>
-            )}
-            {data?.lastError && (
-              <p className="text-sm text-destructive" data-testid="text-whatsapp-error">
-                {data.lastError}
-              </p>
+            ) : (
+              <ul className="space-y-3" data-testid="list-whatsapp-connections">
+                {connections.map((conn) => {
+                  const rowBusy = busyConnectionId === conn.id;
+                  return (
+                    <li
+                      key={conn.id}
+                      className="rounded-md border p-3 space-y-2"
+                      data-testid={`whatsapp-connection-${conn.id}`}
+                    >
+                      <div className="flex flex-wrap items-start justify-between gap-2">
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="text-sm font-medium truncate">
+                            {conn.displayPhoneNumber ||
+                              conn.phoneNumberId ||
+                              "WhatsApp number"}
+                          </p>
+                          {conn.verifiedName && (
+                            <p className="text-xs text-muted-foreground truncate">
+                              {conn.verifiedName}
+                            </p>
+                          )}
+                          {conn.connectedAt && conn.status === "connected" && (
+                            <p className="text-xs text-muted-foreground">
+                              Connected{" "}
+                              {new Date(conn.connectedAt).toLocaleString()}
+                            </p>
+                          )}
+                        </div>
+                        <Badge
+                          variant={
+                            conn.status === "connected" ? "default" : "outline"
+                          }
+                        >
+                          {conn.status}
+                        </Badge>
+                      </div>
+                      {conn.lastError && (
+                        <p className="text-xs text-destructive">{conn.lastError}</p>
+                      )}
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          onClick={() => refreshMutation.mutate(conn.id)}
+                          disabled={busy || rowBusy}
+                          data-testid={`button-whatsapp-refresh-${conn.id}`}
+                        >
+                          Refresh
+                        </Button>
+                        {isOwner && (
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            onClick={() => disconnectMutation.mutate(conn.id)}
+                            disabled={busy || rowBusy}
+                            data-testid={`button-whatsapp-disconnect-${conn.id}`}
+                          >
+                            Disconnect
+                          </Button>
+                        )}
+                      </div>
+                    </li>
+                  );
+                })}
+              </ul>
             )}
 
             {isOwner && (
               <div className="flex flex-wrap gap-2">
-                {!connected && (
-                  <Button
-                    variant="brand"
-                    onClick={() => void startEmbeddedSignup()}
-                    disabled={busy || !data?.configured}
-                    data-testid="button-whatsapp-connect"
-                  >
-                    {busy ? "Connecting…" : "Connect with WhatsApp"}
-                  </Button>
-                )}
-                {connected && (
-                  <>
-                    <Button
-                      variant="outline"
-                      onClick={() => refreshMutation.mutate()}
-                      disabled={busy}
-                      data-testid="button-whatsapp-refresh"
-                    >
-                      Refresh status
-                    </Button>
-                    <Button
-                      variant="outline"
-                      onClick={() => disconnectMutation.mutate()}
-                      disabled={busy}
-                      data-testid="button-whatsapp-disconnect"
-                    >
-                      Disconnect
-                    </Button>
-                  </>
-                )}
+                <Button
+                  variant="brand"
+                  onClick={() => void startEmbeddedSignup()}
+                  disabled={busy || !data?.configured}
+                  data-testid="button-whatsapp-connect"
+                >
+                  {connectingUi || connectMutation.isPending
+                    ? "Connecting…"
+                    : "Connect with WhatsApp"}
+                </Button>
               </div>
             )}
             {!isOwner && (

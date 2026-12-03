@@ -1,4 +1,5 @@
 -- WhatsApp Business Embedded Signup connection (Contabo: run as creativecloud, then GRANT inspect360)
+-- Supports multiple numbers per organization (unique on org + phone_number_id).
 
 CREATE TABLE IF NOT EXISTS whatsapp_connections (
   id VARCHAR PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -16,7 +17,9 @@ CREATE TABLE IF NOT EXISTS whatsapp_connections (
   updated_at TIMESTAMP DEFAULT NOW()
 );
 
-CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_connections_org_uidx
-  ON whatsapp_connections (organization_id);
+DROP INDEX IF EXISTS whatsapp_connections_org_uidx;
+
+CREATE UNIQUE INDEX IF NOT EXISTS whatsapp_connections_org_phone_uidx
+  ON whatsapp_connections (organization_id, phone_number_id);
 
 GRANT SELECT, INSERT, UPDATE, DELETE ON whatsapp_connections TO inspect360;
