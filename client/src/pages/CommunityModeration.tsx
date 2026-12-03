@@ -28,8 +28,8 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { format } from "date-fns";
-import { Link } from "wouter";
-import { cn } from "@/lib/utils";
+import { Link, useLocation } from "wouter";
+import { cn, sortByName } from "@/lib/utils";
 import { pagePad, dialogContentBase, dialogFooterSticky, cardGrid } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
@@ -140,6 +140,7 @@ interface ActiveTenant {
 type ViewMode = 'list' | 'group' | 'thread';
 
 export default function CommunityModeration() {
+  const [, navigate] = useLocation();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState("groups");
   const [viewMode, setViewMode] = useState<ViewMode>('list');
@@ -698,7 +699,7 @@ export default function CommunityModeration() {
               <p className="text-xs md:text-sm text-muted-foreground truncate">{currentGroup.blockName}</p>
             </div>
           </div>
-          <Button onClick={() => setShowCreateThread(true)} className="w-full sm:w-auto shrink-0" data-testid="button-new-thread">
+          <Button onClick={() => navigate("/community-moderation/new")} className="w-full sm:w-auto shrink-0" data-testid="button-new-thread">
             <Plus className="h-4 w-4 mr-2" />
             New Thread
           </Button>
@@ -1463,7 +1464,7 @@ export default function CommunityModeration() {
                   <SelectValue placeholder="Select a block" />
                 </SelectTrigger>
                 <SelectContent>
-                  {blocks.map((block) => (
+                  {sortByName(blocks).map((block) => (
                     <SelectItem key={block.id} value={block.id}>
                       {block.name}
                     </SelectItem>

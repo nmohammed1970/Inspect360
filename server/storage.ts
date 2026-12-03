@@ -19,6 +19,7 @@ import {
   aiImageAnalyses,
   complianceDocuments,
   complianceDocumentTypes,
+  complianceTypeApplicability,
   maintenanceRequests,
   maintenanceRequestMessages,
   comparisonReports,
@@ -398,6 +399,24 @@ export interface IStorage {
   updateComplianceDocumentType(id: string, updates: Partial<InsertComplianceDocumentType>): Promise<ComplianceDocumentType>;
   deleteComplianceDocumentType(id: string): Promise<void>;
 
+  // Compliance type applicability (not-applicable exceptions)
+  getComplianceNotApplicableTypes(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+  ): Promise<string[]>;
+  getComplianceNotApplicableMap(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityIds: string[],
+  ): Promise<Map<string, string[]>>;
+  setComplianceNotApplicableTypes(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+    notApplicable: string[],
+  ): Promise<string[]>;
+
   // Maintenance operations
   createMaintenanceRequest(request: InsertMaintenanceRequest): Promise<MaintenanceRequest>;
   getMaintenanceRequestsByProperty(propertyId: string): Promise<MaintenanceRequest[]>;
@@ -410,6 +429,7 @@ export interface IStorage {
     propertyId?: string;
     blockId?: string;
     reportedBy?: string;
+    search?: string;
   }): Promise<{
     items: any[];
     total: number;
@@ -1322,7 +1342,7 @@ export class DatabaseStorage implements IStorage {
       .select()
       .from(properties)
       .where(eq(properties.organizationId, organizationId))
-      .orderBy(desc(properties.createdAt));
+      .orderBy(asc(properties.name));
   }
 
   async listPropertiesPage(organizationId: string, options: {
@@ -1450,7 +1470,16 @@ export class DatabaseStorage implements IStorage {
     const orgId = blockProperties[0]?.organizationId;
     const allComplianceDocs = orgId ? await this.getComplianceDocuments(orgId) : [];
     const now = new Date();
-    const isDocCurrent = (doc: { expiryDate?: Date | string | null }) => {
+    const isDocCurrent = (doc: {
+      validFrom?: Date | string | null;
+      expiryDate?: Date | string | null;
+    }) => {
+      if (doc.validFrom) {
+        const from = new Date(doc.validFrom);
+        const start = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (start > today) return false;
+      }
       if (!doc.expiryDate) return true;
       return new Date(doc.expiryDate) >= now;
     };
@@ -1469,6 +1498,19 @@ export class DatabaseStorage implements IStorage {
     // Calculate date ranges once
     const thirtyDaysFromNow = new Date();
     thirtyDaysFromNow.setDate(now.getDate() + 30);
+
+    const notApplicableByProperty = orgId
+      ? await this.getComplianceNotApplicableMap(orgId, "property", propertyIds)
+      : new Map<string, string[]>();
+    const DEFAULT_TYPES = [
+      "Fire Safety Certificate",
+      "Building Insurance",
+      "Electrical Safety Certificate",
+      "Gas Safety Certificate",
+      "EPC Certificate",
+      "HMO License",
+      "Planning Permission",
+    ];
 
     // Build stats for each property
     const propertiesWithStats = blockProperties.map(property => {
@@ -1491,19 +1533,13 @@ export class DatabaseStorage implements IStorage {
 
       // Same coverage model as blocks: required types with a current document
       const propDocs = allComplianceDocs.filter((d: any) => d.propertyId === property.id);
-      const DEFAULT_TYPES = [
-        "Fire Safety Certificate",
-        "Building Insurance",
-        "Electrical Safety Certificate",
-        "Gas Safety Certificate",
-        "EPC Certificate",
-        "HMO License",
-        "Planning Permission",
-      ];
-      const covered = DEFAULT_TYPES.filter((docType) =>
+      const notApplicable = notApplicableByProperty.get(property.id) || [];
+      const applicableTypes = DEFAULT_TYPES.filter((t) => !notApplicable.includes(t));
+      const denom = applicableTypes.length || 1;
+      const covered = applicableTypes.filter((docType) =>
         propDocs.some((d: any) => d.documentType === docType && isDocCurrent(d)),
       );
-      const complianceRate = Math.round((covered.length / DEFAULT_TYPES.length) * 100);
+      const complianceRate = Math.round((covered.length / denom) * 100);
       const complianceStatus =
         complianceRate >= 80
           ? "Compliant"
@@ -1916,6 +1952,7 @@ export class DatabaseStorage implements IStorage {
       .select({
         id: complianceDocuments.id,
         documentType: complianceDocuments.documentType,
+        validFrom: complianceDocuments.validFrom,
         expiryDate: complianceDocuments.expiryDate,
         documentUrl: complianceDocuments.documentUrl,
         createdAt: complianceDocuments.createdAt,
@@ -2020,6 +2057,94 @@ export class DatabaseStorage implements IStorage {
       .where(eq(complianceDocumentTypes.id, id));
   }
 
+  async getComplianceNotApplicableTypes(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+  ): Promise<string[]> {
+    const rows = await db
+      .select({ documentType: complianceTypeApplicability.documentType })
+      .from(complianceTypeApplicability)
+      .where(
+        and(
+          eq(complianceTypeApplicability.organizationId, organizationId),
+          eq(complianceTypeApplicability.entityType, entityType),
+          eq(complianceTypeApplicability.entityId, entityId),
+          eq(complianceTypeApplicability.applicable, false),
+        ),
+      )
+      .orderBy(asc(complianceTypeApplicability.documentType));
+    return rows.map((r) => r.documentType);
+  }
+
+  async getComplianceNotApplicableMap(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityIds: string[],
+  ): Promise<Map<string, string[]>> {
+    const map = new Map<string, string[]>();
+    if (!entityIds.length) return map;
+    const rows = await db
+      .select({
+        entityId: complianceTypeApplicability.entityId,
+        documentType: complianceTypeApplicability.documentType,
+      })
+      .from(complianceTypeApplicability)
+      .where(
+        and(
+          eq(complianceTypeApplicability.organizationId, organizationId),
+          eq(complianceTypeApplicability.entityType, entityType),
+          inArray(complianceTypeApplicability.entityId, entityIds),
+          eq(complianceTypeApplicability.applicable, false),
+        ),
+      );
+    for (const row of rows) {
+      const list = map.get(row.entityId) || [];
+      list.push(row.documentType);
+      map.set(row.entityId, list);
+    }
+    return map;
+  }
+
+  async setComplianceNotApplicableTypes(
+    organizationId: string,
+    entityType: "property" | "block",
+    entityId: string,
+    notApplicable: string[],
+  ): Promise<string[]> {
+    const cleaned = Array.from(
+      new Set(
+        notApplicable
+          .map((t) => String(t || "").trim())
+          .filter(Boolean),
+      ),
+    );
+
+    await db
+      .delete(complianceTypeApplicability)
+      .where(
+        and(
+          eq(complianceTypeApplicability.organizationId, organizationId),
+          eq(complianceTypeApplicability.entityType, entityType),
+          eq(complianceTypeApplicability.entityId, entityId),
+        ),
+      );
+
+    if (cleaned.length > 0) {
+      await db.insert(complianceTypeApplicability).values(
+        cleaned.map((documentType) => ({
+          organizationId,
+          entityType,
+          entityId,
+          documentType,
+          applicable: false,
+        })),
+      );
+    }
+
+    return cleaned;
+  }
+
   // Maintenance operations
   async createMaintenanceRequest(requestData: InsertMaintenanceRequest): Promise<MaintenanceRequest> {
     const [request] = await db.insert(maintenanceRequests).values(requestData).returning();
@@ -2111,6 +2236,7 @@ export class DatabaseStorage implements IStorage {
     propertyId?: string;
     blockId?: string;
     reportedBy?: string;
+    search?: string;
   }) {
     const filters: SQL[] = [eq(maintenanceRequests.organizationId, organizationId)];
     if (options.propertyId) filters.push(eq(maintenanceRequests.propertyId, options.propertyId));
@@ -2119,6 +2245,17 @@ export class DatabaseStorage implements IStorage {
       filters.push(or(
         eq(maintenanceRequests.blockId, options.blockId),
         eq(properties.blockId, options.blockId),
+      )!);
+    }
+    const search = options.search?.trim();
+    if (search) {
+      const pattern = `%${search}%`;
+      filters.push(or(
+        ilike(maintenanceRequests.title, pattern),
+        ilike(maintenanceRequests.description, pattern),
+        ilike(properties.name, pattern),
+        ilike(properties.address, pattern),
+        ilike(blocks.name, pattern),
       )!);
     }
     const scopeWhere = and(...filters);
@@ -2568,6 +2705,11 @@ export class DatabaseStorage implements IStorage {
       "HMO License",
       "Planning Permission",
     ];
+    const notApplicableByBlock = await this.getComplianceNotApplicableMap(
+      organizationId,
+      "block",
+      blockIds,
+    );
 
     // Active tenant assignments for occupancy (null isActive = active)
     let occupiedPropertyIds = new Set<string>();
@@ -2618,7 +2760,16 @@ export class DatabaseStorage implements IStorage {
     const isPendingInspection = (insp: { status?: string | null }) =>
       insp.status === "scheduled" || insp.status === "in_progress";
 
-    const isDocCurrent = (doc: { expiryDate?: Date | string | null }) => {
+    const isDocCurrent = (doc: {
+      validFrom?: Date | string | null;
+      expiryDate?: Date | string | null;
+    }) => {
+      if (doc.validFrom) {
+        const from = new Date(doc.validFrom);
+        const start = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+        const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+        if (start > today) return false;
+      }
       if (!doc.expiryDate) return true;
       // Not expired yet — includes "expiring soon"
       return new Date(doc.expiryDate) >= now;
@@ -2667,11 +2818,16 @@ export class DatabaseStorage implements IStorage {
           d.blockId === block.id ||
           (d.propertyId && propertyIdSet.has(d.propertyId)),
       );
-      const coveredTypes = DEFAULT_COMPLIANCE_DOC_TYPES.filter((docType) =>
+      const notApplicable = notApplicableByBlock.get(block.id) || [];
+      const applicableTypes = DEFAULT_COMPLIANCE_DOC_TYPES.filter(
+        (t) => !notApplicable.includes(t),
+      );
+      const denom = applicableTypes.length || 1;
+      const coveredTypes = applicableTypes.filter((docType) =>
         blockDocs.some((d: any) => d.documentType === docType && isDocCurrent(d)),
       );
       const complianceRate = Math.round(
-        (coveredTypes.length / DEFAULT_COMPLIANCE_DOC_TYPES.length) * 100,
+        (coveredTypes.length / denom) * 100,
       );
 
       return {

@@ -24,6 +24,9 @@ client/.env.*
 # Storage directory (contains uploaded files)
 storage/
 
+# Local notes / specs (not for remote)
+New things/
+
 # Temporary files
 /tmp/
 *.log

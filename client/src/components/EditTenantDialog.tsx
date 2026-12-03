@@ -7,9 +7,6 @@ import { updateTenantAssignmentSchema } from "@shared/schema";
 import {
   Dialog,
   DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
   DialogTrigger,
 } from "@/components/ui/dialog";
 import {
@@ -113,8 +110,11 @@ interface Attachment {
 interface EditTenantDialogProps {
   propertyId: string;
   tenant: TenantAssignment;
-  children: React.ReactNode;
+  children?: React.ReactNode;
   onSuccess?: () => void;
+  onCancel?: () => void;
+  /** Render as a full page form instead of a modal */
+  pageMode?: boolean;
 }
 
 export default function EditTenantDialog({
@@ -122,31 +122,34 @@ export default function EditTenantDialog({
   tenant,
   children,
   onSuccess,
+  onCancel,
+  pageMode = false,
 }: EditTenantDialogProps) {
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(pageMode);
   const [selectedTags, setSelectedTags] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
   const [attachmentToDelete, setAttachmentToDelete] = useState<Attachment | null>(null);
   const { toast } = useToast();
   const { user } = useAuth();
   const locale = useLocale();
+  const isActive = pageMode || open;
 
   // Fetch organization tags
   const { data: tags = [] } = useQuery<Tag[]>({
     queryKey: ["/api/tags"],
-    enabled: open,
+    enabled: isActive,
   });
 
   // Fetch tenant assignment tags
   const { data: assignmentTags = [] } = useQuery<Tag[]>({
     queryKey: ["/api/tenant-assignments", tenant.assignment.id, "tags"],
-    enabled: open,
+    enabled: isActive,
   });
 
   // Fetch attachments
   const { data: attachments = [] } = useQuery<Attachment[]>({
     queryKey: ["/api/tenant-assignments", tenant.assignment.id, "attachments"],
-    enabled: open,
+    enabled: isActive,
   });
 
   // Update selected tags when assignment tags load
@@ -178,33 +181,32 @@ export default function EditTenantDialog({
   });
 
   useEffect(() => {
-    if (open && tenant) {
-      const leaseStartDate = tenant.assignment.leaseStartDate
-        ? new Date(tenant.assignment.leaseStartDate).toISOString().split("T")[0]
-        : "";
-      const leaseEndDate = tenant.assignment.leaseEndDate
-        ? new Date(tenant.assignment.leaseEndDate).toISOString().split("T")[0]
-        : "";
+    if (!isActive || !tenant) return;
+    const leaseStartDate = tenant.assignment.leaseStartDate
+      ? new Date(tenant.assignment.leaseStartDate).toISOString().split("T")[0]
+      : "";
+    const leaseEndDate = tenant.assignment.leaseEndDate
+      ? new Date(tenant.assignment.leaseEndDate).toISOString().split("T")[0]
+      : "";
 
-      form.reset({
-        firstName: tenant.firstName || "",
-        lastName: tenant.lastName || "",
-        email: tenant.email || "",
-        phone: tenant.phone || "",
-        leaseStartDate,
-        leaseEndDate,
-        monthlyRent: tenant.assignment.monthlyRent || "",
-        depositAmount: tenant.assignment.depositAmount || "",
-        rentDueDay: String(tenant.assignment.rentDueDay ?? 1),
-        isActive: tenant.assignment.isActive,
-        hasPortalAccess: tenant.assignment.hasPortalAccess ?? true,
-        nextOfKinName: tenant.assignment.nextOfKinName || "",
-        nextOfKinPhone: tenant.assignment.nextOfKinPhone || "",
-        nextOfKinEmail: tenant.assignment.nextOfKinEmail || "",
-        nextOfKinRelationship: tenant.assignment.nextOfKinRelationship || "",
-      });
-    }
-  }, [open, tenant.id, tenant.assignment.id]); // Only reset when dialog opens or tenant/assignment ID changes
+    form.reset({
+      firstName: tenant.firstName || "",
+      lastName: tenant.lastName || "",
+      email: tenant.email || "",
+      phone: tenant.phone || "",
+      leaseStartDate,
+      leaseEndDate,
+      monthlyRent: tenant.assignment.monthlyRent || "",
+      depositAmount: tenant.assignment.depositAmount || "",
+      rentDueDay: String(tenant.assignment.rentDueDay ?? 1),
+      isActive: tenant.assignment.isActive,
+      hasPortalAccess: tenant.assignment.hasPortalAccess ?? true,
+      nextOfKinName: tenant.assignment.nextOfKinName || "",
+      nextOfKinPhone: tenant.assignment.nextOfKinPhone || "",
+      nextOfKinEmail: tenant.assignment.nextOfKinEmail || "",
+      nextOfKinRelationship: tenant.assignment.nextOfKinRelationship || "",
+    });
+  }, [isActive, tenant.id, tenant.assignment.id]); // Only reset when dialog opens or tenant/assignment ID changes
 
   const updateMutation = useMutation({
     mutationFn: async (data: FormData) => {
@@ -368,6 +370,7 @@ export default function EditTenantDialog({
         title: "Assignment updated",
         description: "The tenant assignment has been successfully updated",
       });
+      if (!pageMode) setOpen(false);
       onSuccess?.();
     },
     onError: (error: any) => {
@@ -528,19 +531,27 @@ export default function EditTenantDialog({
   };
 
   const fullName = [tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || tenant.email;
+  const fileUploadInputId = `file-upload-${tenant.assignment.id}`;
 
-  return (
-    <>
-    <Dialog open={open} onOpenChange={setOpen}>
-      <DialogTrigger asChild>{children}</DialogTrigger>
-      <DialogContent className={cn(dialogContentBase, "sm:max-w-[700px]")}>
-        <DialogHeader>
-          <DialogTitle>Edit Tenant Assignment</DialogTitle>
-          <DialogDescription>Update lease details for {fullName}</DialogDescription>
-        </DialogHeader>
+  const handleCancel = () => {
+    if (pageMode) {
+      onCancel?.();
+      return;
+    }
+    setOpen(false);
+  };
 
+  const formBody = (
         <Form {...form}>
           <form onSubmit={form.handleSubmit(onSubmit)} className="space-y-6">
+            {!pageMode ? (
+              <div className="space-y-1">
+                <h2 className="text-lg font-semibold leading-none">Edit Tenant Assignment</h2>
+                <p className="text-sm text-muted-foreground">
+                  Update lease details for {fullName}
+                </p>
+              </div>
+            ) : null}
             {/* Tenant Information Section */}
             <div className="space-y-4">
               <h3 className="text-sm font-semibold">Tenant Information</h3>
@@ -957,7 +968,7 @@ export default function EditTenantDialog({
                   type="button"
                   variant="outline"
                   size="sm"
-                  onClick={() => document.getElementById("file-upload")?.click()}
+                  onClick={() => document.getElementById(fileUploadInputId)?.click()}
                   disabled={uploading}
                   data-testid="button-upload-attachment"
                 >
@@ -969,7 +980,7 @@ export default function EditTenantDialog({
                   Upload File
                 </Button>
                 <input
-                  id="file-upload"
+                  id={fileUploadInputId}
                   type="file"
                   className="hidden"
                   onChange={handleFileUpload}
@@ -1026,11 +1037,11 @@ export default function EditTenantDialog({
               </div>
             </div>
 
-            <div className={cn(dialogFooterSticky)}>
+            <div className={cn(pageMode ? "flex justify-end gap-2 pt-2" : dialogFooterSticky)}>
               <Button
                 type="button"
                 variant="outline"
-                onClick={() => setOpen(false)}
+                onClick={handleCancel}
                 data-testid="button-cancel"
               >
                 Cancel
@@ -1052,22 +1063,51 @@ export default function EditTenantDialog({
             </div>
           </form>
         </Form>
-      </DialogContent>
-    </Dialog>
+  );
 
-    <DeleteConfirmDialog
-      open={!!attachmentToDelete}
-      onOpenChange={(open) => {
-        if (!open) setAttachmentToDelete(null);
-      }}
-      title="Delete attachment?"
-      description="This cannot be undone. You are about to delete"
-      itemName={attachmentToDelete?.fileName}
-      isPending={deleteAttachmentMutation.isPending}
-      onConfirm={() => {
-        if (attachmentToDelete) deleteAttachmentMutation.mutate(attachmentToDelete.id);
-      }}
-    />
+  if (pageMode) {
+    return (
+      <>
+        <div className="space-y-4">{formBody}</div>
+        <DeleteConfirmDialog
+          open={!!attachmentToDelete}
+          onOpenChange={(next) => {
+            if (!next) setAttachmentToDelete(null);
+          }}
+          title="Delete attachment?"
+          description="This cannot be undone. You are about to delete"
+          itemName={attachmentToDelete?.fileName}
+          isPending={deleteAttachmentMutation.isPending}
+          onConfirm={() => {
+            if (attachmentToDelete) deleteAttachmentMutation.mutate(attachmentToDelete.id);
+          }}
+        />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <Dialog open={open} onOpenChange={setOpen}>
+        {children ? <DialogTrigger asChild>{children}</DialogTrigger> : null}
+        <DialogContent className={cn(dialogContentBase, "sm:max-w-[700px]")}>
+          {formBody}
+        </DialogContent>
+      </Dialog>
+
+      <DeleteConfirmDialog
+        open={!!attachmentToDelete}
+        onOpenChange={(next) => {
+          if (!next) setAttachmentToDelete(null);
+        }}
+        title="Delete attachment?"
+        description="This cannot be undone. You are about to delete"
+        itemName={attachmentToDelete?.fileName}
+        isPending={deleteAttachmentMutation.isPending}
+        onConfirm={() => {
+          if (attachmentToDelete) deleteAttachmentMutation.mutate(attachmentToDelete.id);
+        }}
+      />
     </>
   );
 }

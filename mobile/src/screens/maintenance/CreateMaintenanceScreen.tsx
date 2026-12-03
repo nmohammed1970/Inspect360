@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import {
   View,
   Text,
@@ -26,6 +26,7 @@ import Card from '../../components/ui/Card';
 import Button from '../../components/ui/Button';
 import Input from '../../components/ui/Input';
 import DatePicker from '../../components/ui/DatePicker';
+import Select from '../../components/ui/Select';
 import LoadingSpinner from '../../components/ui/LoadingSpinner';
 import { colors, spacing, typography, borderRadius, shadows } from '../../theme';
 import { useTheme } from '../../contexts/ThemeContext';
@@ -71,8 +72,6 @@ export default function CreateMaintenanceScreen() {
   const [aiSuggestions, setAiSuggestions] = useState('');
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [formBlockFilter, setFormBlockFilter] = useState<string>('all');
-  const [showBlockPicker, setShowBlockPicker] = useState(false);
-  const [showPropertyPicker, setShowPropertyPicker] = useState(false);
 
   // Fetch existing request for edit mode
   const { data: existingRequest, isLoading: isLoadingRequest, error: requestError } = useQuery({
@@ -96,6 +95,43 @@ export default function CreateMaintenanceScreen() {
   const filteredProperties = formBlockFilter === 'all'
     ? properties
     : properties.filter(p => p.blockId === formBlockFilter);
+
+  const blockOptions = useMemo(
+    () => [
+      { value: '', label: 'None' },
+      ...blocks.map((block) => ({
+        value: block.id,
+        label: block.name,
+        description: block.address || undefined,
+      })),
+    ],
+    [blocks],
+  );
+
+  const propertyOptions = useMemo(
+    () => [
+      {
+        value: '',
+        label: blockId ? 'None (Block-level only)' : 'None',
+      },
+      ...(isTenant ? properties : filteredProperties).map((property) => ({
+        value: property.id,
+        label: property.name,
+        description: property.address || undefined,
+      })),
+    ],
+    [blockId, filteredProperties, isTenant, properties],
+  );
+
+  const tenantPropertyOptions = useMemo(
+    () =>
+      properties.map((property) => ({
+        value: property.id,
+        label: property.address || property.name,
+        description: property.address && property.name !== property.address ? property.name : undefined,
+      })),
+    [properties],
+  );
 
   // Load existing request data for edit mode - use ref to prevent re-initialization after user changes
   const initializedRef = useRef<string | null>(null);
@@ -560,28 +596,14 @@ export default function CreateMaintenanceScreen() {
                 />
                 <View style={styles.selectContainer}>
                   <Text style={[styles.label, { color: themeColors.text.primary }]}>Which property?</Text>
-                  <TouchableOpacity
-                    style={[
-                      styles.dropdownButton,
-                      {
-                        borderColor: themeColors.border.light,
-                        backgroundColor: themeColors.input,
-                      },
-                    ]}
-                    onPress={() => setShowPropertyPicker(true)}
-                  >
-                    <Text style={[
-                      styles.dropdownText,
-                      { color: propertyId ? themeColors.text.primary : themeColors.text.secondary },
-                    ]}>
-                      {propertyId
-                        ? (properties.find(p => p.id === propertyId)?.address ||
-                          properties.find(p => p.id === propertyId)?.name ||
-                          'Select your property')
-                        : 'Select your property'}
-                    </Text>
-                    <Text style={[styles.dropdownArrow, { color: themeColors.text.secondary }]}>▼</Text>
-                  </TouchableOpacity>
+                  <Select
+                    value={propertyId}
+                    options={tenantPropertyOptions}
+                    placeholder="Select your property"
+                    searchPlaceholder="Search properties..."
+                    searchable
+                    onValueChange={setPropertyId}
+                  />
                 </View>
                 <Input
                   label="Details"
@@ -715,146 +737,6 @@ export default function CreateMaintenanceScreen() {
               </Card>
             )}
         </FormScreen>
-
-        {/* Block Picker Modal */}
-        <Modal
-          visible={showBlockPicker}
-          transparent={true}
-          animationType="slide"
-          onRequestClose={() => setShowBlockPicker(false)}
-        >
-          <View style={[styles.modalOverlay, { backgroundColor: 'rgba(0, 0, 0, 0.5)' }]}>
-            <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 16) + 16, backgroundColor: themeColors.card.DEFAULT, maxHeight: modalMaxHeight(0.9) }]}>
-              <View style={[styles.modalHeader, { borderBottomColor: themeColors.border.light }]}>
-                <Text style={[styles.modalTitle, { color: themeColors.text.primary }]}>Select Block</Text>
-                <TouchableOpacity onPress={() => setShowBlockPicker(false)}>
-                  <X size={24} color={themeColors.text.primary} />
-                </TouchableOpacity>
-              </View>
-              <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={true}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalItem,
-                    {
-                      backgroundColor: !blockId ? themeColors.primary.light : 'transparent',
-                      borderBottomColor: themeColors.border.light,
-                    },
-                  ]}
-                  onPress={() => {
-                    setBlockId('');
-                    setFormBlockFilter('all');
-                    setPropertyId('');
-                    setShowBlockPicker(false);
-                  }}
-                >
-                  <Text style={[
-                    styles.modalItemText,
-                    { color: !blockId ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                    !blockId && styles.modalItemTextSelected
-                  ]}>
-                    None
-                  </Text>
-                  {!blockId && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                </TouchableOpacity>
-                {blocks.map((block) => (
-                  <TouchableOpacity
-                    key={block.id}
-                    style={[
-                      styles.modalItem,
-                      {
-                        backgroundColor: blockId === block.id ? themeColors.primary.light : 'transparent',
-                        borderBottomColor: themeColors.border.light,
-                      },
-                    ]}
-                    onPress={() => {
-                      setBlockId(block.id);
-                      setFormBlockFilter(block.id);
-                      setPropertyId('');
-                      setShowBlockPicker(false);
-                    }}
-                  >
-                    <Text style={[
-                      styles.modalItemText,
-                      { color: blockId === block.id ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                      blockId === block.id && styles.modalItemTextSelected
-                    ]}>
-                      {block.name}
-                    </Text>
-                    {blockId === block.id && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
-
-        {/* Property Picker Modal */}
-        <Modal
-          visible={showPropertyPicker}
-          transparent={true}
-          animationType="slide"
-          onRequestClose={() => setShowPropertyPicker(false)}
-        >
-          <View style={[styles.modalOverlay, { backgroundColor: 'rgba(0, 0, 0, 0.5)' }]}>
-            <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 16) + 16, backgroundColor: themeColors.card.DEFAULT, maxHeight: modalMaxHeight(0.9) }]}>
-              <View style={[styles.modalHeader, { borderBottomColor: themeColors.border.light }]}>
-                <Text style={[styles.modalTitle, { color: themeColors.text.primary }]}>Select Property</Text>
-                <TouchableOpacity onPress={() => setShowPropertyPicker(false)}>
-                  <X size={24} color={themeColors.text.primary} />
-                </TouchableOpacity>
-              </View>
-              <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={true}>
-                <TouchableOpacity
-                  style={[
-                    styles.modalItem,
-                    {
-                      backgroundColor: !propertyId ? themeColors.primary.light : 'transparent',
-                      borderBottomColor: themeColors.border.light,
-                    },
-                  ]}
-                  onPress={() => {
-                    setPropertyId('');
-                    setShowPropertyPicker(false);
-                  }}
-                >
-                  <Text style={[
-                    styles.modalItemText,
-                    { color: !propertyId ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                    !propertyId && styles.modalItemTextSelected
-                  ]}>
-                    {blockId ? 'None (Block-level only)' : 'Select a property'}
-                  </Text>
-                  {!propertyId && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                </TouchableOpacity>
-                {(isTenant ? properties : filteredProperties).map((property) => (
-                  <TouchableOpacity
-                    key={property.id}
-                    style={[
-                      styles.modalItem,
-                      {
-                        backgroundColor: propertyId === property.id ? themeColors.primary.light : 'transparent',
-                        borderBottomColor: themeColors.border.light,
-                      },
-                    ]}
-                    onPress={() => {
-                      setPropertyId(property.id);
-                      setShowPropertyPicker(false);
-                    }}
-                  >
-                    <Text style={[
-                      styles.modalItemText,
-                      { color: propertyId === property.id ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                      propertyId === property.id && styles.modalItemTextSelected
-                    ]}>
-                      {property.name}{property.address ? ` - ${property.address}` : ''}
-                    </Text>
-                    {propertyId === property.id && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                  </TouchableOpacity>
-                ))}
-              </ScrollView>
-            </View>
-          </View>
-        </Modal>
       </SafeAreaView>
     );
   }
@@ -890,24 +772,18 @@ export default function CreateMaintenanceScreen() {
             {/* Block Selection */}
             <View style={styles.selectContainer}>
               <Text style={[styles.label, { color: themeColors.text.primary }]}>Block (Optional)</Text>
-              <TouchableOpacity
-                style={[
-                  styles.dropdownButton,
-                  {
-                    borderColor: themeColors.border.DEFAULT,
-                    backgroundColor: themeColors.input,
-                  },
-                ]}
-                onPress={() => setShowBlockPicker(true)}
-              >
-                <Text style={[
-                  styles.dropdownText,
-                  { color: blockId ? themeColors.text.primary : themeColors.text.secondary },
-                ]}>
-                  {blockId ? blocks.find(b => b.id === blockId)?.name || 'Select a block' : 'Select a block...'}
-                </Text>
-                <Text style={[styles.dropdownArrow, { color: themeColors.text.secondary }]}>▼</Text>
-              </TouchableOpacity>
+              <Select
+                value={blockId}
+                options={blockOptions}
+                placeholder="Select a block..."
+                searchPlaceholder="Search blocks..."
+                searchable
+                onValueChange={(value) => {
+                  setBlockId(value);
+                  setFormBlockFilter(value || 'all');
+                  if (value) setPropertyId('');
+                }}
+              />
             </View>
 
             {/* Property Selection */}
@@ -915,28 +791,17 @@ export default function CreateMaintenanceScreen() {
               <Text style={[styles.label, { color: themeColors.text.primary }]}>
                 Property {blockId ? '(Optional if block selected)' : '(Optional)'}
               </Text>
-              <TouchableOpacity
-                style={[
-                  styles.dropdownButton,
-                  {
-                    borderColor: themeColors.border.light,
-                    backgroundColor: themeColors.input,
-                  },
-                ]}
-                onPress={() => setShowPropertyPicker(true)}
-              >
-                <Text style={[
-                  styles.dropdownText,
-                  { color: propertyId ? themeColors.text.primary : themeColors.text.secondary },
-                ]}>
-                  {propertyId
-                    ? (properties.find(p => p.id === propertyId)?.address ||
-                      properties.find(p => p.id === propertyId)?.name ||
-                      'Select a property')
-                    : (blockId ? 'None (Block-level only)' : 'Select a property')}
-                </Text>
-                <Text style={[styles.dropdownArrow, { color: themeColors.text.secondary }]}>▼</Text>
-              </TouchableOpacity>
+              <Select
+                value={propertyId}
+                options={propertyOptions}
+                placeholder={blockId ? 'None (Block-level only)' : 'Select a property'}
+                searchPlaceholder="Search properties..."
+                searchable
+                onValueChange={(value) => {
+                  setPropertyId(value);
+                  if (value) setBlockId('');
+                }}
+              />
             </View>
 
             {/* Priority Selection */}
@@ -1066,146 +931,6 @@ export default function CreateMaintenanceScreen() {
             />
           </Card>
       </FormScreen>
-
-      {/* Block Picker Modal */}
-      <Modal
-        visible={showBlockPicker}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowBlockPicker(false)}
-      >
-        <View style={[styles.modalOverlay, { backgroundColor: 'rgba(0, 0, 0, 0.5)' }]}>
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 16) + 16, backgroundColor: themeColors.card.DEFAULT, maxHeight: modalMaxHeight(0.9) }]}>
-            <View style={[styles.modalHeader, { borderBottomColor: themeColors.border.light }]}>
-              <Text style={[styles.modalTitle, { color: themeColors.text.primary }]}>Select Block</Text>
-              <TouchableOpacity onPress={() => setShowBlockPicker(false)}>
-                <X size={24} color={themeColors.text.primary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={true}>
-              <TouchableOpacity
-                style={[
-                  styles.modalItem,
-                  {
-                    backgroundColor: !blockId ? themeColors.primary.light : 'transparent',
-                    borderBottomColor: themeColors.border.light,
-                  },
-                ]}
-                onPress={() => {
-                  setBlockId('');
-                  setFormBlockFilter('all');
-                  setPropertyId('');
-                  setShowBlockPicker(false);
-                }}
-              >
-                <Text style={[
-                  styles.modalItemText,
-                  { color: !blockId ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                  !blockId && styles.modalItemTextSelected
-                ]}>
-                  None
-                </Text>
-                {!blockId && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-              </TouchableOpacity>
-              {blocks.map((block) => (
-                <TouchableOpacity
-                  key={block.id}
-                  style={[
-                    styles.modalItem,
-                    {
-                      backgroundColor: blockId === block.id ? themeColors.primary.light : 'transparent',
-                      borderBottomColor: themeColors.border.light,
-                    },
-                  ]}
-                  onPress={() => {
-                    setBlockId(block.id);
-                    setFormBlockFilter(block.id);
-                    setPropertyId('');
-                    setShowBlockPicker(false);
-                  }}
-                >
-                  <Text style={[
-                    styles.modalItemText,
-                    { color: blockId === block.id ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                    blockId === block.id && styles.modalItemTextSelected
-                  ]}>
-                    {block.name}
-                  </Text>
-                  {blockId === block.id && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
-
-      {/* Property Picker Modal */}
-      <Modal
-        visible={showPropertyPicker}
-        transparent={true}
-        animationType="slide"
-        onRequestClose={() => setShowPropertyPicker(false)}
-      >
-        <View style={styles.modalOverlay}>
-          <View style={[styles.modalContent, { paddingBottom: Math.max(insets.bottom, 16) + 16, backgroundColor: themeColors.card.DEFAULT, maxHeight: modalMaxHeight(0.9) }]}>
-            <View style={[styles.modalHeader, { borderBottomColor: themeColors.border.light }]}>
-              <Text style={[styles.modalTitle, { color: themeColors.text.primary }]}>Select Property</Text>
-              <TouchableOpacity onPress={() => setShowPropertyPicker(false)}>
-                <X size={24} color={themeColors.text.primary} />
-              </TouchableOpacity>
-            </View>
-            <ScrollView style={styles.modalBody} showsVerticalScrollIndicator={true}>
-              <TouchableOpacity
-                style={[
-                  styles.modalItem,
-                  {
-                    backgroundColor: !propertyId ? themeColors.primary.light : 'transparent',
-                    borderBottomColor: themeColors.border.light,
-                  },
-                ]}
-                onPress={() => {
-                  setPropertyId('');
-                  setShowPropertyPicker(false);
-                }}
-              >
-                <Text style={[
-                  styles.modalItemText,
-                  { color: !propertyId ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                  !propertyId && styles.modalItemTextSelected
-                ]}>
-                  {blockId ? 'None (Block-level only)' : 'Select a property'}
-                </Text>
-                {!propertyId && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-              </TouchableOpacity>
-              {filteredProperties.map((property) => (
-                <TouchableOpacity
-                  key={property.id}
-                  style={[
-                    styles.modalItem,
-                    {
-                      backgroundColor: propertyId === property.id ? themeColors.primary.light : 'transparent',
-                      borderBottomColor: themeColors.border.light,
-                    },
-                  ]}
-                  onPress={() => {
-                    setPropertyId(property.id);
-                    setShowPropertyPicker(false);
-                  }}
-                >
-                  <Text style={[
-                    styles.modalItemText,
-                    { color: propertyId === property.id ? themeColors.primary.DEFAULT : themeColors.text.primary },
-                    propertyId === property.id && styles.modalItemTextSelected
-                  ]}>
-                    {property.name}{property.address ? ` - ${property.address}` : ''}
-                  </Text>
-                  {propertyId === property.id && <Text style={[styles.modalItemCheck, { color: themeColors.primary.DEFAULT }]}>✓</Text>}
-                </TouchableOpacity>
-              ))}
-            </ScrollView>
-          </View>
-        </View>
-      </Modal>
     </SafeAreaView>
   );
 }

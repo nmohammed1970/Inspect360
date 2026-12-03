@@ -1,5 +1,5 @@
 {
-  "generatedAt": "2026-11-09T09:07:21.811Z",
+  "generatedAt": "2026-12-02T15:40:41.688Z",
   "summary": {
     "automatedPassed": 6,
     "automatedFailed": 0,
@@ -12,16 +12,16 @@
       "name": "Financial math (photos, SMS, 10×, floor, proration, readonly, freeze)",
       "phase": "A/C/E",
       "result": "passed",
-      "ms": 4504,
+      "ms": 7158,
       "exitCode": 0,
-      "tail": "billingFinancialMath.test.ts: 64 passed, 0 failed"
+      "tail": "billingFinancialMath.test.ts: 66 passed, 0 failed"
     },
     {
       "id": "CAT-UNIT",
       "name": "Catalog validation core",
       "phase": "A",
       "result": "passed",
-      "ms": 4150,
+      "ms": 8390,
       "exitCode": 0,
       "tail": "catalogValidation.test.ts: all assertions passed"
     },
@@ -30,7 +30,7 @@
       "name": "Catalog validation boundaries + seed",
       "phase": "A",
       "result": "passed",
-      "ms": 4060,
+      "ms": 6949,
       "exitCode": 0,
       "tail": "catalogValidation.boundaries.test.ts: 13 passed, 0 failed"
     },
@@ -39,7 +39,7 @@
       "name": "Webhook idempotency / duplicate / recovery",
       "phase": "B",
       "result": "passed",
-      "ms": 3501,
+      "ms": 9122,
       "exitCode": 0,
       "tail": "webhookIdempotency.test.ts: 14 passed, 0 failed"
     },
@@ -48,18 +48,18 @@
       "name": "Workflow guards (capture, evidence, authz, freeze)",
       "phase": "C/E/F",
       "result": "passed",
-      "ms": 3350,
+      "ms": 9275,
       "exitCode": 0,
-      "tail": "billingWorkflow.guards.test.ts: 21 passed, 0 failed"
+      "tail": "billingWorkflow.guards.test.ts: 28 passed, 0 failed"
     },
     {
       "id": "ENT",
       "name": "Entitlement + zero-credit capture",
       "phase": "C",
       "result": "passed",
-      "ms": 3655,
+      "ms": 15359,
       "exitCode": 0,
-      "tail": "74 passed"
+      "tail": "82 passed"
     }
   ],
   "manualUntested": [

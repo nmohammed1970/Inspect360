@@ -35,7 +35,7 @@ export const SEGMENT_LABELS: Record<string, string> = {
   inspections: "Inspections",
   comparisons: "Comparisons",
   compliance: "Compliance",
-  hmo: "HMO portfolio",
+  hmo: "HMO Portfolio",
   rules: "Rules",
   maintenance: "Maintenance",
   finance: "Quotes & Invoicing",
@@ -58,6 +58,10 @@ export const SEGMENT_LABELS: Record<string, string> = {
   quotes: "Quotes",
   invoices: "Invoices",
   new: "New",
+  edit: "Edit",
+  broadcast: "Broadcast",
+  "price-book": "Price book",
+  "completion-checklists": "Completion checklists",
   disputes: "Disputes",
   marketplace: "Marketplace",
   pricing: "Pricing",
@@ -81,12 +85,22 @@ export const SEGMENT_LABELS: Record<string, string> = {
   requests: "Requests",
   "log-request": "Log request",
   communications: "Communications",
-  rent: "Rent management",
+  rent: "Rent Management",
   cases: "Cases",
   "comparison-reports": "Comparison reports",
   community: "Community",
   "inspection-review": "Inspection review",
   "check-in-review": "Check-in review",
+  "block-management": "Block Management",
+  overview: "Portfolio overview",
+  mobilisation: "Mobilisation",
+  people: "People & stakeholders",
+  ppm: "PPM plans",
+  projects: "Major works & S20",
+  legal: "Lease & legal",
+  risk: "Insurance & risk",
+  documents: "Documents",
+  packs: "Client packs",
 };
 
 export function segmentLabel(segment: string): string {
@@ -101,6 +115,17 @@ export function segmentLabel(segment: string): string {
 export function isResourceId(segment: string): boolean {
   return /^[0-9a-f-]{8,}$/i.test(segment);
 }
+
+/** Top-level resources that have a real detail page at `/:resource/:id`. */
+const RESOURCES_WITH_DETAIL_PAGE = new Set([
+  "properties",
+  "blocks",
+  "inspections",
+  "maintenance",
+  "comparisons",
+  "feedback",
+  "tenants",
+]);
 
 /**
  * Route patterns ordered most-specific first.
@@ -148,20 +173,31 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/maintenance/work-orders/:workOrderId", shell: "staff" },
   { pattern: "/maintenance/feedback", shell: "staff" },
   { pattern: "/maintenance/finance", shell: "staff" },
+  { pattern: "/maintenance/new", shell: "staff" },
+  { pattern: "/maintenance/:id/edit", shell: "staff" },
   { pattern: "/maintenance/:maintenanceRequestId", shell: "staff" },
   { pattern: "/maintenance", shell: "staff" },
+  { pattern: "/inspections/new", shell: "staff" },
+  { pattern: "/inspections/:inspectionId/edit", shell: "staff" },
   { pattern: "/inspections/:inspectionId/capture", shell: "staff" },
   { pattern: "/inspections/:inspectionId/review", shell: "staff" },
   { pattern: "/inspections/:inspectionId/report", shell: "staff" },
   { pattern: "/inspections/:inspectionId", shell: "staff" },
   { pattern: "/inspections", shell: "staff" },
+  { pattern: "/properties/new", shell: "staff" },
+  { pattern: "/properties/:id/edit", shell: "staff" },
+  { pattern: "/properties/:propertyId/tenants/new", shell: "staff" },
   { pattern: "/properties/:propertyId/tenants", shell: "staff" },
   { pattern: "/properties/:propertyId", shell: "staff" },
   { pattern: "/properties", shell: "staff" },
+  { pattern: "/blocks/new", shell: "staff" },
+  { pattern: "/blocks/:id/edit", shell: "staff" },
   { pattern: "/blocks/:blockId/tenants", shell: "staff" },
   { pattern: "/blocks/:blockId", shell: "staff" },
   { pattern: "/blocks", shell: "staff" },
+  { pattern: "/tenants/:tenantId/edit", shell: "staff" },
   { pattern: "/tenants/:tenantId", shell: "staff" },
+  { pattern: "/comparisons/new", shell: "staff" },
   { pattern: "/comparisons/:comparisonId", shell: "staff" },
   { pattern: "/comparisons", shell: "staff" },
   { pattern: "/feedback/:feedbackId", shell: "staff" },
@@ -177,6 +213,19 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/reports", shell: "staff" },
   { pattern: "/hmo/rules", shell: "staff" },
   { pattern: "/hmo", shell: "staff" },
+  { pattern: "/block-management/mobilisation/:planId", shell: "staff" },
+  { pattern: "/block-management/mobilisation", shell: "staff" },
+  { pattern: "/block-management/overview", shell: "staff" },
+  { pattern: "/block-management/people", shell: "staff" },
+  { pattern: "/block-management/ppm", shell: "staff" },
+  { pattern: "/block-management/projects", shell: "staff" },
+  { pattern: "/block-management/legal", shell: "staff" },
+  { pattern: "/block-management/risk", shell: "staff" },
+  { pattern: "/block-management/documents", shell: "staff" },
+  { pattern: "/block-management/packs", shell: "staff" },
+  { pattern: "/block-management/finance", shell: "staff" },
+  { pattern: "/block-management/blocks/:id", shell: "staff" },
+  { pattern: "/block-management", shell: "staff" },
   { pattern: "/communications/cases/new", shell: "staff" },
   { pattern: "/communications/cases/:caseId", shell: "staff" },
   { pattern: "/communications/analytics", shell: "staff" },
@@ -185,9 +234,18 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/rent", shell: "staff" },
   { pattern: "/compliance", shell: "staff" },
   { pattern: "/analytics", shell: "staff" },
+  { pattern: "/asset-inventory/new", shell: "staff" },
+  { pattern: "/asset-inventory/:id/edit", shell: "staff" },
   { pattern: "/asset-inventory", shell: "staff" },
+  { pattern: "/contacts/new", shell: "staff" },
+  { pattern: "/contacts/:id/edit", shell: "staff" },
   { pattern: "/contacts", shell: "staff" },
+  { pattern: "/team/new", shell: "staff" },
+  { pattern: "/team/:id/edit", shell: "staff" },
   { pattern: "/team", shell: "staff" },
+  { pattern: "/compliance/new", shell: "staff" },
+  { pattern: "/compliance/:id/edit", shell: "staff" },
+  { pattern: "/community-moderation/new", shell: "staff" },
   { pattern: "/settings", shell: "staff" },
   { pattern: "/billing", shell: "staff" },
   { pattern: "/credits", shell: "staff" },
@@ -195,7 +253,12 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/community-moderation", shell: "staff" },
   { pattern: "/disputes", shell: "staff" },
   { pattern: "/marketplace", shell: "staff" },
+  { pattern: "/inspection-templates/new", shell: "staff" },
+  { pattern: "/inspection-templates/:id/edit", shell: "staff" },
   { pattern: "/inspection-templates", shell: "staff" },
+  { pattern: "/completion-checklists/new", shell: "staff" },
+  { pattern: "/completion-checklists/:id/edit", shell: "staff" },
+  { pattern: "/completion-checklists", shell: "staff" },
   { pattern: "/my-feedback", shell: "staff" },
   { pattern: "/dashboard", shell: "staff" },
 ];
@@ -250,6 +313,8 @@ export const ALLOWED_PARENT_PREFIXES = [
   "/reports",
   "/feedback",
   "/asset-inventory",
+  "/block-management",
+  "/tenants",
   "/tenant",
   "/admin",
   "/work-orders",
@@ -262,17 +327,21 @@ export function isAllowedParentHref(href: string): boolean {
   );
 }
 
+export type BreadcrumbShell = "staff" | "tenant" | "admin";
+
 /**
  * Hierarchy fallback when NavContext trail is missing.
  * Uses resource meta for human labels where available.
+ * `shellOverride` resolves ambiguous roots (`/`, `/dashboard`) for tenants.
  */
 export function defaultHierarchy(
   pathname: string,
   meta: ResourceMeta = {},
+  shellOverride?: BreadcrumbShell,
 ): BreadcrumbItem[] {
   const path = pathname.split("?")[0] || "/";
   const matched = matchRoute(path);
-  const shell = matched?.shell ?? "staff";
+  const shell = shellOverride ?? matched?.shell ?? "staff";
   const rootLabel = shell === "admin" ? "Admin" : shell === "tenant" ? "Home" : "Workspace";
   const rootHref =
     shell === "admin"
@@ -348,7 +417,7 @@ function buildStaffHierarchy(
   if (params.inspectionId) {
     crumbs.push({ label: "Inspections", href: "/inspections" });
     const inspLabel = meta.inspectionLabel || "Inspection";
-    const nested = path.match(/\/(capture|review|report)$/);
+    const nested = path.match(/\/(capture|review|report|edit)$/);
     crumbs.push({
       label: inspLabel,
       href: nested ? `/inspections/${params.inspectionId}` : undefined,
@@ -413,9 +482,97 @@ function buildStaffHierarchy(
     return finalizeCurrent(crumbs);
   }
 
+  // Template / checklist form pages — no intermediate detail route
+  if (path === "/inspection-templates/new" || path.match(/^\/inspection-templates\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({ label: "Inspection templates", href: "/settings?tab=templates" });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+  if (path === "/completion-checklists/new" || path.match(/^\/completion-checklists\/[^/]+\/edit$/)) {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({
+      label: "Completion checklists",
+      href: "/settings?tab=completion-checklists",
+    });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+
+  // Form-only resources (list + new/edit, no /:id detail page)
+  const formOnlyEdit = path.match(
+    /^\/(compliance|contacts|team|asset-inventory|community-moderation)\/(?:new|[^/]+\/edit)$/,
+  );
+  if (formOnlyEdit) {
+    const resource = formOnlyEdit[1];
+    crumbs.push({
+      label: segmentLabel(resource),
+      href: `/${resource}`,
+    });
+    crumbs.push({
+      label: path.endsWith("/new") ? "New" : "Edit",
+      current: true,
+    });
+    return finalizeCurrent(crumbs);
+  }
+
+  // Block Management — dedicated trail so /finance is not mislabeled as Quotes
+  if (path === "/block-management" || path.startsWith("/block-management/")) {
+    const bmLabels: Record<string, string> = {
+      overview: "Portfolio overview",
+      mobilisation: "Mobilisation",
+      people: "People & stakeholders",
+      ppm: "PPM plans",
+      projects: "Major works & S20",
+      legal: "Lease & legal",
+      risk: "Insurance & risk",
+      documents: "Documents",
+      packs: "Client packs",
+      finance: "Service charge finance",
+      blocks: "Block",
+    };
+    crumbs.push({
+      label: "Block Management",
+      href: path === "/block-management" ? undefined : "/block-management",
+      current: path === "/block-management",
+    });
+    const rest = path.slice("/block-management".length).split("/").filter(Boolean);
+    rest.forEach((seg, i) => {
+      const isLast = i === rest.length - 1;
+      const href = "/block-management/" + rest.slice(0, i + 1).join("/");
+      const label = isResourceId(seg)
+        ? "Plan"
+        : bmLabels[seg] || segmentLabel(seg);
+      crumbs.push({
+        label,
+        href: isLast ? undefined : href,
+        current: isLast,
+      });
+    });
+    return finalizeCurrent(crumbs);
+  }
+
   // Generic path walk for static staff routes
   const parts = path.split("/").filter(Boolean);
   parts.forEach((seg, i) => {
+    const next = parts[i + 1];
+    const prev = parts[i - 1];
+    // Skip phantom "Details" crumb for /:resource/:id/edit when that resource
+    // has no real detail page (avoids Back/breadcrumb 404s).
+    if (
+      isResourceId(seg) &&
+      next === "edit" &&
+      prev &&
+      !RESOURCES_WITH_DETAIL_PAGE.has(prev)
+    ) {
+      return;
+    }
     const href = "/" + parts.slice(0, i + 1).join("/");
     const isLast = i === parts.length - 1;
     crumbs.push({
@@ -541,5 +698,8 @@ export function resourceKeyFromPath(pathname: string): string | null {
   if (p.comparisonId) return `comparison:${p.comparisonId}`;
   if (p.tenantId) return `tenant:${p.tenantId}`;
   if (p.feedbackId) return `feedback:${p.feedbackId}`;
+  // Form-only compliance routes — enable returnTo from property/block pages
+  if (matched.pattern === "/compliance/:id/edit" && p.id) return `compliance:${p.id}`;
+  if (matched.pattern === "/compliance/new") return "compliance:new";
   return null;
 }

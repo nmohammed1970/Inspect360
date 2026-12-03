@@ -327,6 +327,12 @@ export async function confirmLicenceVersion(input: {
     extraction.licence_status.value.trim()
       ? extraction.licence_status.value.trim()
       : null;
+  const normalizedLifecycle = (() => {
+    const raw = String(lifecycleFromExtraction || "").trim();
+    if (!raw) return "CURRENT";
+    if (/^verified$/i.test(raw) || /^current$/i.test(raw)) return "CURRENT";
+    return raw;
+  })();
 
   await db
     .update(hmoLicences)
@@ -341,11 +347,26 @@ export async function confirmLicenceVersion(input: {
         typeof extraction?.maximum_individuals?.value === "number"
           ? extraction.maximum_individuals.value
           : null,
-      lifecycleStatus: lifecycleFromExtraction || "UNDER_REVIEW",
+      lifecycleStatus: normalizedLifecycle,
       updatedAt: new Date(),
       updatedBy: input.userId,
     })
     .where(eq(hmoLicences.id, version.licenceId));
+
+  // Keep portfolio evidence status in sync with a confirmed licence on file.
+  const [licenceRow] = await db
+    .select({ propertyId: hmoLicences.propertyId })
+    .from(hmoLicences)
+    .where(eq(hmoLicences.id, version.licenceId))
+    .limit(1);
+  if (licenceRow?.propertyId) {
+    await updateLicenceEvidenceStatus({
+      organizationId: input.organizationId,
+      propertyId: licenceRow.propertyId,
+      userId: input.userId,
+      licenceEvidenceStatus: "ISSUED",
+    });
+  }
 
   await writeHmoAuditEvent({
     organizationId: input.organizationId,
@@ -791,18 +812,22 @@ export async function getOverview(organizationId: string, propertyId: string) {
         notes: inspections.notes,
       })
       .from(inspections)
-      .innerJoin(
+      .leftJoin(
         inspectionTemplates,
         and(
           eq(inspections.templateId, inspectionTemplates.id),
           eq(inspectionTemplates.organizationId, organizationId),
-          eq(inspectionTemplates.isHmoTemplate, true),
         ),
       )
       .where(
         and(
           eq(inspections.organizationId, organizationId),
           eq(inspections.propertyId, propertyId),
+          // Keep in sync with isHmoInspection() in shared/hmo/inspection.ts
+          or(
+            eq(inspections.type, "hmo"),
+            eq(inspectionTemplates.isHmoTemplate, true),
+          ),
         ),
       )
       .orderBy(desc(inspections.scheduledDate))
@@ -905,7 +930,7 @@ export async function getOverview(organizationId: string, propertyId: string) {
         insp.createdAt ||
         new Date().toISOString(),
       kind: "inspection",
-      title: insp.templateName || "HMO inspection",
+      title: insp.templateName || (insp.type === "hmo" ? "HMO" : "HMO inspection"),
       detail: insp.displayStatus,
       link: `/inspections/${insp.id}`,
     });
@@ -1686,10 +1711,21 @@ export async function listDashboardMetrics(organizationId: string) {
     return exp.getTime() <= in90.getTime();
   }).length;
 
-  // Enrich profile rows for dashboard table
+  // Enrich profile rows for dashboard table — prefer current/verified licences with expiry.
+  const licenceRank = (l: (typeof licences)[0]) => {
+    const status = String(l.lifecycleStatus || "").trim().toUpperCase();
+    if (status === "CURRENT" || status === "VERIFIED") return 4;
+    if (status === "RENEWAL_PENDING_EVIDENCE" || status === "EXPIRED_DOCUMENT") return 3;
+    if (status === "UNDER_REVIEW") return 2;
+    if (l.expiryDate) return 1;
+    return 0;
+  };
   const licenceByProperty = new Map<string, (typeof licences)[0]>();
   for (const l of licences) {
-    if (!licenceByProperty.has(l.propertyId)) licenceByProperty.set(l.propertyId, l);
+    const existing = licenceByProperty.get(l.propertyId);
+    if (!existing || licenceRank(l) > licenceRank(existing)) {
+      licenceByProperty.set(l.propertyId, l);
+    }
   }
 
   // Open maintenance alerts per property (same source as property HMO "Maintenance alerts")
@@ -1802,18 +1838,34 @@ export async function listDashboardMetrics(organizationId: string) {
           : null;
     }
 
-    const licenceEvidenceStatus = (p as any).licenceEvidenceStatus || "UNKNOWN";
+    const rawEvidenceStatus = (p as any).licenceEvidenceStatus || "UNKNOWN";
+    const lifecycle = String(lic?.lifecycleStatus || "").trim().toUpperCase();
+    const hasOnFileLicence = Boolean(
+      lic &&
+        (lifecycle === "CURRENT" ||
+          lifecycle === "VERIFIED" ||
+          lifecycle === "RENEWAL_PENDING_EVIDENCE" ||
+          lifecycle === "EXPIRED_DOCUMENT" ||
+          lic.expiryDate),
+    );
+    // Profile evidence enum can lag behind a confirmed licence — treat on-file licences as ISSUED.
+    const licenceEvidenceStatus =
+      hasOnFileLicence &&
+      (rawEvidenceStatus === "UNKNOWN" || rawEvidenceStatus === "REQUIRED_MISSING")
+        ? "ISSUED"
+        : rawEvidenceStatus;
     const hmoClassification = (property as any)?.hmoClassification || null;
     const occupancyMismatch =
       lic?.maxPersons != null &&
       occupantsNow != null &&
       Number(occupantsNow) > Number(lic.maxPersons);
     const licenceEvidenceMissing =
-      licenceEvidenceStatus === "REQUIRED_MISSING" ||
-      licenceEvidenceStatus === "UNKNOWN" ||
-      ((hmoClassification === "HMO" || hmoClassification === "UNSURE") &&
-        licenceEvidenceStatus !== "ISSUED" &&
-        licenceEvidenceStatus !== "NOT_REQUIRED");
+      !hasOnFileLicence &&
+      (licenceEvidenceStatus === "REQUIRED_MISSING" ||
+        licenceEvidenceStatus === "UNKNOWN" ||
+        ((hmoClassification === "HMO" || hmoClassification === "UNSURE") &&
+          licenceEvidenceStatus !== "ISSUED" &&
+          licenceEvidenceStatus !== "NOT_REQUIRED"));
     const missingSafetyDoc = false;
     const topPriority = String(topAlert?.priority || "").toLowerCase();
     const nextActionFromAlert = topAlert?.title
@@ -1903,15 +1955,23 @@ export async function listDashboardMetrics(organizationId: string) {
         propertyId: inspections.propertyId,
       })
       .from(inspections)
-      .innerJoin(
+      .leftJoin(
         inspectionTemplates,
         and(
           eq(inspections.templateId, inspectionTemplates.id),
           eq(inspectionTemplates.organizationId, organizationId),
-          eq(inspectionTemplates.isHmoTemplate, true),
         ),
       )
-      .where(eq(inspections.organizationId, organizationId));
+      .where(
+        and(
+          eq(inspections.organizationId, organizationId),
+          // Keep in sync with isHmoInspection() in shared/hmo/inspection.ts
+          or(
+            eq(inspections.type, "hmo"),
+            eq(inspectionTemplates.isHmoTemplate, true),
+          ),
+        ),
+      );
     const nowMs = Date.now();
     const in7 = nowMs + 7 * 24 * 60 * 60 * 1000;
     for (const insp of hmoInsp) {

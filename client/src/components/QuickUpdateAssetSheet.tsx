@@ -35,6 +35,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Search, Package, Camera, X } from "lucide-react";
+import { Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { formGrid2 } from "@/lib/responsive";
@@ -258,6 +259,19 @@ export function QuickUpdateAssetSheet({
           <SheetTitle>Quick Update Asset</SheetTitle>
           <SheetDescription>
             Update existing inventory during inspection
+            {selectedAssetId ? (
+              <>
+                .{" "}
+                <Link
+                  href={`/asset-inventory/${selectedAssetId}/edit`}
+                  onClick={() => onOpenChange(false)}
+                  className="text-primary underline-offset-2 hover:underline"
+                  data-testid="link-full-asset-edit-form"
+                >
+                  Open full form
+                </Link>
+              </>
+            ) : null}
           </SheetDescription>
         </SheetHeader>
 

@@ -43,7 +43,7 @@ import {
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
 import { pagePad } from "@/lib/responsive";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 import { Link, useLocation } from "wouter";
 import { ContextualLink } from "@/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
@@ -658,7 +658,7 @@ export default function Dashboard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="__all__">All Blocks</SelectItem>
-                    {blocks.map((block) => (
+                    {sortByName(blocks).map((block) => (
                       <SelectItem key={block.id} value={block.id}>
                         {block.name}
                       </SelectItem>
@@ -784,7 +784,7 @@ export default function Dashboard() {
                     </SelectTrigger>
                     <SelectContent>
                       <SelectItem value="__all__">All Blocks</SelectItem>
-                      {blocks.map((block) => (
+                      {sortByName(blocks).map((block) => (
                         <SelectItem key={block.id} value={block.id}>
                           {block.name}
                         </SelectItem>
@@ -980,7 +980,7 @@ export default function Dashboard() {
               className="h-full"
             />
           </Link>
-          <Link href="/maintenance?status=in_progress" className="min-w-0">
+          <Link href="/maintenance?tab=work-orders" className="min-w-0">
             <MetricSummaryCard
               testId="kpi-in-progress"
               value={stats?.kpis?.inProgressMaintenanceCount ?? 0}
@@ -1764,7 +1764,7 @@ export default function Dashboard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Blocks</SelectItem>
-                    {blocks.map((block: Block) => (
+                    {sortByName(blocks).map((block: Block) => (
                       <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>
                     ))}
                   </SelectContent>
@@ -1817,7 +1817,7 @@ export default function Dashboard() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Blocks</SelectItem>
-                    {blocks.map((block: Block) => (
+                    {sortByName(blocks).map((block: Block) => (
                       <SelectItem key={block.id} value={block.id}>{block.name}</SelectItem>
                     ))}
                   </SelectContent>

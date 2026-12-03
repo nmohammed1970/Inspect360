@@ -2,13 +2,13 @@ import { PreviewableImage } from "@/components/ImagePreview";
 import { useState, useRef, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
-import { useLocation, useSearch, useParams } from "wouter";
+import { Link, useLocation, useSearch, useParams } from "wouter";
 import { navigateWithContext } from "@/navigation";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Plus, Wrench, Upload, Sparkles, Loader2, X, Check, ChevronsUpDown, Pencil, Trash2, Clipboard, Calendar, User as UserIcon, AlertCircle, AlertTriangle, CheckCircle2, Clock, Building2, MoreVertical, ArrowRight, MessageSquare, Info } from "lucide-react";
+import { Plus, Wrench, Upload, Sparkles, Loader2, X, Check, ChevronsUpDown, Pencil, Trash2, Clipboard, Calendar, User as UserIcon, AlertCircle, AlertTriangle, CheckCircle2, Clock, Building2, MoreVertical, ArrowRight, MessageSquare, Info, Search } from "lucide-react";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -88,11 +88,12 @@ import type { MaintenanceRequest, Property, User } from "@shared/schema";
 import { z } from "zod";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
-import { extractFileUrlFromUploadResponse, cn } from "@/lib/utils";
+import { extractFileUrlFromUploadResponse, cn, sortByName } from "@/lib/utils";
 import { useModules } from "@/hooks/use-modules";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { WorkOrderCompleteDialog } from "@/components/WorkOrderCompleteDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
+import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { pagePad, dialogContentBase } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkedCasesPanel } from "@/components/communications/LinkedCasesPanel";
@@ -196,13 +197,22 @@ export default function Maintenance() {
   const params = useParams<{ id?: string }>();
   const maintenanceId = params?.id;
   const urlPropertyId = new URLSearchParams(searchParams).get("propertyId");
+  const urlBlockId = new URLSearchParams(searchParams).get("blockId");
+  const urlStatus = new URLSearchParams(searchParams).get("status");
   const shouldCreate = new URLSearchParams(searchParams).get("create");
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isAutoOpening, setIsAutoOpening] = useState(false);
   const [editingRequest, setEditingRequest] = useState<MaintenanceRequestWithDetails | null>(null);
-  const [selectedStatus, setSelectedStatus] = useState<string>("all");
+  const [selectedStatus, setSelectedStatus] = useState<string>(() =>
+    urlStatus === "open" || urlStatus === "in_progress" || urlStatus === "completed" || urlStatus === "closed"
+      ? urlStatus
+      : "all",
+  );
   const [filterProperty, setFilterProperty] = useState<string>(() => urlPropertyId || "all");
-  const [filterBlock, setFilterBlock] = useState<string>("all");
+  const [filterBlock, setFilterBlock] = useState<string>(() => urlBlockId || "all");
+  const [requestSearch, setRequestSearch] = useState("");
+  const [workOrderSearch, setWorkOrderSearch] = useState("");
+  const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>("all");
   const [requestPage, setRequestPage] = useState(1);
   const [workOrderPage, setWorkOrderPage] = useState(1);
   const [formBlockFilter, setFormBlockFilter] = useState<string>("all");
@@ -281,8 +291,11 @@ export default function Maintenance() {
 
   useEffect(() => {
     setRequestPage(1);
+  }, [selectedStatus, filterProperty, filterBlock, requestSearch]);
+
+  useEffect(() => {
     setWorkOrderPage(1);
-  }, [selectedStatus, filterProperty, filterBlock]);
+  }, [filterProperty, filterBlock, workOrderSearch, selectedWorkOrderStatus]);
 
   const { data: maintenancePage, isLoading, isFetching: requestsFetching } = useQuery<{
     items: MaintenanceRequestWithDetails[];
@@ -291,7 +304,15 @@ export default function Maintenance() {
     pageSize: number;
     counts: { all: number; open: number; in_progress: number; completed: number; closed: number };
   }>({
-    queryKey: ["/api/maintenance", "page", requestPage, selectedStatus, filterProperty, filterBlock],
+    queryKey: [
+      "/api/maintenance",
+      "page",
+      requestPage,
+      selectedStatus,
+      filterProperty,
+      filterBlock,
+      requestSearch,
+    ],
     enabled: isMaintenanceEnabled !== false,
     placeholderData: (previous) => previous,
     queryFn: async () => {
@@ -302,6 +323,7 @@ export default function Maintenance() {
       if (selectedStatus !== "all") params.set("status", selectedStatus);
       if (filterProperty !== "all") params.set("propertyId", filterProperty);
       if (filterBlock !== "all") params.set("blockId", filterBlock);
+      if (requestSearch.trim()) params.set("search", requestSearch.trim());
       const res = await fetch(`/api/maintenance?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load maintenance requests");
       return res.json();
@@ -837,63 +859,13 @@ export default function Maintenance() {
     }
   };
 
-  // Auto-open maintenance request when ID is in URL (must be after form initialization)
+  // Deep-link /maintenance/:id → dedicated edit page
   useEffect(() => {
-    // Only process if we have an ID, haven't processed it yet, have requests loaded, and dialog isn't already open
-    if (maintenanceId &&
-      maintenanceId !== processedMaintenanceIdRef.current &&
-      linkedRequestFetched &&
-      !editingRequest &&
-      !isCreateOpen) {
-      const request = linkedRequestMissing ? undefined : linkedRequest;
-      if (request) {
-        processedMaintenanceIdRef.current = maintenanceId;
-        // Use handleEdit logic to ensure consistency
-        setEditingRequest(request);
-        form.reset({
-          title: request.title,
-          description: request.description || "",
-          propertyId: request.propertyId || undefined,
-          blockId: request.blockId || undefined,
-          priority: request.priority as "low" | "medium" | "high",
-          reportedBy: request.reportedBy || "",
-          dueDate: request.dueDate ? (() => {
-            try {
-              // Parse the date and convert to ISO string format
-              const date = typeof request.dueDate === 'string' ? new Date(request.dueDate) : request.dueDate;
-              if (isNaN(date.getTime())) return undefined;
-              // Extract just the date part (YYYY-MM-DD) and add time to make it a valid ISO string for the form
-              const datePart = date.toISOString().split('T')[0];
-              return datePart ? `${datePart}T00:00:00.000Z` : undefined;
-            } catch {
-              return undefined;
-            }
-          })() : undefined,
-        });
-        setUploadedImages(request.photoUrls || []);
-        setAiSuggestions(request.aiSuggestedFixes || "");
-        setCurrentStep("form");
-        setIsCreateOpen(true);
-        setIsAutoOpening(true);
-        // Clear the ID from URL after opening
-        navigate("/maintenance", { replace: true });
-      } else {
-        // Request not found, show error and redirect
-        processedMaintenanceIdRef.current = maintenanceId; // Mark as processed to prevent retry
-        toast({
-          title: "Maintenance request not found",
-          description: "The requested maintenance request could not be found.",
-          variant: "destructive",
-        });
-        navigate("/maintenance", { replace: true });
-      }
-    }
-
-    // Reset processed ID when maintenanceId changes or becomes null
-    if (!maintenanceId && processedMaintenanceIdRef.current) {
-      processedMaintenanceIdRef.current = null;
-    }
-  }, [maintenanceId, linkedRequest, linkedRequestFetched, linkedRequestMissing, editingRequest, isCreateOpen, navigate, toast, form]);
+    if (!maintenanceId) return;
+    // Skip if this param is a reserved subpath segment handled by other routes
+    if (["work-orders", "feedback", "finance", "new"].includes(maintenanceId)) return;
+    navigate(`/maintenance/${maintenanceId}/edit`, { replace: true });
+  }, [maintenanceId, navigate]);
 
   // Deep-link: filter list to a property (e.g. from property card Maintenance action)
   useEffect(() => {
@@ -902,19 +874,31 @@ export default function Maintenance() {
     }
   }, [urlPropertyId]);
 
-  // Handle URL parameters for auto-opening dialog and pre-populating
+  // Deep-link: filter list to a block (Block Management / BlockDetail jobs)
   useEffect(() => {
-    if (urlPropertyId && shouldCreate === "true" && properties.length > 0) {
-      // Set flag to prevent form reset
-      setIsAutoOpening(true);
-      // Pre-populate property before opening dialog
-      form.setValue("propertyId", urlPropertyId);
-      // Auto-open dialog
-      setIsCreateOpen(true);
-      // Clear URL parameters after opening to keep URL clean
-      navigate("/maintenance", { replace: true });
+    if (urlBlockId) {
+      setFilterBlock(urlBlockId);
     }
-  }, [urlPropertyId, shouldCreate, properties, navigate]);
+  }, [urlBlockId]);
+
+  useEffect(() => {
+    if (
+      urlStatus === "open" ||
+      urlStatus === "in_progress" ||
+      urlStatus === "completed" ||
+      urlStatus === "closed"
+    ) {
+      setSelectedStatus(urlStatus);
+    }
+  }, [urlStatus]);
+
+  // Handle URL parameters for create → dedicated form page
+  useEffect(() => {
+    if (shouldCreate === "true") {
+      const q = urlPropertyId ? `?propertyId=${urlPropertyId}` : "";
+      navigate(`/maintenance/new${q}`, { replace: true });
+    }
+  }, [urlPropertyId, shouldCreate, navigate]);
 
   // Handle dialog state change
   const handleDialogChange = (open: boolean) => {
@@ -1015,8 +999,10 @@ export default function Maintenance() {
     }
   };
 
-  // Handle edit button click
+  // Handle edit button click → dedicated form page
   const handleEdit = (request: MaintenanceRequestWithDetails) => {
+    navigate(`/maintenance/${request.id}/edit`);
+    return;
     setEditingRequest(request);
     form.reset({
       title: request.title,
@@ -1119,6 +1105,63 @@ export default function Maintenance() {
         blockPropertyIds.includes(wo.maintenanceRequest.propertyId),
     );
   }
+  const workOrderSearchTerm = workOrderSearch.trim().toLowerCase();
+  if (workOrderSearchTerm) {
+    scopedWorkOrders = scopedWorkOrders.filter((wo) => {
+      const haystack = [
+        wo.maintenanceRequest?.title,
+        wo.maintenanceRequest?.description,
+        wo.property?.name,
+        wo.block?.name,
+        workOrderAssigneeLabel(wo),
+        wo.team?.name,
+        wo.status,
+      ]
+        .filter(Boolean)
+        .join(" ")
+        .toLowerCase();
+      return haystack.includes(workOrderSearchTerm);
+    });
+  }
+
+  const workOrderCounts = {
+    all: scopedWorkOrders.length,
+    pending_acceptance: 0,
+    assigned: 0,
+    in_progress: 0,
+    waiting_parts: 0,
+    completed: 0,
+    rejected: 0,
+  };
+  for (const wo of scopedWorkOrders) {
+    switch (wo.status) {
+      case "pending_acceptance":
+      case "assigned":
+      case "in_progress":
+      case "waiting_parts":
+      case "completed":
+      case "rejected":
+        workOrderCounts[wo.status] += 1;
+        break;
+      default:
+        break;
+    }
+  }
+
+  const workOrderStatusTabs = [
+    { id: "all", label: "All", count: workOrderCounts.all },
+    { id: "pending_acceptance", label: "Pending", count: workOrderCounts.pending_acceptance },
+    { id: "assigned", label: "Assigned", count: workOrderCounts.assigned },
+    { id: "in_progress", label: "In progress", count: workOrderCounts.in_progress },
+    { id: "waiting_parts", label: "Waiting parts", count: workOrderCounts.waiting_parts },
+    { id: "completed", label: "Completed", count: workOrderCounts.completed },
+    { id: "rejected", label: "Rejected", count: workOrderCounts.rejected },
+  ];
+
+  if (selectedWorkOrderStatus !== "all") {
+    scopedWorkOrders = scopedWorkOrders.filter((wo) => wo.status === selectedWorkOrderStatus);
+  }
+
   const pagedWorkOrders = scopedWorkOrders.slice(
     (workOrderPage - 1) * LIST_PAGE_SIZE,
     workOrderPage * LIST_PAGE_SIZE,
@@ -1157,13 +1200,17 @@ export default function Maintenance() {
             : "Manage requests, filters, and contractor work orders"
         }
         actions={
-          <Dialog open={isCreateOpen} onOpenChange={handleDialogChange}>
-          <DialogTrigger asChild>
+          <>
+          <Link href={`/maintenance/new${urlPropertyId ? `?propertyId=${urlPropertyId}` : ""}`}>
             <Button data-testid="button-create-request" className="w-full sm:w-auto shrink-0">
               <Plus className="w-3.5 h-3.5 md:w-4 md:h-4 mr-1.5" />
               <span className="hidden sm:inline">New Request</span>
               <span className="sm:hidden">New</span>
             </Button>
+          </Link>
+          <Dialog open={isCreateOpen} onOpenChange={handleDialogChange}>
+          <DialogTrigger asChild>
+            <span className="hidden" />
           </DialogTrigger>
           <DialogContent className={cn(dialogContentBase, "max-w-2xl")}>
             <DialogHeader>
@@ -1214,7 +1261,7 @@ export default function Maintenance() {
                                 </SelectTrigger>
                               </FormControl>
                               <SelectContent>
-                                {properties.map((property) => (
+                                {sortByName(properties).map((property) => (
                                   <SelectItem key={property.id} value={property.id}>{property.name}</SelectItem>
                                 ))}
                               </SelectContent>
@@ -1391,7 +1438,7 @@ export default function Maintenance() {
                           </FormControl>
                           <SelectContent>
                             <SelectItem value="none">None</SelectItem>
-                            {blocks.map((block) => (
+                            {sortByName(blocks).map((block) => (
                               <SelectItem key={block.id} value={block.id}>
                                 {block.name}
                               </SelectItem>
@@ -1673,6 +1720,7 @@ export default function Maintenance() {
             )}
           </DialogContent>
         </Dialog>
+          </>
         }
       />
 
@@ -1718,12 +1766,16 @@ export default function Maintenance() {
               />
               <FilterToolbar
                 end={
-                  (filterBlock !== "all" || filterProperty !== "all" || selectedStatus !== "all") ? (
+                  (filterBlock !== "all" ||
+                    filterProperty !== "all" ||
+                    selectedStatus !== "all" ||
+                    requestSearch.trim()) ? (
                     <ClearFiltersButton
                       onClick={() => {
                         setSelectedStatus("all");
                         setFilterBlock("all");
                         setFilterProperty("all");
+                        setRequestSearch("");
                       }}
                       data-testid="button-clear-filters"
                     />
@@ -1734,34 +1786,42 @@ export default function Maintenance() {
                   )
                 }
               >
-                          <Select value={filterBlock} onValueChange={setFilterBlock}>
-                  <SelectTrigger className="h-9 w-full sm:w-[11rem]" data-testid="select-filter-block">
-                              <SelectValue placeholder="All Blocks" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="all">All Blocks</SelectItem>
-                              {blocks.map((block) => (
-                                <SelectItem key={block.id} value={block.id}>
-                                  {block.name}
-                                </SelectItem>
-                              ))}
-                            </SelectContent>
-                          </Select>
-                          <Select value={filterProperty} onValueChange={setFilterProperty}>
-                  <SelectTrigger className="h-9 w-full sm:w-[11rem]" data-testid="select-filter-property">
-                              <SelectValue placeholder="All Properties" />
-                            </SelectTrigger>
-                            <SelectContent>
-                              <SelectItem value="all">All Properties</SelectItem>
-                              {properties
-                                .filter((p) => filterBlock === "all" || p.blockId === filterBlock)
-                                .map((property) => (
-                                  <SelectItem key={property.id} value={property.id}>
-                                    {property.name}
-                                  </SelectItem>
-                                ))}
-                            </SelectContent>
-                          </Select>
+                <div className="relative w-full sm:min-w-[14rem] sm:flex-1 sm:max-w-sm">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={requestSearch}
+                    onChange={(e) => setRequestSearch(e.target.value)}
+                    placeholder="Search requests..."
+                    className="h-9 pl-9"
+                    data-testid="input-search-requests"
+                  />
+                </div>
+                <BlockSelect
+                  blocks={blocks}
+                  value={filterBlock === "all" ? "" : filterBlock}
+                  allowNone
+                  noneValue=""
+                  noneLabel="All Blocks"
+                  placeholder="All Blocks"
+                  size="sm"
+                  className="w-full sm:w-[14rem]"
+                  onValueChange={(v) => setFilterBlock(v || "all")}
+                  data-testid="select-filter-block"
+                />
+                <PropertySelect
+                  properties={properties.filter(
+                    (p) => filterBlock === "all" || p.blockId === filterBlock,
+                  )}
+                  value={filterProperty === "all" ? "" : filterProperty}
+                  allowNone
+                  noneValue=""
+                  noneLabel="All Properties"
+                  placeholder="All Properties"
+                  size="sm"
+                  className="w-full sm:w-[14rem]"
+                  onValueChange={(v) => setFilterProperty(v || "all")}
+                  data-testid="select-filter-property"
+                />
               </FilterToolbar>
                         </div>
           )}
@@ -1786,9 +1846,11 @@ export default function Maintenance() {
                   <Wrench className="w-12 h-12 text-muted-foreground mb-4" />
                   <p className="text-lg font-semibold mb-2" data-testid="text-no-requests">No maintenance requests</p>
                   <p className="text-sm text-muted-foreground">
-                    {selectedStatus === "all"
-                      ? "Create your first maintenance request to get started"
-                      : `No ${selectedStatus.replace("-", " ")} requests found`}
+                    {requestSearch.trim()
+                      ? "No requests match your search"
+                      : selectedStatus === "all"
+                        ? "Create your first maintenance request to get started"
+                        : `No ${selectedStatus.replace("-", " ")} requests found`}
                   </p>
                 </CardContent>
               </Card>
@@ -2325,6 +2387,74 @@ export default function Maintenance() {
             </Card>
           ) : (
             <>
+              <div className="space-y-3">
+                <PillFilterTabs
+                  tabs={workOrderStatusTabs}
+                  value={selectedWorkOrderStatus}
+                  onChange={setSelectedWorkOrderStatus}
+                  testIdPrefix="button-work-order-filter"
+                />
+              <FilterToolbar
+                end={
+                  workOrderSearch.trim() ||
+                  filterBlock !== "all" ||
+                  filterProperty !== "all" ||
+                  selectedWorkOrderStatus !== "all" ? (
+                    <ClearFiltersButton
+                      onClick={() => {
+                        setWorkOrderSearch("");
+                        setFilterBlock("all");
+                        setFilterProperty("all");
+                        setSelectedWorkOrderStatus("all");
+                      }}
+                      data-testid="button-clear-work-order-filters"
+                    />
+                  ) : (
+                    <span className="text-xs text-muted-foreground tabular-nums">
+                      {scopedWorkOrders.length} shown
+                    </span>
+                  )
+                }
+              >
+                <div className="relative w-full sm:min-w-[14rem] sm:flex-1 sm:max-w-sm">
+                  <Search className="absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
+                  <Input
+                    value={workOrderSearch}
+                    onChange={(e) => setWorkOrderSearch(e.target.value)}
+                    placeholder="Search work orders..."
+                    className="h-9 pl-9"
+                    data-testid="input-search-work-orders"
+                  />
+                </div>
+                <BlockSelect
+                  blocks={blocks}
+                  value={filterBlock === "all" ? "" : filterBlock}
+                  allowNone
+                  noneValue=""
+                  noneLabel="All Blocks"
+                  placeholder="All Blocks"
+                  size="sm"
+                  className="w-full sm:w-[14rem]"
+                  onValueChange={(v) => setFilterBlock(v || "all")}
+                  data-testid="select-work-order-filter-block"
+                />
+                <PropertySelect
+                  properties={properties.filter(
+                    (p) => filterBlock === "all" || p.blockId === filterBlock,
+                  )}
+                  value={filterProperty === "all" ? "" : filterProperty}
+                  allowNone
+                  noneValue=""
+                  noneLabel="All Properties"
+                  placeholder="All Properties"
+                  size="sm"
+                  className="w-full sm:w-[14rem]"
+                  onValueChange={(v) => setFilterProperty(v || "all")}
+                  data-testid="select-work-order-filter-property"
+                />
+              </FilterToolbar>
+              </div>
+
               {/* Work Orders list */}
               <section className="space-y-3" aria-labelledby="maint-wo-list-heading">
                 <div className="flex items-center gap-2">
@@ -2345,12 +2475,18 @@ export default function Maintenance() {
                     <CardContent className="flex flex-col items-center justify-center py-12">
                       <UserIcon className="h-12 w-12 text-muted-foreground mb-4" />
                       <h3 className="text-lg font-semibold mb-2">
-                        {isAssigneeRole ? "No Work Orders Assigned" : "No work orders"}
+                        {workOrderSearch.trim() || selectedWorkOrderStatus !== "all"
+                          ? "No matching work orders"
+                          : isAssigneeRole
+                            ? "No Work Orders Assigned"
+                            : "No work orders"}
                       </h3>
                       <p className="text-muted-foreground text-center">
-                        {isAssigneeRole
-                          ? "You don't have any Work Orders assigned to you yet. New assignments will appear here."
-                          : "Create work orders from maintenance requests"}
+                        {workOrderSearch.trim() || selectedWorkOrderStatus !== "all"
+                          ? "Try a different search or clear filters"
+                          : isAssigneeRole
+                            ? "You don't have any Work Orders assigned to you yet. New assignments will appear here."
+                            : "Create work orders from maintenance requests"}
                       </p>
                     </CardContent>
                   </Card>

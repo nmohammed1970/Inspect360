@@ -4,7 +4,7 @@
  *    or: npm run test:billing:all
  */
 import { spawnSync } from "child_process";
-import { writeFileSync } from "fs";
+import { existsSync, writeFileSync } from "fs";
 import path from "path";
 import { fileURLToPath } from "url";
 
@@ -16,37 +16,37 @@ const suites = [
     id: "FIN-UNIT",
     name: "Financial math (photos, SMS, 10×, floor, proration, readonly, freeze)",
     phase: "A/C/E",
-    cmd: ["npx", "tsx", "shared/billingFinancialMath.test.ts"],
+    script: "shared/billingFinancialMath.test.ts",
   },
   {
     id: "CAT-UNIT",
     name: "Catalog validation core",
     phase: "A",
-    cmd: ["npx", "tsx", "server/billing/catalogValidation.test.ts"],
+    script: "server/billing/catalogValidation.test.ts",
   },
   {
     id: "CAT-BOUND",
     name: "Catalog validation boundaries + seed",
     phase: "A",
-    cmd: ["npx", "tsx", "server/billing/catalogValidation.boundaries.test.ts"],
+    script: "server/billing/catalogValidation.boundaries.test.ts",
   },
   {
     id: "WH-IDEM",
     name: "Webhook idempotency / duplicate / recovery",
     phase: "B",
-    cmd: ["npx", "tsx", "server/billing/webhookIdempotency.test.ts"],
+    script: "server/billing/webhookIdempotency.test.ts",
   },
   {
     id: "WF-GUARD",
     name: "Workflow guards (capture, evidence, authz, freeze)",
     phase: "C/E/F",
-    cmd: ["npx", "tsx", "server/billing/billingWorkflow.guards.test.ts"],
+    script: "server/billing/billingWorkflow.guards.test.ts",
   },
   {
     id: "ENT",
     name: "Entitlement + zero-credit capture",
     phase: "C",
-    cmd: ["npx", "tsx", "shared/entitlement.test.ts"],
+    script: "shared/entitlement.test.ts",
   },
 ];
 
@@ -54,7 +54,24 @@ const results = [];
 
 for (const suite of suites) {
   const started = Date.now();
-  const run = spawnSync(suite.cmd[0], suite.cmd.slice(1), {
+  const scriptPath = path.join(root, suite.script);
+  if (!existsSync(scriptPath)) {
+    const msg = `Missing test file: ${suite.script} (restore from git or add the suite — refusing silent skip)`;
+    results.push({
+      id: suite.id,
+      name: suite.name,
+      phase: suite.phase,
+      result: "failed",
+      ms: Date.now() - started,
+      exitCode: 127,
+      tail: msg,
+    });
+    console.log(`FAIL ${suite.id} (${suite.phase}) — ${suite.name}`);
+    console.log(msg);
+    continue;
+  }
+
+  const run = spawnSync("npx", ["tsx", suite.script], {
     cwd: root,
     encoding: "utf8",
     shell: true,

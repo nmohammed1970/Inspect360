@@ -72,5 +72,6 @@ export function useCompanyModules() {
     maintenanceEnabled: isEnabled("maintenance"),
     hmoComplianceEnabled: isEnabled("hmo_compliance"),
     communicationsEnabled: isEnabled("communications"),
+    blockManagementEnabled: isEnabled("block_management"),
   };
 }

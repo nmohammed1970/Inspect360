@@ -37,7 +37,7 @@ import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { useLocale } from "@/contexts/LocaleContext";
 import { pagePad, textBreak } from "@/lib/responsive";
-import { cn } from "@/lib/utils";
+import { cn, sortByName } from "@/lib/utils";
 import { PreviewableImage } from "@/components/ImagePreview";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { EmptyTableRow, SectionTable, reportTableClass } from "@/components/data-table";
@@ -455,7 +455,7 @@ export default function PropertyHistoryReport() {
               <SelectValue placeholder="Select a property" />
             </SelectTrigger>
             <SelectContent>
-              {properties.map((p) => (
+              {sortByName(properties).map((p) => (
                 <SelectItem key={p.id} value={p.id}>
                   {p.name}
                   {p.address ? ` — ${p.address}` : ""}

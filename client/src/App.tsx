@@ -54,13 +54,38 @@ import BlockDetail from "@/pages/BlockDetail";
 import BlockTenants from "@/pages/BlockTenants";
 import Settings from "@/pages/Settings";
 import AssetInventory from "@/pages/AssetInventory";
+import AssetInventoryFormPage from "@/pages/AssetInventoryFormPage";
+import PropertyFormPage from "@/pages/PropertyFormPage";
+import BlockFormPage from "@/pages/BlockFormPage";
+import BlockManagementOverview from "@/pages/block-management/BlockManagementOverview";
+import BlockManagementHub from "@/pages/block-management/BlockManagementHub";
+import MobilisationPage from "@/pages/block-management/MobilisationPage";
+import PeopleDirectoryPage from "@/pages/block-management/PeopleDirectoryPage";
+import PpmPage from "@/pages/block-management/PpmPage";
+import ProjectsPage from "@/pages/block-management/ProjectsPage";
+import LegalPage from "@/pages/block-management/LegalPage";
+import RiskPage from "@/pages/block-management/RiskPage";
+import DocumentsPage from "@/pages/block-management/DocumentsPage";
+import PacksPage from "@/pages/block-management/PacksPage";
+import FinancePage from "@/pages/block-management/FinancePage";
+import InspectionFormPage from "@/pages/InspectionFormPage";
+import ComparisonFormPage from "@/pages/ComparisonFormPage";
+import MaintenanceFormPage from "@/pages/MaintenanceFormPage";
+import ContactFormPage from "@/pages/ContactFormPage";
+import TeamMemberFormPage from "@/pages/TeamMemberFormPage";
+import TenantFormPage from "@/pages/TenantFormPage";
+import ComplianceFormPage from "@/pages/ComplianceFormPage";
+import CommunityDiscussionFormPage from "@/pages/CommunityDiscussionFormPage";
 import InspectionTemplates from "@/pages/InspectionTemplates";
+import TemplateFormPage from "@/pages/TemplateFormPage";
+import CompletionChecklistFormPage from "@/pages/CompletionChecklistFormPage";
 import InspectionCapture from "@/pages/InspectionCapture";
 import InspectionReview from "@/pages/InspectionReview";
 import InspectionReport from "@/pages/InspectionReport";
 import Contacts from "@/pages/Contacts";
 import PropertyTenants from "@/pages/PropertyTenants";
 import TenantDetail from "@/pages/TenantDetail";
+import TenantEditFormPage from "@/pages/TenantEditFormPage";
 import AdminLogin from "@/pages/AdminLogin";
 import AdminDashboard from "@/pages/AdminDashboard";
 import AdminCreditRequests from "@/pages/AdminCreditRequests";
@@ -782,6 +807,99 @@ function AppContent() {
                     <Route path="/settings" component={Settings} />
                   </>
                 )}
+                <Route path="/block-management/blocks/:id">
+                  {(params) => (
+                    <FieldRoleRedirect
+                      to={`/blocks/${(params as { id?: string })?.id || ""}${typeof window !== "undefined" ? window.location.search || "" : ""}`}
+                    />
+                  )}
+                </Route>
+                <Route path="/block-management/overview">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <BlockManagementOverview />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/mobilisation/:planId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MobilisationPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/mobilisation">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MobilisationPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/people">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PeopleDirectoryPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/ppm">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PpmPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/projects">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ProjectsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/legal">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <LegalPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/risk">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <RiskPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/documents">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <DocumentsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/packs">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <PacksPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/finance">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <FinancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <BlockManagementHub />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/blocks/new" component={BlockFormPage} />
+                <Route path="/blocks/:id/edit" component={BlockFormPage} />
                 <Route path="/blocks/:id/tenants">
                   {() => (
                     <CompanyModuleRoute module="tenancies">
@@ -791,10 +909,26 @@ function AppContent() {
                 </Route>
                 <Route path="/blocks/:id" component={BlockDetail} />
                 <Route path="/blocks" component={Blocks} />
+                <Route path="/properties/new" component={PropertyFormPage} />
+                <Route path="/properties/:id/edit" component={PropertyFormPage} />
+                <Route path="/properties/:propertyId/tenants/new">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <TenantFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/properties/:id/tenants">
                   {() => (
                     <CompanyModuleRoute module="tenancies">
                       <PropertyTenants />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/tenants/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <TenantEditFormPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -809,11 +943,27 @@ function AppContent() {
                 <Route path="/properties" component={Properties} />
                 <Route path="/credits" component={Credits} />
                 <Route path="/profile" component={Profile} />
-                <Route path="/inspections" component={Inspections} />
+                <Route path="/inspections/new" component={InspectionFormPage} />
+                <Route path="/inspections/:id/edit" component={InspectionFormPage} />
                 <Route path="/inspections/:id/capture" component={InspectionCapture} />
                 <Route path="/inspections/:id/review" component={InspectionReview} />
                 <Route path="/inspections/:id/report" component={InspectionReport} />
                 <Route path="/inspections/:id" component={InspectionDetail} />
+                <Route path="/inspections" component={Inspections} />
+                <Route path="/compliance/new">
+                  {() => (
+                    <CompanyModuleRoute module="compliance">
+                      <ComplianceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/compliance/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="compliance">
+                      <ComplianceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/compliance">
                   {() => (
                     <CompanyModuleRoute module="compliance">
@@ -885,6 +1035,20 @@ function AppContent() {
                   {() => (
                     <CompanyModuleRoute module="maintenance">
                       <MaintenanceFinance />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/maintenance/new">
+                  {() => (
+                    <CompanyModuleRoute module="maintenance">
+                      <MaintenanceFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/maintenance/:id/edit">
+                  {() => (
+                    <CompanyModuleRoute module="maintenance">
+                      <MaintenanceFormPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -972,22 +1136,40 @@ function AppContent() {
                 <Route path="/reports/portfolio" component={PortfolioReport} />
                 <Route path="/reports/property-history" component={PropertyHistoryReport} />
                 <Route path="/reports" component={Reports} />
+                <Route path="/comparisons/new" component={ComparisonFormPage} />
                 <Route path="/comparisons/:id" component={ComparisonReportDetail} />
                 <Route path="/comparisons" component={ComparisonReports} />
                 <Route path="/messages/:conversationId" component={MessagesPage} />
                 <Route path="/messages" component={MessagesPage} />
+                <Route path="/team/new" component={TeamMemberFormPage} />
+                <Route path="/team/:id/edit" component={TeamMemberFormPage} />
                 <Route path="/team" component={Team} />
+                <Route path="/contacts/new" component={ContactFormPage} />
+                <Route path="/contacts/:id/edit" component={ContactFormPage} />
                 <Route path="/contacts" component={Contacts} />
+                <Route path="/asset-inventory/new" component={AssetInventoryFormPage} />
+                <Route path="/asset-inventory/:id/edit" component={AssetInventoryFormPage} />
                 <Route path="/asset-inventory" component={AssetInventory} />
+                <Route path="/inspection-templates/new" component={TemplateFormPage} />
+                <Route path="/inspection-templates/:id/edit" component={TemplateFormPage} />
                 <Route path="/inspection-templates">
                   {(params) => <InspectionTemplates />}
                 </Route>
+                <Route path="/completion-checklists/new" component={CompletionChecklistFormPage} />
+                <Route path="/completion-checklists/:id/edit" component={CompletionChecklistFormPage} />
                 <Route path="/completion-checklists">
                   {() => <FieldRoleRedirect to="/settings?tab=completion-checklists" />}
                 </Route>
                 <Route path="/billing" component={Billing} />
                 <Route path="/pricing" component={Pricing} />
                 <Route path="/marketplace" component={Marketplace} />
+                <Route path="/community-moderation/new">
+                  {() => (
+                    <CompanyModuleRoute module="tenancies">
+                      <CommunityDiscussionFormPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
                 <Route path="/community-moderation">
                   {() => (
                     <CompanyModuleRoute module="tenancies">

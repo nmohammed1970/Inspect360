@@ -171,6 +171,7 @@ export default function InspectionReviewScreen() {
     const labels: Record<string, string> = {
       check_in: 'Check In',
       check_out: 'Check Out',
+      hmo: 'HMO',
       routine: 'Routine',
       maintenance: 'Maintenance',
       esg_sustainability_inspection: 'ESG Sustainability Inspection',

@@ -75,22 +75,33 @@ export function isLicenceExpired(p: PortfolioProfile, asOf = Date.now()): boolea
   return d != null && d < 0;
 }
 
+function normalizeLicenceStatus(status: string | null | undefined): string {
+  const raw = String(status || "").trim().toUpperCase();
+  if (raw === "VERIFIED" || raw === "CURRENT") return "CURRENT";
+  return raw;
+}
+
 export function isLicenceVerified(p: PortfolioProfile): boolean {
   const evidence = String(p.licenceEvidenceStatus || "").toUpperCase();
-  const status = String(p.licenceStatus || "").toUpperCase();
+  const status = normalizeLicenceStatus(p.licenceStatus);
   if (evidence === "ISSUED" || evidence === "NOT_REQUIRED") return true;
   if (status === "CURRENT" || status === "EXPIRED_DOCUMENT" || status === "RENEWAL_PENDING_EVIDENCE") {
     return true;
   }
-  return Boolean(p.expiryDate) && !p.licenceEvidenceMissing;
+  // Confirmed licence with an expiry date is on file even if evidence enum lagged as UNKNOWN.
+  if (p.expiryDate) return true;
+  return false;
 }
 
 export function needsVerify(p: PortfolioProfile): boolean {
-  if (p.licenceEvidenceMissing) return true;
   const evidence = String(p.licenceEvidenceStatus || "").toUpperCase();
-  const status = String(p.licenceStatus || "").toUpperCase();
-  if (evidence === "UNKNOWN" || evidence === "REQUIRED_MISSING") return true;
-  if (status === "UNDER_REVIEW" || status === "DRAFT") return true;
+  const status = normalizeLicenceStatus(p.licenceStatus);
+  // A verified / issued licence should not keep the row in "Data to verify" for evidence alone.
+  if (!isLicenceVerified(p)) {
+    if (p.licenceEvidenceMissing) return true;
+    if (evidence === "UNKNOWN" || evidence === "REQUIRED_MISSING") return true;
+    if (status === "UNDER_REVIEW" || status === "DRAFT") return true;
+  }
   if (!p.lastHmoInspectionDate && !p.lastAssessedAt) return true;
   if (p.maxPersons == null && (p.hmoClassification === "HMO" || p.hmoClassification === "UNSURE")) {
     return true;

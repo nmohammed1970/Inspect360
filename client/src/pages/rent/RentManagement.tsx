@@ -142,7 +142,12 @@ export default function RentManagement() {
   const properties = useMemo(() => {
     const map = new Map<string, string>();
     for (const a of accounts) map.set(a.propertyId, a.propertyName);
-    return [...map.entries()];
+    return [...map.entries()].sort((a, b) =>
+      (a[1] || "").localeCompare(b[1] || "", undefined, {
+        sensitivity: "base",
+        numeric: true,
+      }),
+    );
   }, [accounts]);
 
   const filteredAccounts = useMemo(() => {
@@ -366,7 +371,7 @@ export default function RentManagement() {
     <div className="p-6 space-y-5 max-w-[1800px] mx-auto">
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Rent management</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Rent Management</h1>
           <p className="text-sm text-muted-foreground">
             Track rental income, resolve arrears and reconcile payments across your portfolio.
           </p>

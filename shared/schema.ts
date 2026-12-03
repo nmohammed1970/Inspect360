@@ -32,7 +32,7 @@ export const sessions = pgTable(
 // Enums
 export const userRoleEnum = pgEnum("user_role", ["owner", "clerk", "compliance", "tenant", "contractor", "maintenance_admin"]);
 export const inspectionStatusEnum = pgEnum("inspection_status", ["scheduled", "in_progress", "completed", "reviewed"]);
-export const inspectionTypeEnum = pgEnum("inspection_type", ["check_in", "check_out", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]);
+export const inspectionTypeEnum = pgEnum("inspection_type", ["check_in", "check_out", "hmo", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]);
 export const complianceStatusEnum = pgEnum("compliance_status", ["current", "expiring_soon", "expired"]);
 export const maintenanceStatusEnum = pgEnum("maintenance_status", ["open", "in_progress", "completed", "closed"]);
 export const subscriptionStatusEnum = pgEnum("subscription_status", ["active", "inactive", "cancelled"]);
@@ -260,6 +260,13 @@ export const organizations = pgTable("organizations", {
   communicationsEnabled: boolean("communications_enabled").notNull().default(true),
   communicationsEmergencyGuidance: text("communications_emergency_guidance"),
   communicationsDefaultLanding: boolean("communications_default_landing").notNull().default(false),
+  /** Block Management V2 — opt-in portfolio / workspace (default OFF). */
+  blockManagementEnabled: boolean("block_management_enabled").notNull().default(false),
+  /** BM sub-surfaces (default OFF; require block_management). */
+  bmPpmEnabled: boolean("bm_ppm_enabled").notNull().default(false),
+  bmS20Enabled: boolean("bm_s20_enabled").notNull().default(false),
+  bmFinanceImportEnabled: boolean("bm_finance_import_enabled").notNull().default(false),
+  bmPortalsEnabled: boolean("bm_portals_enabled").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -432,6 +439,21 @@ export const blocks = pgTable("blocks", {
   address: text("address").notNull(),
   notes: text("notes"),
   imageUrl: text("image_url"), // Block cover / exterior photo
+  /** Assigned block manager (org user id). */
+  managerUserId: varchar("manager_user_id"),
+  /** e.g. residential, mixed_use, commercial. */
+  useType: varchar("use_type"),
+  /** e.g. active, mobilising, archived. */
+  status: varchar("status"),
+  storeys: integer("storeys"),
+  uprn: varchar("uprn"),
+  reference: varchar("reference"),
+  managementStart: timestamp("management_start"),
+  managementEnd: timestamp("management_end"),
+  dutyholderNotes: text("dutyholder_notes"),
+  emergencyContacts: jsonb("emergency_contacts").$type<
+    Array<{ name?: string; role?: string; phone?: string; email?: string }>
+  >(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -444,6 +466,40 @@ export const insertBlockSchema = createInsertSchema(blocks).omit({
 });
 export type Block = typeof blocks.$inferSelect;
 export type InsertBlock = z.infer<typeof insertBlockSchema>;
+
+/** API body for creating a block (optional metadata; dates coerced). */
+export const createBlockBodySchema = z.object({
+  name: z.string().min(1).max(255),
+  address: z.string().min(1),
+  notes: z.string().optional().nullable(),
+  imageUrl: z.string().optional().nullable(),
+  managerUserId: z.string().optional().nullable(),
+  useType: z.string().max(64).optional().nullable(),
+  status: z.string().max(64).optional().nullable(),
+  storeys: z.number().int().min(0).max(200).optional().nullable(),
+  uprn: z.string().max(64).optional().nullable(),
+  reference: z.string().max(128).optional().nullable(),
+  managementStart: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  managementEnd: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  dutyholderNotes: z.string().optional().nullable(),
+  emergencyContacts: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        phone: z.string().optional(),
+        email: z.string().optional(),
+      }),
+    )
+    .optional()
+    .nullable(),
+});
 
 // Properties (Buildings/Locations)
 // Properties can optionally belong to blocks for organizational hierarchy
@@ -1308,6 +1364,8 @@ export const complianceDocuments = pgTable("compliance_documents", {
   blockId: varchar("block_id"),
   documentType: varchar("document_type").notNull(), // e.g., "Fire Safety", "Insurance", "License"
   documentUrl: text("document_url").notNull(),
+  /** Date the document starts counting as active compliance evidence. */
+  validFrom: timestamp("valid_from"),
   expiryDate: timestamp("expiry_date"),
   status: complianceStatusEnum("status").notNull().default("current"),
   uploadedBy: varchar("uploaded_by").notNull(),
@@ -1321,6 +1379,7 @@ export const insertComplianceDocumentSchema = createInsertSchema(complianceDocum
   createdAt: true,
   updatedAt: true,
 }).extend({
+  validFrom: z.coerce.date().nullable().optional(),
   expiryDate: z.coerce.date().nullable().optional(),
 });
 export type ComplianceDocument = typeof complianceDocuments.$inferSelect;
@@ -1347,6 +1406,39 @@ export const insertComplianceDocumentTypeSchema = createInsertSchema(complianceD
 });
 export type ComplianceDocumentType = typeof complianceDocumentTypes.$inferSelect;
 export type InsertComplianceDocumentType = z.infer<typeof insertComplianceDocumentTypeSchema>;
+
+/** Per-property / per-block exceptions: absence of a row means the type is applicable. */
+export const complianceTypeApplicability = pgTable("compliance_type_applicability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  entityType: varchar("entity_type").notNull(), // "property" | "block"
+  entityId: varchar("entity_id").notNull(),
+  documentType: varchar("document_type").notNull(),
+  /** Stored as false for not-applicable exceptions only. */
+  applicable: boolean("applicable").notNull().default(false),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("compliance_type_applicability_org_entity_idx").on(
+    table.organizationId,
+    table.entityType,
+    table.entityId,
+  ),
+  uniqueIndex("compliance_type_applicability_unique_idx").on(
+    table.organizationId,
+    table.entityType,
+    table.entityId,
+    table.documentType,
+  ),
+]);
+
+export const insertComplianceTypeApplicabilitySchema = createInsertSchema(complianceTypeApplicability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type ComplianceTypeApplicability = typeof complianceTypeApplicability.$inferSelect;
+export type InsertComplianceTypeApplicability = z.infer<typeof insertComplianceTypeApplicabilitySchema>;
 
 // Maintenance Requests (Internal tracking)
 export const maintenanceRequests = pgTable("maintenance_requests", {
@@ -2187,6 +2279,10 @@ export const assetInventory = pgTable("asset_inventory", {
   organizationId: varchar("organization_id").notNull(),
   propertyId: varchar("property_id"),
   blockId: varchar("block_id"),
+  /** Optional link to block_locations (common areas / plant). */
+  locationId: varchar("location_id"),
+  /** Opaque staff QR token for asset scan (unique when set). */
+  qrToken: varchar("qr_token"),
   name: varchar("name").notNull(),
   category: varchar("category"), // e.g., "HVAC", "Appliances", "Furniture", "Plumbing", "Electrical"
   description: text("description"),
@@ -3011,7 +3107,7 @@ export const updateTemplateCategorySchema = z.object({
 // Inspection update schema
 export const updateInspectionSchema = z.object({
   status: z.enum(["scheduled", "in_progress", "completed", "reviewed"]).optional(),
-  type: z.enum(["check_in", "check_out", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]).optional(),
+  type: z.enum(["check_in", "check_out", "hmo", "routine", "maintenance", "esg_sustainability_inspection", "fire_hazard_assessment", "maintenance_inspection", "damage", "emergency", "safety_compliance", "compliance_regulatory", "pre_purchase", "specialized"]).optional(),
   scheduledDate: z.string().optional(),
   startedAt: z.string().datetime().optional(),
   completedDate: z.string().datetime().optional(),
@@ -3026,6 +3122,32 @@ export const updateBlockSchema = z.object({
   address: z.string().min(1).optional(),
   notes: z.string().optional().nullable(),
   imageUrl: z.string().optional().nullable(),
+  managerUserId: z.string().optional().nullable(),
+  useType: z.string().max(64).optional().nullable(),
+  status: z.string().max(64).optional().nullable(),
+  storeys: z.number().int().min(0).max(200).optional().nullable(),
+  uprn: z.string().max(64).optional().nullable(),
+  reference: z.string().max(128).optional().nullable(),
+  managementStart: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  managementEnd: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  dutyholderNotes: z.string().optional().nullable(),
+  emergencyContacts: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        phone: z.string().optional(),
+        email: z.string().optional(),
+      }),
+    )
+    .optional()
+    .nullable(),
 });
 
 // Subscription Plans

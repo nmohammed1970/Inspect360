@@ -289,96 +289,12 @@ export default function ComparisonReports() {
         title={<span data-testid="heading-comparison-reports">Comparison Reports</span>}
         description="AI-powered check-in vs check-out analysis with cost estimation and signatures"
         actions={
-        <Dialog open={isDialogOpen} onOpenChange={handleDialogOpenChange}>
-          <DialogTrigger asChild>
+          <Link href="/comparisons/new">
             <Button className="w-full sm:w-auto shrink-0" data-testid="button-generate-report">
               <Plus className="w-4 h-4 mr-2" />
               Generate Report
             </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-md max-h-[min(85vh,calc(100dvh-2rem))] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>Generate Comparison Report</DialogTitle>
-              <DialogDescription>
-                Compare check-in and check-out inspections to analyze damages and estimate costs. Costs 2 credits.
-              </DialogDescription>
-            </DialogHeader>
-            <div className="space-y-4">
-              <div>
-                <label className="text-sm font-medium mb-2 block">Property</label>
-                <Select value={selectedPropertyId} onValueChange={setSelectedPropertyId}>
-                  <SelectTrigger data-testid="select-property">
-                    <SelectValue placeholder="Select property" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    {properties.map((property) => (
-                      <SelectItem key={property.id} value={property.id}>
-                        {property.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {selectedPropertyId && (
-                <>
-                  <div>
-                    <label className="text-sm font-medium mb-2 block">Check-In Inspection</label>
-                    <Select value={selectedCheckInId} onValueChange={setSelectedCheckInId}>
-                      <SelectTrigger data-testid="select-check-in">
-                        <SelectValue placeholder="Select check-in inspection" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {checkInInspections.length === 0 ? (
-                          <div className="p-2 text-sm text-muted-foreground">
-                            No completed check-in inspections
-                          </div>
-                        ) : (
-                          checkInInspections.map((inspection) => (
-                            <SelectItem key={inspection.id} value={inspection.id}>
-                              {format(new Date(inspection.scheduledDate), "MMM d, yyyy")}
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <label className="text-sm font-medium mb-2 block">Check-Out Inspection</label>
-                    <Select value={selectedCheckOutId} onValueChange={setSelectedCheckOutId}>
-                      <SelectTrigger data-testid="select-check-out">
-                        <SelectValue placeholder="Select check-out inspection" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {checkOutInspections.length === 0 ? (
-                          <div className="p-2 text-sm text-muted-foreground">
-                            No completed check-out inspections
-                          </div>
-                        ) : (
-                          checkOutInspections.map((inspection) => (
-                            <SelectItem key={inspection.id} value={inspection.id}>
-                              {format(new Date(inspection.scheduledDate), "MMM d, yyyy")}
-                            </SelectItem>
-                          ))
-                        )}
-                      </SelectContent>
-                    </Select>
-                  </div>
-                </>
-              )}
-
-              <Button
-                className="w-full"
-                onClick={() => generateReportMutation.mutate()}
-                disabled={!selectedPropertyId || !selectedCheckInId || !selectedCheckOutId || generateReportMutation.isPending}
-                data-testid="button-confirm-generate"
-              >
-                {generateReportMutation.isPending ? "Generating..." : "Generate Report (2 credits)"}
-              </Button>
-            </div>
-          </DialogContent>
-        </Dialog>
+          </Link>
         }
       />
 

@@ -160,6 +160,9 @@ export async function enforceDisallowedCompanyModules(
   if (!access.communications?.allowed && (org as any).communicationsEnabled) {
     patch.communicationsEnabled = false;
   }
+  if (!access.block_management?.allowed && (org as any).blockManagementEnabled) {
+    patch.blockManagementEnabled = false;
+  }
   if (Object.keys(patch).length === 0) return false;
   await storage.updateOrganization(organizationId, patch as any);
   return true;

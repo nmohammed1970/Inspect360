@@ -5,6 +5,16 @@ export function cn(...inputs: ClassValue[]) {
   return twMerge(clsx(inputs))
 }
 
+/** Case-insensitive alphabetical sort by `.name` (numeric-aware). */
+export function sortByName<T extends { name?: string | null }>(items: T[]): T[] {
+  return [...items].sort((a, b) =>
+    (a.name || "").localeCompare(b.name || "", undefined, {
+      sensitivity: "base",
+      numeric: true,
+    }),
+  );
+}
+
 /**
  * Normalizes a URL to a relative path starting with /objects/
  * Handles both absolute URLs (http://...) and relative paths (/objects/...)

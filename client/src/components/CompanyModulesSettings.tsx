@@ -21,6 +21,64 @@ import type { Organization, User } from "@shared/schema";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { Lock } from "lucide-react";
 
+function BmSubFlagsPanel({ organization }: { organization: Organization }) {
+  const { toast } = useToast();
+  const [bmPpmEnabled, setBmPpmEnabled] = useState(organization.bmPpmEnabled === true);
+  const [bmS20Enabled, setBmS20Enabled] = useState(organization.bmS20Enabled === true);
+  const [bmFinanceImportEnabled, setBmFinanceImportEnabled] = useState(
+    organization.bmFinanceImportEnabled === true,
+  );
+  const [bmPortalsEnabled, setBmPortalsEnabled] = useState(organization.bmPortalsEnabled === true);
+
+  useEffect(() => {
+    setBmPpmEnabled(organization.bmPpmEnabled === true);
+    setBmS20Enabled(organization.bmS20Enabled === true);
+    setBmFinanceImportEnabled(organization.bmFinanceImportEnabled === true);
+    setBmPortalsEnabled(organization.bmPortalsEnabled === true);
+  }, [organization]);
+
+  const save = useMutation({
+    mutationFn: async () =>
+      apiRequest("PATCH", "/api/block-management/sub-flags", {
+        bmPpmEnabled,
+        bmS20Enabled,
+        bmFinanceImportEnabled,
+        bmPortalsEnabled,
+      }),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/organizations"] });
+      toast({ title: "Block Management sub-features saved" });
+    },
+    onError: (e: Error) =>
+      toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  return (
+    <div className="rounded-lg border p-4 space-y-3" data-testid="section-bm-sub-flags">
+      <p className="text-sm font-medium">Block Management sub-features (default off)</p>
+      <div className="flex items-center justify-between gap-3">
+        <Label>PPM engine</Label>
+        <Switch checked={bmPpmEnabled} onCheckedChange={setBmPpmEnabled} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <Label>Major works / S20</Label>
+        <Switch checked={bmS20Enabled} onCheckedChange={setBmS20Enabled} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <Label>Service-charge import</Label>
+        <Switch checked={bmFinanceImportEnabled} onCheckedChange={setBmFinanceImportEnabled} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <Label>Client pack portals</Label>
+        <Switch checked={bmPortalsEnabled} onCheckedChange={setBmPortalsEnabled} />
+      </div>
+      <Button size="sm" variant="outline" onClick={() => save.mutate()} disabled={save.isPending}>
+        Save sub-features
+      </Button>
+    </div>
+  );
+}
+
 type CompanyModulesSettingsProps = {
   /** Extra class on the toggles container */
   className?: string;
@@ -88,6 +146,7 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
   const [maintenanceEnabled, setMaintenanceEnabled] = useState(true);
   const [hmoComplianceEnabled, setHmoComplianceEnabled] = useState(false);
   const [communicationsEnabled, setCommunicationsEnabled] = useState(true);
+  const [blockManagementEnabled, setBlockManagementEnabled] = useState(false);
 
   const { data: user } = useQuery<User>({
     queryKey: ["/api/auth/user"],
@@ -107,6 +166,7 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
       setMaintenanceEnabled(false);
       setHmoComplianceEnabled(false);
       setCommunicationsEnabled(false);
+      setBlockManagementEnabled(false);
       return;
     }
     const blocked = (key: CompanyModuleKey) =>
@@ -122,6 +182,9 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
     );
     setCommunicationsEnabled(
       blocked("communications") ? false : organization.communicationsEnabled === true,
+    );
+    setBlockManagementEnabled(
+      blocked("block_management") ? false : organization.blockManagementEnabled === true,
     );
   }, [organization, lockedByAiPlan, companyModuleAccess]);
 
@@ -141,6 +204,7 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
           maintenanceEnabled,
           hmoComplianceEnabled,
           communicationsEnabled: tenanciesEnabled ? communicationsEnabled : false,
+          blockManagementEnabled,
         },
       );
       return response.json();
@@ -168,6 +232,7 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
   const maintenanceLock = lockFor("maintenance");
   const hmoLock = lockFor("hmo_compliance");
   const communicationsLock = lockFor("communications");
+  const blockManagementLock = lockFor("block_management");
 
   if (orgLoading) {
     return <div className="text-center py-8 text-muted-foreground text-sm">Loading...</div>;
@@ -323,6 +388,30 @@ export function CompanyModulesSettings({ className }: CompanyModulesSettingsProp
               testId="toggle-module-communications"
             />
           </div>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border rounded-lg min-w-0">
+            <div className="flex-1 min-w-0">
+              <Label className="text-base font-medium">
+                {COMPANY_MODULE_META.block_management.label}
+              </Label>
+              <p className="text-sm text-muted-foreground mt-1">
+                {COMPANY_MODULE_META.block_management.description}
+              </p>
+              {blockManagementLock.message && !lockedByAiPlan && (
+                <p className="text-xs text-muted-foreground mt-1">{blockManagementLock.message}</p>
+              )}
+            </div>
+            <LockedSwitch
+              checked={blockManagementEnabled}
+              locked={blockManagementLock.locked}
+              lockMessage={blockManagementLock.message}
+              disabled={modulesLoading}
+              onCheckedChange={setBlockManagementEnabled}
+              testId="toggle-module-block-management"
+            />
+          </div>
+          {blockManagementEnabled && !lockedByAiPlan && organization ? (
+            <BmSubFlagsPanel organization={organization} />
+          ) : null}
         </div>
         <Button
           variant="brand"

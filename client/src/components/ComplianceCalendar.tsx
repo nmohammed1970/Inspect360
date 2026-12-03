@@ -14,6 +14,7 @@ import {
 import { AlertCircle, CheckCircle2, Clock, Circle, CalendarPlus, X, Loader2, ChevronLeft, ChevronRight } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
+import { isHmoInspection } from "@shared/hmo";
 
 interface MonthData {
   month: string;
@@ -345,6 +346,7 @@ export default function ComplianceCalendar({ entityType, entityId }: ComplianceC
                 <SelectContent>
                   <SelectItem value="check_in">Check In</SelectItem>
                   <SelectItem value="check_out">Check Out</SelectItem>
+                  <SelectItem value="hmo">HMO</SelectItem>
                   <SelectItem value="routine">Routine</SelectItem>
                   <SelectItem value="maintenance">Maintenance</SelectItem>
                   <SelectItem value="esg_sustainability_inspection">ESG Sustainability Inspection</SelectItem>
@@ -430,7 +432,7 @@ export default function ComplianceCalendar({ entityType, entityId }: ComplianceC
 
             {/* Template Rows */}
             {report.templates
-              .filter((t) => !hmoOnly || t.isHmoTemplate)
+              .filter((t) => !hmoOnly || isHmoInspection({ isHmoTemplate: t.isHmoTemplate }))
               .map((template) => (
               <div 
                 key={template.templateId} 

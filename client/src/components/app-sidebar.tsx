@@ -18,6 +18,7 @@ import {
   MessageSquarePlus,
   Inbox,
   PoundSterling,
+  Landmark,
 } from "lucide-react";
 import {
   Sidebar,
@@ -54,6 +55,7 @@ export function AppSidebar() {
     tenanciesEnabled,
     communicationsEnabled,
     rentalsEnabled,
+    blockManagementEnabled,
   } = useCompanyModules();
 
   const { data: organization } = useQuery<Organization>({
@@ -115,6 +117,12 @@ export function AppSidebar() {
       roles: ["owner", "compliance"],
     },
     {
+      title: "Block Management",
+      url: "/block-management",
+      icon: Landmark,
+      roles: ["owner", "compliance"],
+    },
+    {
       title: "Properties",
       url: "/properties",
       icon: Building2,
@@ -139,7 +147,7 @@ export function AppSidebar() {
       roles: ["owner", "compliance"],
     },
     {
-      title: "HMO portfolio",
+      title: "HMO Portfolio",
       url: "/hmo",
       icon: Shield,
       roles: ["owner", "compliance", "clerk"],
@@ -199,7 +207,7 @@ export function AppSidebar() {
 
   const financeItems: MenuItem[] = [
     {
-      title: "Rent management",
+      title: "Rent Management",
       url: "/rent",
       icon: PoundSterling,
       roles: ["owner", "clerk"],
@@ -250,6 +258,7 @@ export function AppSidebar() {
       if (!item.roles.includes(user?.role || "")) return false;
       if (item.url === "/compliance" && !complianceEnabled) return false;
       if (item.url === "/hmo" && !hmoComplianceEnabled) return false;
+      if (item.url === "/block-management" && !blockManagementEnabled) return false;
       if (item.url === "/community-moderation" && !tenanciesEnabled) return false;
       if (
         !maintenanceEnabled &&

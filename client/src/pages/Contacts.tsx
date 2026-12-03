@@ -1,3 +1,4 @@
+import { Link } from "wouter";
 import { useEffect, useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -19,6 +20,7 @@ import { PhoneInput } from "@/components/PhoneInput";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
+import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { parsePhoneNumber, combinePhoneNumber, getPhoneCodeForCountry, normalizePhoneForStorage } from "@shared/phoneCountryCodes";
 import { useLocale } from "@/contexts/LocaleContext";
 import { cn } from "@/lib/utils";
@@ -365,323 +367,12 @@ export default function Contacts() {
         title="Contacts"
         description="Manage internal team members and external contacts"
         actions={
-          <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-            <DialogTrigger asChild>
-              <Button
-                onClick={() => {
-                  setEditingContact(null);
-                  setPhoneValue("");
-                }}
-                className="w-full sm:w-auto shrink-0"
-                data-testid="button-add-contact"
-              >
+          <Link href="/contacts/new">
+            <Button className="w-full sm:w-auto shrink-0" data-testid="button-add-contact">
                 <Plus className="w-4 h-4 mr-2" />
                 Add Contact
               </Button>
-            </DialogTrigger>
-            <DialogContent className={cn(dialogContentBase, "max-w-2xl")}>
-              <DialogHeader>
-                <DialogTitle>
-                  {editingContact ? "Edit Contact" : "Add New Contact"}
-                </DialogTitle>
-                <DialogDescription>
-                  {editingContact
-                    ? "Update contact information"
-                    : "Create a new contact entry"}
-                </DialogDescription>
-              </DialogHeader>
-
-              <form onSubmit={handleSubmit} className="space-y-4">
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="type" required>Contact Type</Label>
-                    <Select
-                      name="type"
-                      defaultValue={editingContact?.type || "other"}
-                      required
-                    >
-                      <SelectTrigger data-testid="select-contact-type">
-                        <SelectValue placeholder="Select type" />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="internal">Internal</SelectItem>
-                        <SelectItem value="contractor">Maintenance Contractor</SelectItem>
-                        <SelectItem value="lead">Lead</SelectItem>
-                        <SelectItem value="company">Company</SelectItem>
-                        <SelectItem value="partner">Partner</SelectItem>
-                        <SelectItem value="vendor">Vendor</SelectItem>
-                        <SelectItem value="tenant">Tenant</SelectItem>
-                        <SelectItem value="landlord">Landlord</SelectItem>
-                        <SelectItem value="other">Other</SelectItem>
-                      </SelectContent>
-                    </Select>
-                  </div>
-
-                  <div>
-                    <Label htmlFor="companyName">Company Name</Label>
-                    <Input
-                      id="companyName"
-                      name="companyName"
-                      defaultValue={editingContact?.companyName || ""}
-                      placeholder="Acme Corporation"
-                      data-testid="input-company-name"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                </div>
-
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="firstName" required>First Name</Label>
-                    <Input
-                      id="firstName"
-                      name="firstName"
-                      defaultValue={editingContact?.firstName || ""}
-                      required
-                      placeholder="John"
-                      data-testid="input-first-name"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="lastName" required>Last Name</Label>
-                    <Input
-                      id="lastName"
-                      name="lastName"
-                      defaultValue={editingContact?.lastName || ""}
-                      required
-                      placeholder="Doe"
-                      data-testid="input-last-name"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                </div>
-
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="email">Email</Label>
-                    <Input
-                      id="email"
-                      name="email"
-                      type="email"
-                      defaultValue={editingContact?.email || ""}
-                      placeholder="john@example.com"
-                      data-testid="input-email"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="jobTitle">Job Title</Label>
-                    <Input
-                      id="jobTitle"
-                      name="jobTitle"
-                      defaultValue={editingContact?.jobTitle || ""}
-                      placeholder="Property Manager"
-                      data-testid="input-job-title"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <PhoneInput
-                    id="phone"
-                    name="phone"
-                    value={phoneValue}
-                    onChange={(value) => setPhoneValue(value)}
-                    placeholder="Enter phone number"
-                    data-testid="input-phone"
-                  />
-                </div>
-
-                <div>
-                  <Label htmlFor="address">Address</Label>
-                  <AddressInput
-                    id="address"
-                    name="address"
-                    defaultValue={editingContact?.address || ""}
-                    placeholder="123 Main Street"
-                    data-testid="input-address"
-                  />
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
-                  <div>
-                    <Label htmlFor="city">City</Label>
-                    <Input
-                      id="city"
-                      name="city"
-                      defaultValue={editingContact?.city || ""}
-                      placeholder="New York"
-                      data-testid="input-city"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="state">State</Label>
-                    <Input
-                      id="state"
-                      name="state"
-                      defaultValue={editingContact?.state || ""}
-                      placeholder="NY"
-                      data-testid="input-state"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="postalCode">Postal Code / ZIP Code</Label>
-                    <Input
-                      id="postalCode"
-                      name="postalCode"
-                      defaultValue={editingContact?.postalCode || ""}
-                      placeholder="10001"
-                      data-testid="input-postal-code"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                </div>
-
-                <div className={formGrid2}>
-                  <div>
-                    <Label htmlFor="country">Country</Label>
-                    <Input
-                      id="country"
-                      name="country"
-                      defaultValue={editingContact?.country || ""}
-                      placeholder="United States"
-                      data-testid="input-country"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-
-                  <div>
-                    <Label htmlFor="website">Website</Label>
-                    <Input
-                      id="website"
-                      name="website"
-                      type="url"
-                      defaultValue={editingContact?.website || ""}
-                      placeholder="https://example.com"
-                      data-testid="input-website"
-                      onKeyDown={handleKeyDown}
-                    />
-                  </div>
-                </div>
-
-                <div>
-                  <Label htmlFor="notes">Notes</Label>
-                  <Textarea
-                    id="notes"
-                    name="notes"
-                    defaultValue={editingContact?.notes || ""}
-                    placeholder="Additional notes or information"
-                    data-testid="input-notes"
-                    rows={3}
-                    onKeyDown={handleKeyDown}
-                  />
-                </div>
-
-                <div className="space-y-2">
-                  <Label>Tags</Label>
-                  <div className="flex flex-wrap gap-2 mb-2">
-                    {selectedTags.map((tagId) => {
-                      const tag = allTags?.find(t => t.id === tagId);
-                      if (!tag) return null;
-                      return (
-                        <Badge
-                          key={tagId}
-                          variant="outline"
-                          className="gap-1"
-                          style={{ borderColor: tag.color || undefined }}
-                          data-testid={`badge-selected-tag-${tagId}`}
-                        >
-                          {tag.name}
-                          <X
-                            className="w-3 h-3 cursor-pointer hover:text-destructive"
-                            onClick={() => setSelectedTags(prev => prev.filter(id => id !== tagId))}
-                          />
-                        </Badge>
-                      );
-                    })}
-                  </div>
-                  <Select
-                    value=""
-                    onValueChange={(value) => {
-                      if (value && !selectedTags.includes(value)) {
-                        setSelectedTags(prev => [...prev, value]);
-                      }
-                    }}
-                  >
-                    <SelectTrigger data-testid="select-add-tag">
-                      <SelectValue placeholder="Add existing tag..." />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {allTags?.filter(tag => !selectedTags.includes(tag.id)).map((tag) => (
-                        <SelectItem key={tag.id} value={tag.id}>
-                          {tag.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
-                  
-                  <div className="flex gap-2 items-end pt-2">
-                    <div className="flex-1">
-                      <Label htmlFor="new-tag-name" className="text-sm text-muted-foreground">
-                        Or create new tag
-                      </Label>
-                      <Input
-                        id="new-tag-name"
-                        value={newTagName}
-                        onChange={(e) => setNewTagName(e.target.value)}
-                        placeholder="Enter new tag name..."
-                        onKeyDown={(e) => {
-                          if (e.key === "Enter") {
-                            e.preventDefault();
-                            handleCreateTag();
-                          }
-                        }}
-                        data-testid="input-new-tag-name"
-                      />
-                    </div>
-                    <Button
-                      type="button"
-                      onClick={handleCreateTag}
-                      disabled={createTagMutation.isPending || !newTagName.trim()}
-                      data-testid="button-create-tag"
-                    >
-                      <Plus className="w-4 h-4 mr-2" />
-                      Create Tag
-                    </Button>
-                  </div>
-                </div>
-
-                <DialogFooter className={cn(dialogFooterSticky)}>
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => {
-                      setDialogOpen(false);
-                      setEditingContact(null);
-                    }}
-                    data-testid="button-cancel"
-                  >
-                    Cancel
-                  </Button>
-                  <Button
-                    type="submit"
-                    disabled={createMutation.isPending || updateMutation.isPending}
-                    data-testid="button-submit-contact"
-                  >
-                    {editingContact ? "Update Contact" : "Create Contact"}
-                  </Button>
-                </DialogFooter>
-              </form>
-            </DialogContent>
-          </Dialog>
+          </Link>
         }
       />
 
@@ -730,44 +421,32 @@ export default function Contacts() {
             </SelectContent>
           </Select>
 
-          <Select 
-            value={filterBlock} 
+          <BlockSelect
+            blocks={blocks}
+            value={filterBlock === "all" ? "" : filterBlock}
+            allowNone
+            noneLabel="All Blocks"
+            placeholder="All Blocks"
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-0 sm:max-w-[14rem]"
             onValueChange={(value) => {
-              setFilterBlock(value);
-              // Reset property filter when block changes
-              if (value !== filterBlock) {
+              setFilterBlock(value || "all");
                 setFilterProperty("all");
-              }
             }}
-          >
-            <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-block">
-              <Building2 className="w-4 h-4 mr-2 text-muted-foreground" />
-              <SelectValue placeholder="All Blocks" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Blocks</SelectItem>
-              {blocks.map((block) => (
-                <SelectItem key={block.id} value={block.id}>
-                  {block.name}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+            data-testid="select-filter-block"
+          />
 
-          <Select value={filterProperty} onValueChange={setFilterProperty}>
-            <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-property">
-              <Home className="w-4 h-4 mr-2 text-muted-foreground" />
-              <SelectValue placeholder="All Properties" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All Properties</SelectItem>
-              {filteredProperties.map((property) => (
-                <SelectItem key={property.id} value={property.id}>
-                  {property.name || property.address}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
+          <PropertySelect
+            properties={filteredProperties}
+            value={filterProperty === "all" ? "" : filterProperty}
+            allowNone
+            noneLabel="All Properties"
+            placeholder="All Properties"
+            size="sm"
+            className="w-full sm:w-auto sm:min-w-0 sm:max-w-[14rem]"
+            onValueChange={(value) => setFilterProperty(value || "all")}
+            data-testid="select-filter-property"
+          />
 
           {(filterBlock !== "all" || filterProperty !== "all" || filterType !== "all" || filterTag !== "all") && (
             <ClearFiltersButton
@@ -851,44 +530,31 @@ export default function Contacts() {
 
                 <div className="space-y-2">
                   <Label className="text-sm font-medium">Block</Label>
-                  <Select 
-                    value={filterBlock} 
+                  <BlockSelect
+                    blocks={blocks}
+                    value={filterBlock === "all" ? "" : filterBlock}
+                    allowNone
+                    noneLabel="All Blocks"
+                    placeholder="All Blocks"
                     onValueChange={(value) => {
-                      setFilterBlock(value);
-                      if (value !== filterBlock) {
+                      setFilterBlock(value || "all");
                         setFilterProperty("all");
-                      }
                     }}
-                  >
-                    <SelectTrigger data-testid="select-filter-block-mobile">
-                      <SelectValue placeholder="All Blocks" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Blocks</SelectItem>
-                      {blocks.map((block) => (
-                        <SelectItem key={block.id} value={block.id}>
-                          {block.name}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                    data-testid="select-filter-block-mobile"
+                  />
                 </div>
 
                 <div className="space-y-2">
                   <Label className="text-sm font-medium">Property</Label>
-                  <Select value={filterProperty} onValueChange={setFilterProperty}>
-                    <SelectTrigger data-testid="select-filter-property-mobile">
-                      <SelectValue placeholder="All Properties" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      <SelectItem value="all">All Properties</SelectItem>
-                      {filteredProperties.map((property) => (
-                        <SelectItem key={property.id} value={property.id}>
-                          {property.name || property.address}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <PropertySelect
+                    properties={filteredProperties}
+                    value={filterProperty === "all" ? "" : filterProperty}
+                    allowNone
+                    noneLabel="All Properties"
+                    placeholder="All Properties"
+                    onValueChange={(value) => setFilterProperty(value || "all")}
+                    data-testid="select-filter-property-mobile"
+                  />
                 </div>
 
                 {(filterType !== "all" || filterTag !== "all" || filterBlock !== "all" || filterProperty !== "all") && (
@@ -921,10 +587,12 @@ export default function Contacts() {
                   : "Get started by adding your first contact"}
               </p>
               {!searchTerm && filterType === "all" && filterBlock === "all" && filterProperty === "all" && (
-                <Button onClick={() => setDialogOpen(true)} data-testid="button-add-first-contact">
+                <Link href="/contacts/new">
+                  <Button data-testid="button-add-first-contact">
                   <Plus className="w-4 h-4 mr-2" />
                   Add Your First Contact
                 </Button>
+                </Link>
               )}
             </CardContent>
           </Card>
@@ -956,25 +624,16 @@ export default function Contacts() {
                     </div>
 
                     <div className="flex gap-1 shrink-0">
+                      <Link href={`/contacts/${contact.id}/edit`}>
                       <Button
                         size="icon"
                         variant="ghost"
                         className="h-8 w-8 md:h-10 md:w-10"
-                        onClick={() => {
-                          setEditingContact(contact);
-                          setSelectedTags(contact.tags?.map(t => t.id) || []);
-                          // Combine country code and phone for PhoneInput
-                          const combinedPhone = combinePhoneNumber(
-                            contact.countryCode || defaultPhoneCode,
-                            contact.phone || ""
-                          );
-                          setPhoneValue(combinedPhone);
-                          setDialogOpen(true);
-                        }}
                         data-testid={`button-edit-${contact.id}`}
                       >
                         <Edit className="w-3 h-3 md:w-4 md:h-4" />
                       </Button>
+                      </Link>
                       <Button
                         size="icon"
                         variant="ghost"

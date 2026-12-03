@@ -35,6 +35,9 @@ import {
 import type { AiProposedRoom } from "@shared/propertyRooms";
 import { cn } from "@/lib/utils";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
+import { FormPageLayout } from "@/components/FormPageLayout";
+import { BlockSelect } from "@/components/SearchableSelect";
+import { Building2 } from "lucide-react";
 
 const PROPERTY_TYPE_NONE = "__property_type_none__";
 
@@ -94,6 +97,9 @@ export type PropertyFormDialogProps = {
   /** Prefill block (and address) when creating. */
   defaultBlockId?: string | null;
   onSuccess?: (propertyId?: string) => void;
+  /** Use dedicated page chrome instead of a Dialog (modal-to-page redesign). */
+  presentation?: "dialog" | "page";
+  backHref?: string;
 };
 
 export function PropertyFormDialog({
@@ -102,6 +108,8 @@ export function PropertyFormDialog({
   property = null,
   defaultBlockId = null,
   onSuccess,
+  presentation = "dialog",
+  backHref = "/properties",
 }: PropertyFormDialogProps) {
   const { toast } = useToast();
   const { hmoComplianceEnabled } = useCompanyModules();
@@ -118,9 +126,11 @@ export function PropertyFormDialog({
   const [aiProposedRooms, setAiProposedRooms] = useState<AiProposedRoom[] | null>(null);
   const [isHydrating, setIsHydrating] = useState(false);
 
+  const isActive = presentation === "page" || open;
+
   const { data: blocks = [] } = useQuery<any[]>({
     queryKey: ["/api/blocks"],
-    enabled: open,
+    enabled: isActive,
   });
 
   const resetForm = () => {
@@ -273,7 +283,7 @@ export function PropertyFormDialog({
   });
 
   useEffect(() => {
-    if (!open) return;
+    if (!isActive) return;
 
     let cancelled = false;
 
@@ -377,18 +387,18 @@ export function PropertyFormDialog({
     return () => {
       cancelled = true;
     };
-    // Re-hydrate when dialog opens or target property changes
+    // Re-hydrate when dialog/page opens or target property changes
     // eslint-disable-next-line react-hooks/exhaustive-deps -- blocks used only for create prefill; avoid reset loops
-  }, [open, property?.id, defaultBlockId]);
+  }, [isActive, property?.id, defaultBlockId]);
 
   useEffect(() => {
-    if (!open || editingProperty || !defaultBlockId || address) return;
+    if (!isActive || editingProperty || !defaultBlockId || address) return;
     const selected = blocks.find((b: any) => b.id === defaultBlockId);
     if (selected?.address) {
       setAddress(selected.address);
       setBlockId(defaultBlockId);
     }
-  }, [open, editingProperty, defaultBlockId, blocks, address]);
+  }, [isActive, editingProperty, defaultBlockId, blocks, address]);
 
   const handleClose = (nextOpen: boolean) => {
     onOpenChange(nextOpen);
@@ -450,26 +460,14 @@ export function PropertyFormDialog({
 
   const isPending = createProperty.isPending || updateProperty.isPending || isHydrating;
 
-  return (
-    <Dialog open={open} onOpenChange={handleClose}>
-      <DialogContent
-        className={cn(
-          "!flex !flex-col !overflow-hidden w-[min(96vw,72rem)] max-w-[min(96vw,72rem)]",
-          "max-h-[min(96vh,calc(100dvh-1rem))] gap-0 p-0",
-        )}
-      >
-        <DialogHeader className="shrink-0 px-6 pt-6 pb-4 border-b">
-          <DialogTitle className="text-xl">
-            {editingProperty ? "Edit Property" : "Create New Property"}
-          </DialogTitle>
-          <p className="text-sm text-muted-foreground font-normal">
-            Basics, floor plan, rooms with dimensions, and tags
-          </p>
-        </DialogHeader>
+  const formBody = (
         <form
           id="property-form"
           onSubmit={handleSubmit}
-          className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5 space-y-8"
+          className={cn(
+            "space-y-8",
+            presentation === "dialog" && "flex-1 min-h-0 overflow-y-auto overscroll-contain px-6 py-5",
+          )}
         >
           <section className="space-y-4">
             <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
@@ -492,30 +490,24 @@ export function PropertyFormDialog({
               </div>
               <div>
                 <Label htmlFor="block">Block (Optional)</Label>
-                <Select
-                  value={blockId}
+                <BlockSelect
+                  blocks={blocks}
+                  value={blockId === "none" ? "" : blockId}
+                  allowNone
+                  noneLabel="No Block"
+                  placeholder="Select a block"
+                  triggerClassName="h-11"
                   onValueChange={(value) => {
-                    setBlockId(value);
-                    if (value && value !== "none") {
+                    setBlockId(value || "none");
+                    if (value) {
                       const selected = blocks.find((b: any) => b.id === value);
                       if (selected?.address) {
                         setAddress(selected.address);
                       }
                     }
                   }}
-                >
-                  <SelectTrigger data-testid="select-block" className="h-11">
-                    <SelectValue placeholder="Select a block" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="none">No Block</SelectItem>
-                    {blocks.map((block: any) => (
-                      <SelectItem key={block.id} value={block.id}>
-                        {block.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
+                  data-testid="select-block"
+                />
                 <p className="text-sm text-muted-foreground mt-1">
                   Selecting a block fills the address.
                 </p>
@@ -633,31 +625,70 @@ export function PropertyFormDialog({
             />
           </section>
         </form>
+  );
+
+  const actionButtons = (
+    <>
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => handleClose(false)}
+        disabled={isPending}
+      >
+        Cancel
+      </Button>
+      <Button
+        type="submit"
+        form="property-form"
+        variant="brand"
+        className="sm:min-w-[10rem]"
+        disabled={isPending}
+        data-testid="button-submit-property"
+      >
+        {editingProperty
+          ? updateProperty.isPending
+            ? "Updating..."
+            : "Update Property"
+          : createProperty.isPending
+            ? "Creating..."
+            : "Create Property"}
+      </Button>
+    </>
+  );
+
+  if (presentation === "page") {
+    return (
+      <FormPageLayout
+        icon={Building2}
+        title={editingProperty ? "Edit Property" : "Create New Property"}
+        description="Basics, floor plan, rooms with dimensions, and tags"
+        backHref={backHref}
+        actions={actionButtons}
+      >
+        {formBody}
+      </FormPageLayout>
+    );
+  }
+
+  return (
+    <Dialog open={open} onOpenChange={handleClose}>
+      <DialogContent
+        className={cn(
+          "!flex !flex-col !overflow-hidden w-[min(96vw,72rem)] max-w-[min(96vw,72rem)]",
+          "max-h-[min(96vh,calc(100dvh-1rem))] gap-0 p-0",
+        )}
+      >
+        <DialogHeader className="shrink-0 px-6 pt-6 pb-4 border-b">
+          <DialogTitle className="text-xl">
+            {editingProperty ? "Edit Property" : "Create New Property"}
+          </DialogTitle>
+          <p className="text-sm text-muted-foreground font-normal">
+            Basics, floor plan, rooms with dimensions, and tags
+          </p>
+        </DialogHeader>
+        {formBody}
         <div className="shrink-0 border-t px-6 py-4 flex flex-col-reverse sm:flex-row gap-2 sm:justify-end bg-background">
-          <Button
-            type="button"
-            variant="outline"
-            onClick={() => handleClose(false)}
-            disabled={isPending}
-          >
-            Cancel
-          </Button>
-          <Button
-            type="submit"
-            form="property-form"
-            variant="brand"
-            className="sm:min-w-[10rem]"
-            disabled={isPending}
-            data-testid="button-submit-property"
-          >
-            {editingProperty
-              ? updateProperty.isPending
-                ? "Updating..."
-                : "Update Property"
-              : createProperty.isPending
-                ? "Creating..."
-                : "Create Property"}
-          </Button>
+          {actionButtons}
         </div>
       </DialogContent>
     </Dialog>

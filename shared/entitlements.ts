@@ -13,6 +13,7 @@ export const MS_PER_DAY = 24 * 60 * 60 * 1000;
 export const LOCKED_API_PREFIXES = [
   "/api/properties",
   "/api/blocks",
+  "/api/block-management",
   "/api/inspections",
   "/api/comparison-reports",
   "/api/comparisons",
@@ -39,6 +40,7 @@ export const LOCKED_API_PREFIXES = [
 export const LOCKED_APP_PATHS = [
   "/properties",
   "/blocks",
+  "/block-management",
   "/inspections",
   "/comparisons",
   "/maintenance",

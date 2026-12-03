@@ -365,6 +365,7 @@ type PropertyMaintenanceLog = {
   status: string;
   createdAt: string;
   category?: string;
+  source?: string;
   description?: string;
   reportedByName?: string;
   assignedToName?: string;
@@ -849,27 +850,35 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
   const inspections = data?.hmoInspections || [];
   const hmoInspectionIds = new Set(inspections.map((i) => i.id));
   const hasHmoInspection = inspections.length > 0;
-  // Unresolved issues raised from HMO inspections (maintenance linked to those inspections)
-  const inspectionFindings = openMaintenance.filter(
-    (m) => m.inspectionId && hmoInspectionIds.has(String(m.inspectionId)),
-  );
+  // HMO issues: assessment hmo_finding source OR maintenance linked to an HMO inspection
+  const isHmoFindingAlert = (m: PropertyMaintenanceLog) => {
+    const source = String(m.source || m.category || "").toLowerCase();
+    return (
+      source === "hmo_finding" ||
+      (!!m.inspectionId && hmoInspectionIds.has(String(m.inspectionId)))
+    );
+  };
+  const inspectionFindings = openMaintenance.filter(isHmoFindingAlert);
+  // Maintenance alerts never include HMO findings
+  const generalMaintenanceAlerts = openMaintenance.filter((m) => !isHmoFindingAlert(m));
   const urgentFindings = inspectionFindings.filter(
     (m) => priorityTone(m.priority) === "urgent",
   ).length;
   const mediumFindings = inspectionFindings.filter(
     (m) => priorityTone(m.priority) === "medium",
   ).length;
-  const lastCompleted = inspections.find(
-    (i) => i.displayStatus === "Completed" || i.status === "completed" || i.status === "reviewed",
-  );
-  const nextScheduled = inspections.find(
-    (i) =>
-      i.displayStatus === "Scheduled" ||
-      i.displayStatus === "Missed / Overdue" ||
-      i.status === "scheduled",
-  );
+  const isCompletedInspection = (i: (typeof inspections)[number]) =>
+    i.displayStatus === "Completed" ||
+    i.status === "completed" ||
+    i.status === "reviewed";
+  const lastCompleted = inspections.find(isCompletedInspection);
+  // Any non-completed HMO inspection counts as active/next (includes in_progress)
+  const nextScheduled = inspections.find((i) => !isCompletedInspection(i));
   const lastInspectionDate = lastCompleted?.completedDate || lastCompleted?.scheduledDate || null;
   const nextInspectionDate = nextScheduled?.scheduledDate || null;
+  const activeIsInProgress =
+    !!nextScheduled &&
+    (nextScheduled.status === "in_progress" || nextScheduled.displayStatus === "In progress");
 
   const occupancyWithinLimit =
     occupantsNow != null &&
@@ -918,14 +927,6 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
         nextStep: "Next step: schedule an HMO inspection for this property",
       };
     }
-    if (inspectionFindings.length > 0) {
-      return {
-        title: `${inspectionFindings.length} HMO inspection ${
-          inspectionFindings.length === 1 ? "finding needs" : "findings need"
-        } attention.`,
-        nextStep: "Next step: review findings and update maintenance",
-      };
-    }
     return null;
   })();
 
@@ -940,9 +941,11 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
 
   const lastInspectionHeadline = lastInspectionDate
     ? formatShortDate(lastInspectionDate)
-    : nextInspectionDate
-      ? "Scheduled"
-      : "Not scheduled";
+    : activeIsInProgress
+      ? "In progress"
+      : nextInspectionDate
+        ? "Scheduled"
+        : "Not scheduled";
 
   const findingsHeadline = !hasHmoInspection
     ? "Not assessed"
@@ -976,9 +979,13 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
   } else if (nextScheduled) {
     activityItems.push({
       id: `insp-next-${nextScheduled.id}`,
-      title: "HMO inspection scheduled",
-      meta: formatShortDate(nextInspectionDate),
-      tone: "neutral",
+      title: activeIsInProgress
+        ? "HMO inspection in progress"
+        : nextScheduled.displayStatus === "Missed / Overdue"
+          ? "HMO inspection overdue"
+          : "HMO inspection scheduled",
+      meta: formatShortDate(nextInspectionDate) || nextScheduled.displayStatus || "Open",
+      tone: nextScheduled.displayStatus === "Missed / Overdue" ? "warn" : "neutral",
     });
   } else if (primaryLicence) {
     activityItems.push({
@@ -1024,7 +1031,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             Manage licence
           </Button>
           <Button variant="brand" type="button" asChild>
-            <Link href={`/inspections?propertyId=${propertyId}&create=true`}>
+            <Link href={`/inspections/new?propertyId=${propertyId}&type=hmo`}>
               + Schedule HMO inspection
             </Link>
           </Button>
@@ -1098,22 +1105,27 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             {lastInspectionHeadline}
           </p>
           <p className="text-sm font-normal text-[#5B6470]">
-            {nextInspectionDate
-              ? `Next due ${formatShortDate(nextInspectionDate)}`
-              : lastInspectionDate
-                ? "No next date scheduled"
-                : "Schedule to start assessment"}
+            {activeIsInProgress && nextInspectionDate
+              ? `In progress · ${formatShortDate(nextInspectionDate)}`
+              : nextInspectionDate
+                ? `Next due ${formatShortDate(nextInspectionDate)}`
+                : lastInspectionDate
+                  ? "No next date scheduled"
+                  : "Schedule to start assessment"}
             {" · "}
-            {lastCompleted ? (
-              <Link href={`/inspections/${lastCompleted.id}`} className="text-teal-700 hover:underline">
+            {lastCompleted || nextScheduled ? (
+              <Link
+                href={`/inspections/${(lastCompleted || nextScheduled)!.id}`}
+                className="text-teal-700 hover:underline"
+              >
                 View
               </Link>
             ) : (
               <Link
-                href={`/properties/${propertyId}?tab=inspection-schedule`}
+                href={`/inspections/new?propertyId=${propertyId}&type=hmo`}
                 className="text-teal-700 hover:underline"
               >
-                View
+                Schedule
               </Link>
             )}
           </p>
@@ -1172,7 +1184,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                   </Badge>
                 </div>
                 <p className="text-sm font-normal text-[#5B6470]">
-                  Only unresolved findings from HMO inspections are shown here
+                  Only unresolved HMO findings are shown here
                 </p>
               </div>
             </div>
@@ -1187,16 +1199,10 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                     No HMO inspection findings available
                   </p>
                   <p className="text-sm font-normal text-[#5B6470] leading-relaxed">
-                    {hasHmoInspection
-                      ? "No unresolved findings from HMO inspections yet. New issues raised during an HMO inspection will appear here."
-                      : "No HMO inspection has been linked to this property. Schedule one to start capturing issues here automatically."}
+                    No unresolved HMO findings yet. Issues from HMO assessments and inspections
+                    will appear here.
                   </p>
                 </div>
-                <Button className="mt-1 bg-teal-600 hover:bg-teal-700" asChild>
-                  <Link href={`/inspections?propertyId=${propertyId}&create=true`}>
-                    Schedule HMO inspection
-                  </Link>
-                </Button>
               </div>
             ) : (
               <div className="divide-y">
@@ -1231,10 +1237,14 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                                       linkedInsp.scheduledDate ||
                                       linkedInsp.createdAt,
                                   )}`
-                                : null,
+                                : m.category === "hmo_finding"
+                                  ? "HMO finding"
+                                  : null,
                               m.assignedToName
                                 ? `Assigned to ${m.assignedToName}`
-                                : "Assigned to maintenance",
+                                : m.reportedByName
+                                  ? `Reported by ${m.reportedByName}`
+                                  : "Assigned to maintenance",
                             ]
                               .filter(Boolean)
                               .join(" · ")}
@@ -1361,7 +1371,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             </section>
           )}
 
-          {/* Maintenance alerts — collapsed by default to keep overview calm */}
+          {/* Maintenance alerts — non-HMO open maintenance only */}
           <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
             <button
               type="button"
@@ -1376,9 +1386,9 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                   <ChevronRight className="h-4 w-4 text-[#5B6470] shrink-0" />
                 )}
                 <h3 className="font-semibold text-slate-900">Maintenance alerts</h3>
-                {openMaintenance.length > 0 && (
+                {generalMaintenanceAlerts.length > 0 && (
                   <Badge className={cn("font-medium px-2 py-0.5", softStatusPillClass("warn"))}>
-                    {openMaintenance.length} open
+                    {generalMaintenanceAlerts.length} open
                   </Badge>
                 )}
               </div>
@@ -1393,13 +1403,15 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             {maintenanceAlertsExpanded && (
               <div className="divide-y border-t border-slate-100 max-h-[18rem] overflow-y-auto">
                 {maintenanceLoading ? (
-                  <p className="px-6 py-6 text-sm font-normal text-[#5B6470]">Loading maintenance logs…</p>
-                ) : openMaintenance.length === 0 ? (
+                  <p className="px-6 py-6 text-sm font-normal text-[#5B6470]">
+                    Loading maintenance logs…
+                  </p>
+                ) : generalMaintenanceAlerts.length === 0 ? (
                   <p className="px-6 py-6 text-sm font-normal text-[#5B6470]">
                     No open maintenance items for this property.
                   </p>
                 ) : (
-                  openMaintenance.slice(0, 8).map((m) => {
+                  generalMaintenanceAlerts.slice(0, 8).map((m) => {
                     const tone = priorityTone(m.priority);
                     return (
                       <div
@@ -1524,19 +1536,19 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                 <ClipboardCheck className="h-4 w-4 text-[#5B6470] shrink-0" />
                 HMO inspection
               </h3>
-              {lastCompleted ? (
+              {lastCompleted || nextScheduled ? (
                 <Link
-                  href={`/inspections/${lastCompleted.id}`}
+                  href={`/inspections/${(lastCompleted || nextScheduled)!.id}`}
                   className="text-sm font-semibold text-teal-700 hover:underline"
                 >
                   View inspection →
                 </Link>
               ) : (
                 <Link
-                  href={`/properties/${propertyId}?tab=inspection-schedule`}
+                  href={`/inspections/new?propertyId=${propertyId}&type=hmo`}
                   className="text-sm font-semibold text-teal-700 hover:underline"
                 >
-                  View schedule →
+                  Schedule →
                 </Link>
               )}
             </div>
@@ -1547,7 +1559,9 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                   {lastCompleted
                     ? `Completed · ${formatLongDate(lastInspectionDate)}`
                     : nextScheduled
-                      ? `${nextScheduled.displayStatus} · ${formatLongDate(nextInspectionDate)}`
+                      ? `${nextScheduled.displayStatus}${
+                          nextInspectionDate ? ` · ${formatLongDate(nextInspectionDate)}` : ""
+                        }`
                       : "Not scheduled"}
                 </p>
                 <Badge

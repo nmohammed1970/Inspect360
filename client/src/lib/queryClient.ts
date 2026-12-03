@@ -85,14 +85,15 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    // Add cache-busting headers to prevent any caching
+    // queryKey.join("/") preserves path segments and any embedded query strings
+    // (e.g. ["/api/maintenance?inspectionId=…"]). Do not append cache-busting
+    // timestamps — React Query already keys cache by queryKey; freshness is
+    // controlled via staleTime + invalidateQueries after mutations.
     const url = queryKey.join("/") as string;
-    const cacheBuster = `?t=${Date.now()}`;
-    const urlWithCacheBuster = url.includes('?') ? `${url}&_t=${Date.now()}` : `${url}${cacheBuster}`;
-    
-    const res = await fetch(urlWithCacheBuster, {
+
+    const res = await fetch(url, {
       credentials: "include",
-      cache: "no-store", // Never cache
+      cache: "no-store",
       headers: {
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "Pragma": "no-cache",
@@ -114,8 +115,8 @@ export const queryClient = new QueryClient({
       queryFn: getQueryFn({ on401: "throw" }),
       refetchInterval: false,
       refetchOnWindowFocus: false,
-      refetchOnMount: true, // Refetch when component mounts (after invalidation)
-      staleTime: 0, // Allow queries to refetch after invalidation
+      refetchOnMount: true,
+      staleTime: 30 * 1000,
       retry: false,
     },
     mutations: {
