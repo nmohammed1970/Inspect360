@@ -19,7 +19,12 @@ import {
   BmPanel,
   BmSection,
 } from "./BmSection";
-import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
+import {
+  BmBlockSelect,
+  BmUserSelect,
+  useBmBlockLabelMap,
+  useBmBlocks,
+} from "./BmBlockSelect";
 
 function stageTone(stage: string): SemanticTone {
   const s = (stage || "").toLowerCase();
@@ -162,14 +167,11 @@ export default function ProjectsPage() {
                 placeholder="96000.00"
               />
             </div>
-            <div className="space-y-2">
-              <Label>Sponsor user id *</Label>
-              <Input
-                value={sponsorUserId || user?.id || ""}
-                onChange={(e) => setSponsorUserId(e.target.value)}
-                placeholder="Defaults to you"
-              />
-            </div>
+            <BmUserSelect
+              label="Sponsor *"
+              value={sponsorUserId || user?.id || ""}
+              onValueChange={setSponsorUserId}
+            />
             <div className="space-y-2">
               <Label>Procurement strategy</Label>
               <Input value={procurementStrategy} onChange={(e) => setProcurementStrategy(e.target.value)} />

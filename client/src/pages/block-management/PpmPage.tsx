@@ -485,22 +485,13 @@ export default function PpmPage() {
           title="Contractor performance"
           description="Vetting, insurance, on-time completion, and verified quality from work-order feedback."
         >
-          <div className="flex flex-wrap items-center gap-2 mb-3">
-            <Label className="sr-only">Performance contact</Label>
-            <Select value={performanceId} onValueChange={setPerformanceContactId}>
-              <SelectTrigger className="w-[260px]">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {contacts
-                  .filter((c) => c.type === "contractor" || c.id === performanceId)
-                  .map((c) => (
-                    <SelectItem key={c.id} value={c.id}>
-                      {contactLabels.get(c.id) || c.id}
-                    </SelectItem>
-                  ))}
-              </SelectContent>
-            </Select>
+          <div className="flex flex-wrap items-end gap-2 mb-3">
+            <BmContactSelect
+              className="w-[280px]"
+              label="Performance contact"
+              value={performanceId}
+              onValueChange={setPerformanceContactId}
+            />
             {performance ? (
               <StatusBadge tone={vettingTone(performance.contact?.vettingStatus)}>
                 {performance.contact?.vettingStatus || "unverified"}

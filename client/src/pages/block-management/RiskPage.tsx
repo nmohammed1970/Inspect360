@@ -5,6 +5,13 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Building2, FileText, ShieldAlert, TriangleAlert } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
@@ -18,7 +25,13 @@ import {
   BmPanel,
   BmSection,
 } from "./BmSection";
-import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
+import {
+  BmBlockSelect,
+  BmContactSelect,
+  BmUserSelect,
+  useBmBlockLabelMap,
+  useBmBlocks,
+} from "./BmBlockSelect";
 import { formGrid2 } from "@/lib/responsive";
 
 function policyTone(status: string): SemanticTone {
@@ -54,6 +67,8 @@ export default function RiskPage() {
   const [startAt, setStartAt] = useState("");
   const [endAt, setEndAt] = useState("");
   const [valuationAmount, setValuationAmount] = useState("");
+  const [brokerContactId, setBrokerContactId] = useState("");
+  const [renewalOwnerUserId, setRenewalOwnerUserId] = useState("");
   const [hazard, setHazard] = useState("");
   const [likelihood, setLikelihood] = useState("2");
   const [impact, setImpact] = useState("3");
@@ -104,10 +119,14 @@ export default function RiskPage() {
         startAt: startAt || null,
         endAt: endAt || null,
         valuationAmount: valuationAmount || null,
+        brokerContactId: brokerContactId || null,
+        renewalOwnerUserId: renewalOwnerUserId || null,
       }),
     onSuccess: () => {
       refetchPolicies();
       setPolicyRef("");
+      setBrokerContactId("");
+      setRenewalOwnerUserId("");
       toast({ title: "Policy added" });
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
@@ -228,6 +247,18 @@ export default function RiskPage() {
                     <Label>Exclusions</Label>
                     <Input value={exclusions} onChange={(e) => setExclusions(e.target.value)} />
                   </div>
+                  <BmContactSelect
+                    label="Broker contact"
+                    value={brokerContactId}
+                    onValueChange={setBrokerContactId}
+                    optional
+                  />
+                  <BmUserSelect
+                    label="Renewal owner"
+                    value={renewalOwnerUserId}
+                    onValueChange={setRenewalOwnerUserId}
+                    optional
+                  />
                 </div>
                 <div className="flex justify-end">
                   <Button disabled={!policyRef} onClick={() => addPolicy.mutate()}>
@@ -327,15 +358,44 @@ export default function RiskPage() {
                     <Input value={claimRef} onChange={(e) => setClaimRef(e.target.value)} />
                   </div>
                   <div className="space-y-2">
-                    <Label>Incident id</Label>
-                    <Input
-                      value={claimIncidentId}
-                      onChange={(e) => setClaimIncidentId(e.target.value)}
-                    />
+                    <Label>Incident</Label>
+                    <Select
+                      value={claimIncidentId || "__none"}
+                      onValueChange={(v) => setClaimIncidentId(v === "__none" ? "" : v)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select incident" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none">None</SelectItem>
+                        {incidents.map((i) => (
+                          <SelectItem key={i.id} value={i.id}>
+                            {i.incidentType || "Incident"}
+                            {i.summary ? ` — ${String(i.summary).slice(0, 40)}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                   <div className="space-y-2">
-                    <Label>Policy id</Label>
-                    <Input value={claimPolicyId} onChange={(e) => setClaimPolicyId(e.target.value)} />
+                    <Label>Policy</Label>
+                    <Select
+                      value={claimPolicyId || "__none"}
+                      onValueChange={(v) => setClaimPolicyId(v === "__none" ? "" : v)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue placeholder="Select policy" />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="__none">None</SelectItem>
+                        {policies.map((p) => (
+                          <SelectItem key={p.id} value={p.id}>
+                            {p.policyRef || p.id.slice(0, 8)}
+                            {p.insurer ? ` · ${p.insurer}` : ""}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
                   </div>
                 </div>
                 <div className="flex justify-end">

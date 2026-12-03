@@ -116,6 +116,42 @@ export default function DocumentsPage() {
     },
   });
 
+  const linkQ = blockId ? `?blockId=${encodeURIComponent(blockId)}` : "";
+
+  const { data: linkAssets = [] } = useQuery<any[]>({
+    queryKey: ["/api/asset-inventory", "bm-doc-link", blockId || "all"],
+    queryFn: async () => {
+      const res = await apiRequest(
+        "GET",
+        `/api/asset-inventory${blockId ? `?blockId=${encodeURIComponent(blockId)}` : ""}`,
+      );
+      const body = await res.json();
+      return Array.isArray(body) ? body : body?.items || [];
+    },
+  });
+
+  const { data: linkProjects = [] } = useQuery<any[]>({
+    queryKey: ["/api/block-management/projects", "bm-doc-link", blockId || "all"],
+    queryFn: async () =>
+      (await apiRequest("GET", `/api/block-management/projects${linkQ}`)).json(),
+  });
+
+  const { data: linkObligations = [] } = useQuery<any[]>({
+    queryKey: ["/api/compliance-documents", "bm-doc-link", blockId || "all"],
+    queryFn: async () => {
+      try {
+        const res = await apiRequest(
+          "GET",
+          `/api/compliance-documents${blockId ? `?blockId=${encodeURIComponent(blockId)}` : ""}`,
+        );
+        const body = await res.json();
+        return Array.isArray(body) ? body : body?.documents || body?.items || [];
+      } catch {
+        return [];
+      }
+    },
+  });
+
   const docs = useMemo(() => {
     if (tab === "required") {
       return allDocs.filter((d) => d.isRequired || d.goldenThreadApplicable);
@@ -329,24 +365,61 @@ export default function DocumentsPage() {
             <Input type="date" value={reviewDueAt} onChange={(e) => setReviewDueAt(e.target.value)} />
           </div>
           <div className="space-y-2">
-            <Label>Linked obligation ID</Label>
-            <Input
-              value={complianceDocumentId}
-              onChange={(e) => setComplianceDocumentId(e.target.value)}
-              placeholder="compliance document id"
-            />
+            <Label>Linked obligation</Label>
+            <Select
+              value={complianceDocumentId || "__none"}
+              onValueChange={(v) => setComplianceDocumentId(v === "__none" ? "" : v)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Optional compliance document" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none">None</SelectItem>
+                {linkObligations.map((d: any) => (
+                  <SelectItem key={d.id} value={d.id}>
+                    {d.title || d.documentType || d.type || d.id.slice(0, 8)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-2">
-            <Label>Linked asset ID</Label>
-            <Input value={assetId} onChange={(e) => setAssetId(e.target.value)} placeholder="asset id" />
+            <Label>Linked asset</Label>
+            <Select
+              value={assetId || "__none"}
+              onValueChange={(v) => setAssetId(v === "__none" ? "" : v)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Optional asset" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none">None</SelectItem>
+                {linkAssets.map((a: any) => (
+                  <SelectItem key={a.id} value={a.id}>
+                    {a.name || a.assetRef || a.id.slice(0, 8)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-2">
-            <Label>Linked project ID</Label>
-            <Input
-              value={projectId}
-              onChange={(e) => setProjectId(e.target.value)}
-              placeholder="bm project id"
-            />
+            <Label>Linked project</Label>
+            <Select
+              value={projectId || "__none"}
+              onValueChange={(v) => setProjectId(v === "__none" ? "" : v)}
+            >
+              <SelectTrigger>
+                <SelectValue placeholder="Optional BM project" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="__none">None</SelectItem>
+                {linkProjects.map((p: any) => (
+                  <SelectItem key={p.id} value={p.id}>
+                    {p.title || p.id.slice(0, 8)}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
           </div>
           <div className="space-y-2">
             <Label>Document file *</Label>

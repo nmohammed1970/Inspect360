@@ -26,7 +26,14 @@ import {
   BmPanel,
   BmSection,
 } from "./BmSection";
-import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
+import {
+  BmBlockSelect,
+  BmContactSelect,
+  useBmBlockLabelMap,
+  useBmBlocks,
+  useBmContactLabelMap,
+  useBmContacts,
+} from "./BmBlockSelect";
 
 function caseTone(status: string): SemanticTone {
   const s = (status || "").toLowerCase();
@@ -60,6 +67,8 @@ export default function LegalPage() {
   const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
   const { data: blocks = [] } = useBmBlocks();
   const blockLabels = useBmBlockLabelMap(blocks);
+  const { data: contacts = [] } = useBmContacts();
+  const contactLabels = useBmContactLabelMap(contacts);
 
   const q = blockId ? `?blockId=${encodeURIComponent(blockId)}` : "";
 
@@ -319,14 +328,16 @@ export default function LegalPage() {
         <TabsContent value="transfers" className="space-y-3">
           <BmPanel title="Ownership transfer" description="Updates stakeholder roles and revokes former portal access.">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
-              <div className="space-y-2">
-                <Label>From contact id</Label>
-                <Input value={transferFrom} onChange={(e) => setTransferFrom(e.target.value)} />
-              </div>
-              <div className="space-y-2">
-                <Label>To contact id</Label>
-                <Input value={transferTo} onChange={(e) => setTransferTo(e.target.value)} />
-              </div>
+              <BmContactSelect
+                label="From contact *"
+                value={transferFrom}
+                onValueChange={setTransferFrom}
+              />
+              <BmContactSelect
+                label="To contact *"
+                value={transferTo}
+                onValueChange={setTransferTo}
+              />
               <div className="space-y-2">
                 <Label>Effective date</Label>
                 <Input type="date" value={transferDate} onChange={(e) => setTransferDate(e.target.value)} />
@@ -346,8 +357,23 @@ export default function LegalPage() {
                 <Input value={packTitle} onChange={(e) => setPackTitle(e.target.value)} />
               </div>
               <div className="space-y-2">
-                <Label>Lease id (optional)</Label>
-                <Input value={packLeaseId} onChange={(e) => setPackLeaseId(e.target.value)} />
+                <Label>Lease (optional)</Label>
+                <Select
+                  value={packLeaseId || "__none"}
+                  onValueChange={(v) => setPackLeaseId(v === "__none" ? "" : v)}
+                >
+                  <SelectTrigger>
+                    <SelectValue placeholder="Select lease" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none">None</SelectItem>
+                    {leases.map((l) => (
+                      <SelectItem key={l.id} value={l.id}>
+                        {l.unitLabel || "Lease"} · {formatShortDate(l.startAt) || l.id.slice(0, 8)}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
               </div>
               <div className="flex items-center gap-2 pb-2">
                 <Checkbox
@@ -403,13 +429,18 @@ export default function LegalPage() {
 
         <TabsContent value="kyc" className="space-y-3">
           <BmPanel title="Ownership / KYC review" description="Identity docs stay restricted.">
-            <div className="flex gap-2">
-              <Input
-                value={kycContactId}
-                onChange={(e) => setKycContactId(e.target.value)}
-                placeholder="Contact id"
-              />
-              <Button disabled={!blockId} onClick={() => createKyc.mutate()}>
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
+              <div className="min-w-0 flex-1">
+                <BmContactSelect
+                  label="Contact *"
+                  value={kycContactId}
+                  onValueChange={setKycContactId}
+                />
+              </div>
+              <Button
+                disabled={!blockId || !kycContactId || createKyc.isPending}
+                onClick={() => createKyc.mutate()}
+              >
                 Open review
               </Button>
             </div>
@@ -418,7 +449,11 @@ export default function LegalPage() {
             {kyc.map((r) => (
               <BmListCard
                 key={r.id}
-                title={r.contactId || r.id}
+                title={
+                  (r.contactId && contactLabels.get(r.contactId)) ||
+                  r.contactId ||
+                  r.id
+                }
                 meta={<BmMetaChip>{r.status}</BmMetaChip>}
               />
             ))}
