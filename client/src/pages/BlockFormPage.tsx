@@ -22,6 +22,7 @@ import { UserSelect } from "@/components/SearchableSelect";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useBackHref } from "@/navigation/useBackHref";
+import { useCompanyModules } from "@/hooks/useCompanyModules";
 import type { Block, Tag } from "@shared/schema";
 
 type StaffUser = {
@@ -102,7 +103,11 @@ export default function BlockFormPage() {
   const [isNew] = useRoute("/blocks/new");
   const [isEdit, editParams] = useRoute("/blocks/:id/edit");
   const blockId = isEdit ? editParams?.id : undefined;
-  const backHref = useBackHref("/blocks");
+  const { blockManagementEnabled } = useCompanyModules();
+  const blocksListHref = blockManagementEnabled
+    ? "/block-management/overview"
+    : "/blocks";
+  const backHref = useBackHref(blocksListHref);
 
   const [name, setName] = useState("");
   const [address, setAddress] = useState("");

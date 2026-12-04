@@ -259,6 +259,8 @@ export function AppSidebar() {
       if (item.url === "/compliance" && !complianceEnabled) return false;
       if (item.url === "/hmo" && !hmoComplianceEnabled) return false;
       if (item.url === "/block-management" && !blockManagementEnabled) return false;
+      // Portfolio overview replaces the standalone Blocks list when BM is on
+      if (item.url === "/blocks" && blockManagementEnabled) return false;
       if (item.url === "/community-moderation" && !tenanciesEnabled) return false;
       if (
         !maintenanceEnabled &&

@@ -212,7 +212,15 @@ export default function Dashboard() {
   const { toast } = useToast();
   const { user, isLoading, isAuthenticated } = useAuth();
   const { data: entitlement } = useEntitlement();
-  const { rentalsEnabled, tenanciesEnabled, complianceEnabled, maintenanceEnabled, communicationsEnabled } = useCompanyModules();
+  const {
+    rentalsEnabled,
+    tenanciesEnabled,
+    complianceEnabled,
+    maintenanceEnabled,
+    communicationsEnabled,
+    blockManagementEnabled,
+  } = useCompanyModules();
+  const blocksListHref = blockManagementEnabled ? "/block-management/overview" : "/blocks";
   const [location, setLocation] = useLocation();
   const featuresLocked = !!entitlement?.locked;
 
@@ -1672,7 +1680,7 @@ export default function Dashboard() {
                       </ContextualLink>
                     ))}
                     {(stats?.risk?.blocksAtRiskIds?.length ?? 0) > 5 && (
-                      <Link href="/blocks?status=at-risk">
+                      <Link href={blockManagementEnabled ? "/block-management/overview?status=at-risk" : "/blocks?status=at-risk"}>
                         <Badge variant="outline" className="text-xs cursor-pointer hover-elevate">
                           +{(stats?.risk?.blocksAtRiskIds?.length ?? 0) - 5} more
                         </Badge>
@@ -1708,9 +1716,11 @@ export default function Dashboard() {
                   <span className="font-semibold">{stats?.totals?.properties ?? 0}</span>
                 </div>
               </Link>
-              <Link href="/blocks">
+              <Link href={blocksListHref}>
                 <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-blocks">
-                  <span className="text-sm text-muted-foreground">Blocks</span>
+                  <span className="text-sm text-muted-foreground">
+                    {blockManagementEnabled ? "Block portfolio" : "Blocks"}
+                  </span>
                   <span className="font-semibold">{stats?.totals?.blocks ?? 0}</span>
                 </div>
               </Link>

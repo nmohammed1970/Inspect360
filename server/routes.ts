@@ -16515,6 +16515,20 @@ ${optionalNotes || "No details provided."}`;
             if (!r.dueDate) return false;
             return new Date(r.dueDate) < now;
           }).length;
+          const propToBlock = new Map(
+            allProps.filter((p) => p.blockId).map((p) => [p.id, p.blockId as string]),
+          );
+          const openByBlock = new Map<string, number>();
+          for (const r of openReqs) {
+            const bid =
+              (r.blockId && blockIdSet.has(r.blockId) ? r.blockId : null) ||
+              (r.propertyId ? propToBlock.get(r.propertyId) : null);
+            if (!bid || !blockIdSet.has(bid)) continue;
+            openByBlock.set(bid, (openByBlock.get(bid) || 0) + 1);
+          }
+          for (const b of blocksWithStats as any[]) {
+            b.openMaintenance = openByBlock.get(b.id) || 0;
+          }
         }
 
         let budgetVariance: number | null = null;
@@ -16799,6 +16813,60 @@ ${optionalNotes || "No details provided."}`;
     } catch (error) {
       console.error("Error fetching block properties:", error);
       res.status(500).json({ error: "Failed to fetch block properties" });
+    }
+  });
+
+  // Block-scope inspections: direct block inspections + all unit/property inspections under the block
+  app.get("/api/blocks/:id/inspections", isAuthenticated, async (req: any, res) => {
+    try {
+      const { id } = req.params;
+      const userId = req.user.id;
+      const user = await storage.getUser(userId);
+
+      if (!user?.organizationId) {
+        return res.status(403).json({ message: "User not in organization" });
+      }
+
+      const block = await storage.getBlock(id);
+      if (!block || block.organizationId !== user.organizationId) {
+        return res.status(404).json({ message: "Block not found" });
+      }
+
+      const result = await storage.listInspectionsPage({
+        organizationId: user.organizationId,
+        blockId: id,
+        page: 1,
+        pageSize: 500,
+      });
+
+      const enhanced = result.items.map((inspection: any) => {
+        const clerk = inspection.clerk;
+        const inspectorName = clerk
+          ? [clerk.firstName, clerk.lastName].filter(Boolean).join(" ").trim() || clerk.email || undefined
+          : undefined;
+        const propertyName =
+          inspection.property?.name ||
+          inspection.property?.address ||
+          null;
+        const isUnit = Boolean(inspection.propertyId);
+        return {
+          id: inspection.id,
+          templateName: inspection.templateName || "Inspection",
+          type: inspection.type,
+          scheduledDate: inspection.scheduledDate,
+          status: inspection.status,
+          inspectorName,
+          propertyId: inspection.propertyId || null,
+          propertyName,
+          blockId: inspection.blockId || id,
+          scope: isUnit ? "unit" : "block",
+        };
+      });
+
+      res.json(enhanced);
+    } catch (error) {
+      console.error("Error fetching block inspections:", error);
+      res.status(500).json({ message: "Failed to fetch inspections" });
     }
   });
 

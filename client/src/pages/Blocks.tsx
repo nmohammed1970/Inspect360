@@ -25,6 +25,7 @@ import { pagePad, cardGridComfortable } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { LIST_PAGE_SIZE, ListPagination, useDebouncedValue } from "@/components/ListPagination";
+import { Redirect } from "wouter";
 
 function getBlockDeleteReason(block: Block): string | null {
   const stats = block.stats;
@@ -81,8 +82,12 @@ export default function Blocks() {
   const [maintenanceBlockId, setMaintenanceBlockId] = useState<string | null>(null);
   const [blockToDelete, setBlockToDelete] = useState<Block | null>(null);
   const { toast } = useToast();
-  const { complianceEnabled, maintenanceEnabled } = useCompanyModules();
+  const { complianceEnabled, maintenanceEnabled, blockManagementEnabled } = useCompanyModules();
   const debouncedSearch = useDebouncedValue(searchQuery);
+
+  if (blockManagementEnabled) {
+    return <Redirect to="/block-management/overview" />;
+  }
   const tagIds = filterTags.map((tag) => tag.id).join(",");
 
   useEffect(() => {

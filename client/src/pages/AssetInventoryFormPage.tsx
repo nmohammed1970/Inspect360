@@ -18,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { extractFileUrlFromUploadResponse, cn } from "@/lib/utils";
 import { useLocale } from "@/contexts/LocaleContext";
@@ -162,6 +163,7 @@ type RelatedPayload = {
 export default function AssetInventoryFormPage() {
   const { toast } = useToast();
   const { user } = useAuth();
+  const { blockManagementEnabled } = useCompanyModules();
   const locale = useLocale();
   const [, navigate] = useLocation();
   const search = useSearch();
@@ -197,7 +199,7 @@ export default function AssetInventoryFormPage() {
     queryKey: ["/api/block-management/assets", assetId, "related"],
     queryFn: async () =>
       (await apiRequest("GET", `/api/block-management/assets/${assetId}/related`)).json(),
-    enabled: Boolean(assetId),
+    enabled: Boolean(assetId) && blockManagementEnabled,
     retry: false,
   });
 
@@ -222,7 +224,7 @@ export default function AssetInventoryFormPage() {
       if (!res.ok) throw new Error("Failed to load block locations");
       return res.json();
     },
-    enabled: Boolean(selectedBlockId),
+    enabled: Boolean(selectedBlockId) && blockManagementEnabled,
   });
   const locationOptions = useMemo(
     () =>
@@ -663,15 +665,19 @@ export default function AssetInventoryFormPage() {
           <Tabs value={activeTab} onValueChange={setActiveTab} className="w-full">
             <TabsList className="mb-4 flex h-auto w-full flex-wrap justify-start gap-1">
               <TabsTrigger value="profile">Profile</TabsTrigger>
-              <TabsTrigger value="service" disabled={!assetId}>
-                Service History
-              </TabsTrigger>
-              <TabsTrigger value="evidence" disabled={!assetId}>
-                Inspection Evidence
-              </TabsTrigger>
-              <TabsTrigger value="work-orders" disabled={!assetId}>
-                Work Orders
-              </TabsTrigger>
+              {blockManagementEnabled ? (
+                <>
+                  <TabsTrigger value="service" disabled={!assetId}>
+                    Service History
+                  </TabsTrigger>
+                  <TabsTrigger value="evidence" disabled={!assetId}>
+                    Inspection Evidence
+                  </TabsTrigger>
+                  <TabsTrigger value="work-orders" disabled={!assetId}>
+                    Work Orders
+                  </TabsTrigger>
+                </>
+              ) : null}
               <TabsTrigger value="documents">Documents</TabsTrigger>
               <TabsTrigger value="lifecycle">Lifecycle</TabsTrigger>
             </TabsList>
@@ -965,88 +971,95 @@ export default function AssetInventoryFormPage() {
                       data-testid="input-location"
                     />
                   </div>
-                  <div className="col-span-2">
-                    <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
-                      <Label>Block location</Label>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        disabled={!selectedBlockId}
-                        onClick={() => setLocationDialogOpen(true)}
-                        data-testid="button-create-block-location"
-                      >
-                        <Plus className="mr-1 h-3.5 w-3.5" />
-                        Create location
-                      </Button>
-                    </div>
-                    <SearchableSelect
-                      options={locationOptions}
-                      value={formData.locationId || ""}
-                      onValueChange={(value) =>
-                        setFormData({
-                          ...formData,
-                          locationId: value || undefined,
-                        } as any)
-                      }
-                      allowNone
-                      noneLabel="No block location"
-                      noneValue=""
-                      disabled={!selectedBlockId}
-                      placeholder={
-                        selectedBlockId
-                          ? "Search or select location"
-                          : "Select a block first"
-                      }
-                      searchPlaceholder="Search locations..."
-                      emptyText="No locations for this block yet."
-                      data-testid="select-block-location"
-                    />
-                  </div>
-                  {assetId ? (
-                    <div className="col-span-2 flex flex-wrap items-center gap-2">
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        data-testid="button-issue-asset-qr"
-                        onClick={() => issueOrRotateQr("issue")}
-                      >
-                        <QrCode className="mr-1 h-3.5 w-3.5" />
-                        Issue / show QR
-                      </Button>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        size="sm"
-                        data-testid="button-rotate-asset-qr"
-                        onClick={() => issueOrRotateQr("rotate")}
-                      >
-                        <RefreshCw className="mr-1 h-3.5 w-3.5" />
-                        Rotate (revoke)
-                      </Button>
-                      {formData.qrToken ? (
-                        <Button type="button" variant="secondary" size="sm" asChild>
-                          <Link href={`/asset-inventory/${assetId}/qr-print`}>
-                            <Printer className="mr-1 h-3.5 w-3.5" />
-                            Print label
-                          </Link>
-                        </Button>
-                      ) : null}
-                      {formData.qrToken ? (
-                        <span className="text-xs font-mono text-muted-foreground">{formData.qrToken}</span>
-                      ) : null}
-                      {formData.qrRotatedAt ? (
-                        <Badge variant="outline" className="text-xs">
-                          Last rotated {locale.formatDate(new Date(formData.qrRotatedAt as any), "PP")}
-                        </Badge>
-                      ) : null}
-                    </div>
-                  ) : (
-                    <p className="col-span-2 text-xs text-muted-foreground">
-                      Save the asset first to issue a QR label.
-                    </p>
-                  )}
+                  {blockManagementEnabled ? (
+                    <>
+                      <div className="col-span-2">
+                        <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
+                          <Label>Block location</Label>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            disabled={!selectedBlockId}
+                            onClick={() => setLocationDialogOpen(true)}
+                            data-testid="button-create-block-location"
+                          >
+                            <Plus className="mr-1 h-3.5 w-3.5" />
+                            Create location
+                          </Button>
+                        </div>
+                        <SearchableSelect
+                          options={locationOptions}
+                          value={formData.locationId || ""}
+                          onValueChange={(value) =>
+                            setFormData({
+                              ...formData,
+                              locationId: value || undefined,
+                            } as any)
+                          }
+                          allowNone
+                          noneLabel="No block location"
+                          noneValue=""
+                          disabled={!selectedBlockId}
+                          placeholder={
+                            selectedBlockId
+                              ? "Search or select location"
+                              : "Select a block first"
+                          }
+                          searchPlaceholder="Search locations..."
+                          emptyText="No locations for this block yet."
+                          data-testid="select-block-location"
+                        />
+                      </div>
+                      {assetId ? (
+                        <div className="col-span-2 flex flex-wrap items-center gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid="button-issue-asset-qr"
+                            onClick={() => issueOrRotateQr("issue")}
+                          >
+                            <QrCode className="mr-1 h-3.5 w-3.5" />
+                            Issue / show QR
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            data-testid="button-rotate-asset-qr"
+                            onClick={() => issueOrRotateQr("rotate")}
+                          >
+                            <RefreshCw className="mr-1 h-3.5 w-3.5" />
+                            Rotate (revoke)
+                          </Button>
+                          {formData.qrToken ? (
+                            <Button type="button" variant="secondary" size="sm" asChild>
+                              <Link href={`/asset-inventory/${assetId}/qr-print`}>
+                                <Printer className="mr-1 h-3.5 w-3.5" />
+                                Print label
+                              </Link>
+                            </Button>
+                          ) : null}
+                          {formData.qrToken ? (
+                            <span className="text-xs font-mono text-muted-foreground">
+                              {formData.qrToken}
+                            </span>
+                          ) : null}
+                          {formData.qrRotatedAt ? (
+                            <Badge variant="outline" className="text-xs">
+                              Last rotated{" "}
+                              {locale.formatDate(new Date(formData.qrRotatedAt as any), "PP")}
+                            </Badge>
+                          ) : null}
+                        </div>
+                      ) : (
+                        <p className="col-span-2 text-xs text-muted-foreground">
+                          Save the asset first to issue a QR label.
+                        </p>
+                      )}
+                    </>
+                  ) : null}
                 </div>
               </FormSection>
 
@@ -1463,7 +1476,7 @@ export default function AssetInventoryFormPage() {
                       rows={3}
                     />
                   </div>
-                  {assetId ? (
+                  {blockManagementEnabled && assetId ? (
                     <div className="col-span-2 flex flex-wrap items-center gap-2">
                       <Button
                         type="button"

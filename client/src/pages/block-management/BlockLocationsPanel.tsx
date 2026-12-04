@@ -137,7 +137,7 @@ export function BlockLocationsPanel({
   const [movePreview, setMovePreview] = useState<MovePreview | null>(null);
 
   const trail = [
-    { href: "/blocks", label: "Blocks" },
+    { href: "/block-management/overview", label: "Portfolio" },
     { href: fromPath, label: blockName },
   ];
 

@@ -14,7 +14,7 @@ import {
   Landmark,
   Building2,
   ChevronRight,
-  Settings2,
+  Plus,
 } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
@@ -137,15 +137,17 @@ export default function BlockManagementHub() {
       <PageHeader
         icon={Building2}
         title="Block Management"
-        description="Orchestration layer over Blocks, Compliance, Maintenance, Hub, Assets, and Reports — no duplicate engines."
+        description="Orchestration layer over Compliance, Maintenance, Hub, Assets, and Reports — portfolio blocks live here."
         actions={
           <div className="flex flex-wrap gap-2">
-            <Link href="/blocks">
-              <Button variant="outline">All blocks</Button>
+            <Link href="/block-management/overview">
+              <Button variant="outline">Portfolio</Button>
             </Link>
-            <Link href="/settings">
-              <Button variant="ghost" size="icon" aria-label="Module settings">
-                <Settings2 className="h-4 w-4" />
+            <Link href="/blocks/new">
+              <Button data-testid="button-bm-hub-new-block">
+                <Plus className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2" />
+                <span className="hidden sm:inline">Add Block</span>
+                <span className="sm:hidden">Add</span>
               </Button>
             </Link>
           </div>

@@ -25,17 +25,36 @@ import {
   ArrowLeft, Building2, MapPin, Users, CheckCircle2, Calendar as CalendarIcon, 
   AlertTriangle, FileCheck, ClipboardCheck, Upload,
   Wrench, Package, FileText, Activity, ExternalLink, LayoutDashboard,
-  Layers, Landmark
+  Layers, Landmark, User, Calendar
 } from "lucide-react";
 import {
   computeDocumentComplianceRate,
   DEFAULT_COMPLIANCE_DOC_TYPES,
   filterApplicableComplianceTypes,
 } from "@shared/complianceDocTypes";
+import {
+  formatInspectionStatus,
+  formatInspectionType,
+} from "@shared/inspectionLabels";
+import { inspectionStatusTone } from "@shared/statusPriorityStyles";
+import { StatusBadge } from "@/components/StatusBadge";
 import { cn } from "@/lib/utils";
 import { pagePad, formGrid2, textBreak, tabsListScroll } from "@/lib/responsive";
 import { BlockLocationsPanel } from "@/pages/block-management/BlockLocationsPanel";
 import type { BmAuditEvent } from "@shared/blockManagementSchema";
+
+interface BlockInspectionRow {
+  id: string;
+  templateName: string;
+  type?: string | null;
+  scheduledDate: string;
+  status: string;
+  inspectorName?: string;
+  propertyId?: string | null;
+  propertyName?: string | null;
+  blockId?: string | null;
+  scope?: "block" | "unit";
+}
 
 interface PropertyStats {
   totalUnits: number;
@@ -109,7 +128,6 @@ interface ComplianceDoc {
 }
 
 export default function BlockDetail() {
-  const backHref = useBackHref("/blocks");
   const [, params] = useRoute("/blocks/:id");
   const [, navigate] = useLocation();
   const searchParams = useSearch();
@@ -119,6 +137,11 @@ export default function BlockDetail() {
   const { toast } = useToast();
   const { complianceEnabled, maintenanceEnabled, tenanciesEnabled, blockManagementEnabled } =
     useCompanyModules();
+  const blocksListHref = blockManagementEnabled
+    ? "/block-management/overview"
+    : "/blocks";
+  const blocksListLabel = blockManagementEnabled ? "Portfolio" : "Blocks";
+  const backHref = useBackHref(blocksListHref);
   const urlTab = new URLSearchParams(searchParams).get("tab");
   const resolvedTab = (() => {
     if (blockManagementEnabled) {
@@ -126,6 +149,7 @@ export default function BlockDetail() {
       if (urlTab === "locations") return "locations";
       if (urlTab === "people" && tenanciesEnabled) return "people";
       if (urlTab === "assets") return "assets";
+      if (urlTab === "inspections" || urlTab === "inspection-schedule") return "inspections";
       if (urlTab === "compliance" || urlTab === "compliance-schedule") {
         return complianceEnabled ? "compliance" : "overview";
       }
@@ -134,11 +158,11 @@ export default function BlockDetail() {
       if (urlTab === "documents") return "documents";
       if (urlTab === "activity") return "activity";
       if (urlTab === "properties") return "locations";
-      if (urlTab === "inspection-schedule") return "overview";
       if (urlTab === "quotes-invoices" && maintenanceEnabled) return "finance";
       return "overview";
     }
     if (urlTab === "people" && tenanciesEnabled) return "people";
+    if (urlTab === "inspections") return "inspections";
     if (urlTab === "compliance" || urlTab === "compliance-schedule") {
       return complianceEnabled ? "compliance-schedule" : "properties";
     }
@@ -170,7 +194,7 @@ export default function BlockDetail() {
   });
 
   const blockTrail = [
-    { href: "/blocks", label: "Blocks" },
+    { href: blocksListHref, label: blocksListLabel },
     { href: `/blocks/${blockId}`, label: block?.name || "Block" },
   ];
 
@@ -229,6 +253,18 @@ export default function BlockDetail() {
     queryFn: async () => {
       const res = await fetch(`/api/blocks/${blockId}/properties`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to fetch properties");
+      return res.json();
+    },
+    enabled: !!blockId,
+  });
+
+  const { data: blockInspections = [], isLoading: blockInspectionsLoading } = useQuery<
+    BlockInspectionRow[]
+  >({
+    queryKey: ["/api/blocks", blockId, "inspections"],
+    queryFn: async () => {
+      const res = await fetch(`/api/blocks/${blockId}/inspections`, { credentials: "include" });
+      if (!res.ok) throw new Error("Failed to fetch inspections");
       return res.json();
     },
     enabled: !!blockId,
@@ -323,7 +359,7 @@ export default function BlockDetail() {
       fromPath: blockComplianceReturnPath,
       fromLabel: block?.name || "Block",
       trail: [
-        { href: "/blocks", label: "Blocks" },
+        { href: blocksListHref, label: blocksListLabel },
         { href: blockComplianceReturnPath, label: block?.name || "Block" },
       ],
     });
@@ -338,7 +374,7 @@ export default function BlockDetail() {
       fromPath: blockComplianceReturnPath,
       fromLabel: block?.name || "Block",
       trail: [
-        { href: "/blocks", label: "Blocks" },
+        { href: blocksListHref, label: blocksListLabel },
         { href: blockComplianceReturnPath, label: block?.name || "Block" },
       ],
     });
@@ -386,7 +422,7 @@ export default function BlockDetail() {
           <Link href={backHref}>
             <Button variant="outline" className="mt-4">
               <ArrowLeft className="mr-2 h-4 w-4" />
-              Back to Blocks
+              Back to {blocksListLabel}
             </Button>
           </Link>
         </div>
@@ -401,7 +437,7 @@ export default function BlockDetail() {
         <Link href={backHref}>
           <Button variant="ghost" size="sm" className="text-xs md:text-sm" data-testid="button-back-to-blocks">
             <ArrowLeft className="h-3 w-3 md:h-4 md:w-4 mr-1 md:mr-2" />
-            <span className="hidden sm:inline">Back to Blocks</span>
+            <span className="hidden sm:inline">Back to {blocksListLabel}</span>
             <span className="sm:hidden">Back</span>
           </Button>
         </Link>
@@ -573,6 +609,10 @@ export default function BlockDetail() {
                 <Package className="h-4 w-4 shrink-0" />
                 <span>Assets</span>
               </TabsTrigger>
+              <TabsTrigger value="inspections" data-testid="tab-inspections" className="shrink-0 gap-1.5">
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span>Inspections</span>
+              </TabsTrigger>
               {complianceEnabled && (
                 <TabsTrigger value="compliance" data-testid="tab-compliance" className="shrink-0 gap-1.5">
                   <FileCheck className="h-4 w-4 shrink-0" />
@@ -603,6 +643,10 @@ export default function BlockDetail() {
               <TabsTrigger value="properties" data-testid="tab-properties" className="shrink-0 gap-1.5">
                 <Building2 className="h-4 w-4 shrink-0" />
                 <span>Properties ({properties.length})</span>
+              </TabsTrigger>
+              <TabsTrigger value="inspections" data-testid="tab-inspections" className="shrink-0 gap-1.5">
+                <ClipboardCheck className="h-4 w-4 shrink-0" />
+                <span>Inspections</span>
               </TabsTrigger>
               <TabsTrigger value="inspection-schedule" data-testid="tab-inspection-schedule" className="shrink-0 gap-1.5">
                 <ClipboardCheck className="h-4 w-4 shrink-0" />
@@ -845,6 +889,119 @@ export default function BlockDetail() {
             </Card>
           </TabsContent>
         )}
+
+        <TabsContent value="inspections" className="space-y-4" data-testid="tab-content-inspections">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold">Inspections</h2>
+              <p className="text-sm text-muted-foreground">
+                Block-level inspections and all unit inspections under this block.
+              </p>
+            </div>
+            <Link href={`/inspections?blockId=${encodeURIComponent(blockId!)}&create=true`}>
+              <Button data-testid="button-new-block-inspection" size="sm" className="text-xs md:text-sm h-8 md:h-10 px-2 md:px-4">
+                <ClipboardCheck className="mr-1 md:mr-2 h-3 w-3 md:h-4 md:w-4" />
+                <span className="hidden sm:inline">New Inspection</span>
+                <span className="sm:hidden">New</span>
+              </Button>
+            </Link>
+          </div>
+
+          {blockInspectionsLoading ? (
+            <Card>
+              <CardContent className="py-12 text-center text-sm text-muted-foreground">
+                Loading inspections…
+              </CardContent>
+            </Card>
+          ) : blockInspections.length === 0 ? (
+            <Card>
+              <CardContent className="flex flex-col items-center justify-center py-12">
+                <ClipboardCheck className="h-12 w-12 text-muted-foreground mb-4" />
+                <p className="text-muted-foreground">No inspections yet</p>
+              </CardContent>
+            </Card>
+          ) : (
+            <div className="space-y-3">
+              {blockInspections.map((inspection) => (
+                <Link key={inspection.id} href={`/inspections/${inspection.id}/capture`}>
+                  <Card
+                    className="rounded-lg border-border/80 shadow-sm cursor-pointer"
+                    data-testid={`card-block-inspection-${inspection.id}`}
+                  >
+                    <CardHeader>
+                      <div className="flex items-start justify-between gap-4">
+                        <div className="space-y-2 flex-1 min-w-0">
+                          <CardTitle className="text-base">{inspection.templateName}</CardTitle>
+                          {inspection.type ? (
+                            <p className="text-sm text-muted-foreground">
+                              {formatInspectionType(inspection.type)}
+                            </p>
+                          ) : null}
+                          <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+                            <div className="flex items-center gap-1">
+                              <Calendar className="h-3 w-3" />
+                              <span>
+                                {inspection.scheduledDate
+                                  ? new Date(inspection.scheduledDate).toLocaleDateString()
+                                  : "—"}
+                              </span>
+                            </div>
+                            {inspection.inspectorName ? (
+                              <div className="flex items-center gap-1">
+                                <User className="h-3 w-3" />
+                                <span>{inspection.inspectorName}</span>
+                              </div>
+                            ) : null}
+                            <div className="flex items-center gap-1">
+                              {inspection.scope === "unit" || inspection.propertyId ? (
+                                <>
+                                  <Building2 className="h-3 w-3" />
+                                  <span>{inspection.propertyName || "Unit"}</span>
+                                </>
+                              ) : (
+                                <>
+                                  <Layers className="h-3 w-3" />
+                                  <span>Block</span>
+                                </>
+                              )}
+                            </div>
+                          </div>
+                        </div>
+                        <StatusBadge
+                          tone={inspectionStatusTone(inspection.status)}
+                          appearance="solid"
+                          className="capitalize shrink-0"
+                        >
+                          {formatInspectionStatus(inspection.status)}
+                        </StatusBadge>
+                      </div>
+                    </CardHeader>
+                  </Card>
+                </Link>
+              ))}
+            </div>
+          )}
+
+          {blockManagementEnabled ? (
+            <Card>
+              <CardContent className="flex flex-wrap gap-2 py-4">
+                <Button variant="outline" onClick={() => setBlockTab("overview")}>
+                  Back to overview
+                </Button>
+                <ContextualLink
+                  href={`/inspections?blockId=${encodeURIComponent(blockId!)}`}
+                  fromLabel={block.name}
+                  trail={blockTrail}
+                >
+                  <Button variant="outline">
+                    Open inspections list
+                    <ExternalLink className="ml-2 h-4 w-4" />
+                  </Button>
+                </ContextualLink>
+              </CardContent>
+            </Card>
+          ) : null}
+        </TabsContent>
 
         {blockManagementEnabled && maintenanceEnabled && (
           <TabsContent value="jobs" className="space-y-4">

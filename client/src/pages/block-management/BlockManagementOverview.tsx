@@ -6,8 +6,11 @@ import {
   Building2,
   Boxes,
   CheckCircle2,
+  ClipboardCheck,
   Download,
   Home,
+  Pencil,
+  Plus,
   Wrench,
   PoundSterling,
 } from "lucide-react";
@@ -145,6 +148,13 @@ function KpiTile({
   );
 
   if (!href) return content;
+  if (href.startsWith("#")) {
+    return (
+      <a href={href} className="block no-underline text-inherit">
+        {content}
+      </a>
+    );
+  }
   return (
     <ContextualLink
       href={href}
@@ -202,7 +212,7 @@ export default function BlockManagementOverview() {
       <PageHeader
         icon={Boxes}
         title="Portfolio overview"
-        description="Health across managed blocks — deep links into Compliance, Maintenance, Finance, and Blocks."
+        description="All managed blocks in one place — open a block for locations, people, assets, inspections, compliance, jobs, finance, and documents."
         actions={
           <div className="flex flex-wrap gap-2">
             <Link href="/block-management">
@@ -216,13 +226,12 @@ export default function BlockManagementOverview() {
                 Export
               </Button>
             </a>
-            <Link href="/blocks">
-              <Button variant="outline" data-testid="button-bm-all-blocks">
-                All blocks
-              </Button>
-            </Link>
             <Link href="/blocks/new">
-              <Button data-testid="button-bm-new-block">New block</Button>
+              <Button data-testid="button-bm-new-block">
+                <Plus className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2" />
+                <span className="hidden sm:inline">Add Block</span>
+                <span className="sm:hidden">Add</span>
+              </Button>
             </Link>
           </div>
         }
@@ -332,7 +341,7 @@ export default function BlockManagementOverview() {
               title="Blocks"
               value={data.blockCount}
               icon={Boxes}
-              href={`/blocks${filters.blockId ? `?highlight=${filters.blockId}` : ""}`}
+              href="#bm-portfolio-blocks"
               testId="kpi-bm-blocks"
             />
             <KpiTile
@@ -396,7 +405,10 @@ export default function BlockManagementOverview() {
             />
           </div>
 
-          <Card className="rounded-lg border-border/80 shadow-sm overflow-hidden">
+          <Card
+            id="bm-portfolio-blocks"
+            className="rounded-lg border-border/80 shadow-sm overflow-hidden scroll-mt-20"
+          >
             <CardHeader className="border-b border-border/70 bg-muted/20">
               <CardTitle className="text-base">Blocks in portfolio</CardTitle>
             </CardHeader>
@@ -408,7 +420,10 @@ export default function BlockManagementOverview() {
                     Adjust filters or create a block to start the portfolio.
                   </p>
                   <Link href="/blocks/new" className="inline-block mt-4">
-                    <Button size="sm">New block</Button>
+                    <Button size="sm" data-testid="button-bm-create-first-block">
+                      <Plus className="w-3 h-3 md:w-4 md:h-4 mr-1 md:mr-2" />
+                      Add Block
+                    </Button>
                   </Link>
                 </div>
               ) : (
@@ -418,25 +433,32 @@ export default function BlockManagementOverview() {
                       <tr className="border-b text-left text-muted-foreground">
                         <th className="px-4 py-3 font-medium">Name</th>
                         <th className="px-4 py-3 font-medium">Units</th>
+                        <th className="px-4 py-3 font-medium">Occupancy</th>
                         <th className="px-4 py-3 font-medium">Manager</th>
                         <th className="px-4 py-3 font-medium">Risk</th>
                         <th className="px-4 py-3 font-medium">Compliance</th>
+                        <th className="px-4 py-3 font-medium">Inspections</th>
+                        <th className="px-4 py-3 font-medium">Jobs</th>
                         <th className="px-4 py-3 font-medium">Next obligation</th>
-                        <th className="px-4 py-3 font-medium">Freshness</th>
                         <th className="px-4 py-3 font-medium">Status</th>
+                        <th className="px-4 py-3 font-medium text-right">Actions</th>
                       </tr>
                     </thead>
                     <tbody>
-                      {data.blocks.map((block) => (
+                      {data.blocks.map((block) => {
+                        const pendingInspections =
+                          (block.overdueInspections || 0) + (block.inspectionsDue || 0);
+                        const portfolioTrail = [
+                          { href: "/block-management", label: "Block Management" },
+                          { href: "/block-management/overview", label: "Portfolio overview" },
+                        ];
+                        return (
                         <tr key={block.id} className="border-b last:border-0 hover:bg-muted/40">
                           <td className="px-4 py-3">
                             <ContextualLink
-                              href={`/blocks/${block.id}`}
+                              href={`/blocks/${block.id}?tab=overview`}
                               fromLabel="Portfolio overview"
-                              trail={[
-                                { href: "/block-management", label: "Block Management" },
-                                { href: "/block-management/overview", label: "Portfolio overview" },
-                              ]}
+                              trail={portfolioTrail}
                             >
                               <span className="font-medium text-foreground hover:underline inline-flex items-center gap-2">
                                 <Building2 className="h-4 w-4 text-primary shrink-0" />
@@ -444,12 +466,17 @@ export default function BlockManagementOverview() {
                                   {block.name}
                                   <span className="block text-xs font-normal text-muted-foreground">
                                     {block.address}
+                                    {block.reference ? ` · Ref ${block.reference}` : ""}
+                                    {block.useType ? ` · ${block.useType}` : ""}
                                   </span>
                                 </span>
                               </span>
                             </ContextualLink>
                           </td>
                           <td className="px-4 py-3">{block.unitCount}</td>
+                          <td className="px-4 py-3 capitalize text-muted-foreground">
+                            {block.occupancyStatus || "—"}
+                          </td>
                           <td className="px-4 py-3 text-muted-foreground">
                             {block.managerName || "—"}
                           </td>
@@ -477,6 +504,39 @@ export default function BlockManagementOverview() {
                               "—"
                             )}
                           </td>
+                          <td className="px-4 py-3">
+                            <ContextualLink
+                              href={`/blocks/${block.id}?tab=inspections`}
+                              fromLabel="Portfolio overview"
+                              trail={portfolioTrail}
+                              className="inline-flex items-center gap-1 text-muted-foreground hover:text-foreground"
+                            >
+                              <ClipboardCheck className="h-3.5 w-3.5" />
+                              {pendingInspections > 0 ? (
+                                <span>
+                                  {block.overdueInspections > 0
+                                    ? `${block.overdueInspections} overdue`
+                                    : `${block.inspectionsDue} due`}
+                                </span>
+                              ) : (
+                                <span>0</span>
+                              )}
+                            </ContextualLink>
+                          </td>
+                          <td className="px-4 py-3 text-muted-foreground">
+                            {maintenanceEnabled ? (
+                              <ContextualLink
+                                href={`/blocks/${block.id}?tab=jobs`}
+                                fromLabel="Portfolio overview"
+                                trail={portfolioTrail}
+                                className="hover:underline"
+                              >
+                                {block.openMaintenance ?? 0}
+                              </ContextualLink>
+                            ) : (
+                              "—"
+                            )}
+                          </td>
                           <td className="px-4 py-3 text-muted-foreground text-xs">
                             {block.nextObligationHint || (
                               <span className="inline-flex items-center gap-1">
@@ -485,12 +545,34 @@ export default function BlockManagementOverview() {
                               </span>
                             )}
                           </td>
-                          <td className="px-4 py-3 text-xs text-muted-foreground capitalize">
-                            {block.sourceFreshness || "live"}
-                          </td>
                           <td className="px-4 py-3 capitalize">{block.status || "—"}</td>
+                          <td className="px-4 py-3 text-right">
+                            <div className="inline-flex items-center gap-1">
+                              <Link href={`/blocks/${block.id}/edit`}>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  className="h-8 w-8"
+                                  title="Edit block"
+                                  data-testid={`button-edit-portfolio-block-${block.id}`}
+                                >
+                                  <Pencil className="h-4 w-4" />
+                                </Button>
+                              </Link>
+                              <ContextualLink
+                                href={`/blocks/${block.id}?tab=overview`}
+                                fromLabel="Portfolio overview"
+                                trail={portfolioTrail}
+                              >
+                                <Button variant="outline" size="sm" className="h-8">
+                                  Open
+                                </Button>
+                              </ContextualLink>
+                            </div>
+                          </td>
                         </tr>
-                      ))}
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

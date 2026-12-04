@@ -1,5 +1,5 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -73,24 +73,47 @@ function getScore(value: string | undefined | null): number | null {
   return conditionScoreMap[value] ?? null;
 }
 
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Human label for section/field keys — strips UUIDs and noisy prefixes. */
 function formatIdentifierLabel(value: string | null | undefined): string {
   if (!value) return "";
 
-  return value
-    .replace(/[_/]+/g, " ")
-    .trim()
+  const cleaned = value
+    .replace(UUID_PATTERN, " ")
+    .replace(/\b(section|field|checkout|check[\s-]?out|check[\s-]?in)\b/gi, " ")
+    .replace(/[_/.\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "Item";
+
+  return cleaned
     .split(/\s+/)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
 }
 
 interface ConditionAlert {
+  sectionLabel: string;
   itemLabel: string;
   field: "condition" | "cleanliness";
   checkInScore: number;
   checkOutScore: number;
   percentageDrop: number;
 }
+
+type GroupedConditionAlert = {
+  sectionLabel: string;
+  itemLabel: string;
+  changes: Array<{
+    field: "condition" | "cleanliness";
+    checkInScore: number;
+    checkOutScore: number;
+    percentageDrop: number;
+  }>;
+};
 
 interface ComparisonReport {
   id: string;
@@ -290,23 +313,27 @@ export default function ComparisonReportDetail() {
     enabled: !!user?.organizationId,
   });
 
-  // Calculate condition/cleanliness alerts based on threshold
-  const conditionAlerts: ConditionAlert[] = [];
   const alertThreshold = organization?.comparisonAlertThreshold ?? 20;
 
-  if (report?.items) {
+  const conditionAlerts: ConditionAlert[] = useMemo(() => {
+    if (!report?.items) return [];
+    const alerts: ConditionAlert[] = [];
+
     for (const item of report.items) {
       const aiAnalysis = item.aiComparisonJson || {};
-      const itemLabel = `${item.sectionRef} - ${item.fieldKey}${item.itemRef ? ` (${item.itemRef})` : ""}`;
+      const sectionLabel = formatIdentifierLabel(item.sectionRef);
+      const itemLabel = formatIdentifierLabel(
+        [item.fieldKey, item.itemRef].filter(Boolean).join(" "),
+      );
 
-      // Check condition score drop
       if (aiAnalysis.checkInCondition && aiAnalysis.checkOutCondition) {
         const checkInScore = getScore(aiAnalysis.checkInCondition);
         const checkOutScore = getScore(aiAnalysis.checkOutCondition);
         if (checkInScore !== null && checkOutScore !== null && checkInScore > 0) {
           const percentageDrop = ((checkInScore - checkOutScore) / checkInScore) * 100;
           if (percentageDrop >= alertThreshold) {
-            conditionAlerts.push({
+            alerts.push({
+              sectionLabel,
               itemLabel,
               field: "condition",
               checkInScore,
@@ -317,14 +344,14 @@ export default function ComparisonReportDetail() {
         }
       }
 
-      // Check cleanliness score drop
       if (aiAnalysis.checkInCleanliness && aiAnalysis.checkOutCleanliness) {
         const checkInScore = getScore(aiAnalysis.checkInCleanliness);
         const checkOutScore = getScore(aiAnalysis.checkOutCleanliness);
         if (checkInScore !== null && checkOutScore !== null && checkInScore > 0) {
           const percentageDrop = ((checkInScore - checkOutScore) / checkInScore) * 100;
           if (percentageDrop >= alertThreshold) {
-            conditionAlerts.push({
+            alerts.push({
+              sectionLabel,
               itemLabel,
               field: "cleanliness",
               checkInScore,
@@ -335,7 +362,49 @@ export default function ComparisonReportDetail() {
         }
       }
     }
-  }
+
+    return alerts;
+  }, [report?.items, alertThreshold]);
+
+  const groupedConditionAlerts: GroupedConditionAlert[] = useMemo(() => {
+    const map = new Map<string, GroupedConditionAlert>();
+    for (const alert of conditionAlerts) {
+      const key = `${alert.sectionLabel}::${alert.itemLabel}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.changes.push({
+          field: alert.field,
+          checkInScore: alert.checkInScore,
+          checkOutScore: alert.checkOutScore,
+          percentageDrop: alert.percentageDrop,
+        });
+      } else {
+        map.set(key, {
+          sectionLabel: alert.sectionLabel,
+          itemLabel: alert.itemLabel,
+          changes: [
+            {
+              field: alert.field,
+              checkInScore: alert.checkInScore,
+              checkOutScore: alert.checkOutScore,
+              percentageDrop: alert.percentageDrop,
+            },
+          ],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [conditionAlerts]);
+
+  const alertsBySection = useMemo(() => {
+    const map = new Map<string, GroupedConditionAlert[]>();
+    for (const row of groupedConditionAlerts) {
+      const list = map.get(row.sectionLabel) || [];
+      list.push(row);
+      map.set(row.sectionLabel, list);
+    }
+    return Array.from(map.entries());
+  }, [groupedConditionAlerts]);
 
   const updateReportMutation = useMutation({
     mutationFn: async (updates: any) => {
@@ -611,22 +680,63 @@ export default function ComparisonReportDetail() {
         </div>
       </div>
 
-      {conditionAlerts.length > 0 && (
-        <Alert variant="destructive" data-testid="alert-condition-cleanliness">
+      {groupedConditionAlerts.length > 0 && (
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/[0.04]"
+          data-testid="alert-condition-cleanliness"
+        >
           <TrendingDown className="h-4 w-4" />
-          <AlertTitle>Significant Condition/Cleanliness Changes Detected</AlertTitle>
+          <AlertTitle className="text-base">
+            Significant condition &amp; cleanliness changes
+          </AlertTitle>
           <AlertDescription>
-            <p className="mb-2">
-              The following items show a drop of {alertThreshold}% or more between check-in and check-out:
-            </p>
-            <ul className="list-disc list-inside space-y-1">
-              {conditionAlerts.map((alert, index) => (
-                <li key={index} className="text-sm">
-                  <span className="font-medium">{formatIdentifierLabel(alert.itemLabel)}</span>:{" "}
-                  <span className="capitalize">{alert.field}</span> dropped from {alert.checkInScore}/5 to {alert.checkOutScore}/5 ({alert.percentageDrop}% decrease)
-                </li>
-              ))}
-            </ul>
+            <div className="mt-3 space-y-4 text-foreground">
+              <p className="text-sm text-muted-foreground">
+                Items with a drop of {alertThreshold}% or more between check-in and check-out
+                ({groupedConditionAlerts.length}{" "}
+                {groupedConditionAlerts.length === 1 ? "item" : "items"}).
+              </p>
+              <div className="space-y-4">
+                {alertsBySection.map(([section, rows]) => (
+                  <div key={section} className="space-y-2">
+                    <h4 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                      {section}
+                    </h4>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {rows.map((row) => (
+                        <div
+                          key={`${row.sectionLabel}-${row.itemLabel}`}
+                          className="rounded-lg border border-border/70 bg-background/80 p-3 shadow-sm"
+                        >
+                          <p className="text-sm font-medium text-foreground leading-snug">
+                            {row.itemLabel}
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {row.changes.map((change) => (
+                              <div
+                                key={change.field}
+                                className="inline-flex flex-col gap-0.5 rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-1.5"
+                              >
+                                <span className="text-[11px] font-semibold uppercase tracking-wide text-destructive">
+                                  {change.field}
+                                </span>
+                                <span className="text-xs tabular-nums text-foreground">
+                                  {change.checkInScore}/5 → {change.checkOutScore}/5
+                                  <span className="ml-1.5 text-destructive font-medium">
+                                    −{change.percentageDrop}%
+                                  </span>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </AlertDescription>
         </Alert>
       )}

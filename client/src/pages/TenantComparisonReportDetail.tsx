@@ -73,12 +73,22 @@ interface ComparisonReport {
   } | null;
 }
 
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
 function formatIdentifierLabel(value: string | null | undefined): string {
   if (!value) return "";
 
-  return value
-    .replace(/[_/]+/g, " ")
-    .trim()
+  const cleaned = value
+    .replace(UUID_PATTERN, " ")
+    .replace(/\b(section|field|checkout|check[\s-]?out|check[\s-]?in)\b/gi, " ")
+    .replace(/[_/.\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "Item";
+
+  return cleaned
     .split(/\s+/)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
