@@ -14,18 +14,48 @@ import { COMMON_COUNTRIES } from "@shared/countryUtils";
 import { MIN_PASSWORD_LENGTH } from "@shared/passwordPolicy";
 import { formGrid2 } from "@/lib/responsive";
 
+function registerModeFromUrl(path: string, search: string): boolean {
+  if (path === "/register") return true;
+  const mode = new URLSearchParams(search).get("mode");
+  return mode === "register";
+}
+
 export default function Auth() {
-  const [isLogin, setIsLogin] = useState(true);
+  const [location, navigate] = useLocation();
+  const searchParams = useSearch();
+  const [isLogin, setIsLogin] = useState(
+    () => !registerModeFromUrl(location.split("?")[0], searchParams),
+  );
   const [showPassword, setShowPassword] = useState(false);
   const [showConfirmPassword, setShowConfirmPassword] = useState(false);
   const { loginMutation, registerMutation, user } = useAuth();
-  const [, navigate] = useLocation();
-  const searchParams = useSearch();
   const { toast } = useToast();
+
+  // Keep form mode in sync when arriving via /register
+  useEffect(() => {
+    const path = location.split("?")[0];
+    setIsLogin(!registerModeFromUrl(path, searchParams));
+  }, [location, searchParams]);
   
   // Get return URL from query parameters
   const urlParams = new URLSearchParams(searchParams);
   const returnUrl = urlParams.get("returnUrl");
+
+  const switchToRegister = () => {
+    setIsLogin(false);
+    setLoginErrors({});
+    setRegisterErrors({});
+    const q = returnUrl ? `?returnUrl=${encodeURIComponent(returnUrl)}` : "";
+    navigate(`/register${q}`);
+  };
+
+  const switchToLogin = () => {
+    setIsLogin(true);
+    setLoginErrors({});
+    setRegisterErrors({});
+    const q = returnUrl ? `?returnUrl=${encodeURIComponent(returnUrl)}` : "";
+    navigate(`/auth${q}`);
+  };
 
   // Login form state
   const [loginEmail, setLoginEmail] = useState("");
@@ -39,8 +69,21 @@ export default function Auth() {
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
   const [countryCode, setCountryCode] = useState("GB");
+  const [referralCode, setReferralCode] = useState(() => {
+    try {
+      return (new URLSearchParams(searchParams).get("ref") || "").trim().toUpperCase();
+    } catch {
+      return "";
+    }
+  });
   const [registerErrors, setRegisterErrors] = useState<Record<string, string>>({});
   const [loginErrors, setLoginErrors] = useState<Record<string, string>>({});
+
+  // Prefill referral code if user lands with ?ref= after mount / navigation
+  useEffect(() => {
+    const fromUrl = (new URLSearchParams(searchParams).get("ref") || "").trim().toUpperCase();
+    if (fromUrl) setReferralCode(fromUrl);
+  }, [searchParams]);
 
   // Auto-detect country on component mount
   useEffect(() => {
@@ -161,6 +204,7 @@ export default function Auth() {
         password: trimmed.password,
         countryCode: trimmed.countryCode,
         role: "owner", // All self-registrations are owners
+        referralCode: referralCode.trim() || undefined,
       });
 
       if (result) {
@@ -184,7 +228,7 @@ export default function Auth() {
     <div className="flex min-h-dvh lg:h-dvh">
       {/* Left Column - Form */}
       <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 bg-background">
-        <div className="w-full max-w-md py-4 sm:py-8">
+        <div className="w-full max-w-lg py-4 sm:py-8">
           {/* Logo above card */}
           <div className="flex justify-center mb-6 sm:mb-8">
             <img src={BRAND_LOGO_MASTER} alt="Inspect360" className="h-12 sm:h-14 w-auto object-contain" />
@@ -493,6 +537,23 @@ export default function Auth() {
                     ) : null}
                   </div>
 
+                  <div className="space-y-2">
+                    <Label htmlFor="referral-code">
+                      Referral code{" "}
+                      <span className="text-muted-foreground font-normal">(optional)</span>
+                    </Label>
+                    <Input
+                      id="referral-code"
+                      type="text"
+                      placeholder="Partner code if you have one"
+                      value={referralCode}
+                      onChange={(e) => setReferralCode(e.target.value.toUpperCase())}
+                      disabled={registerMutation.isPending}
+                      autoCapitalize="characters"
+                      data-testid="input-referral-code"
+                    />
+                  </div>
+
                   <Button
                     type="submit"
                     className="w-full h-11 font-medium"
@@ -512,11 +573,7 @@ export default function Auth() {
                     <button
                       type="button"
                       className="text-primary hover:underline font-medium transition-all"
-                      onClick={() => {
-                        setIsLogin(false);
-                        setLoginErrors({});
-                        setRegisterErrors({});
-                      }}
+                      onClick={switchToRegister}
                       data-testid="button-switch-register"
                     >
                       Create your account
@@ -528,11 +585,7 @@ export default function Auth() {
                     <button
                       type="button"
                       className="text-primary hover:underline font-medium transition-all"
-                      onClick={() => {
-                        setIsLogin(true);
-                        setLoginErrors({});
-                        setRegisterErrors({});
-                      }}
+                      onClick={switchToLogin}
                       data-testid="button-switch-login"
                     >
                       Sign in

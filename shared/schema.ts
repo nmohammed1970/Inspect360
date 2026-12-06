@@ -142,6 +142,8 @@ export const registerUserSchema = insertUserSchema.pick({
   email: z.string().trim().email("Enter a valid email address"),
   countryCode: z.string().trim().length(2, "Country is required"), // ISO 3166-1 alpha-2
   password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+  /** Optional partner public code (also accepted via ?ref= / cookie). */
+  referralCode: z.string().trim().max(64).optional().or(z.literal("")),
 });
 
 export const loginUserSchema = z.object({
@@ -4492,4 +4494,5 @@ export * from "./whatsappSchema";
 
 /** Nov 2026 self-serve billing catalog + subscriptions */
 export * from "./billingCatalogSchema";
+export * from "./partnerProgrammeSchema";
 

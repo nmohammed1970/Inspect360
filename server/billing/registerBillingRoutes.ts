@@ -90,7 +90,7 @@ export function registerBillingCatalogRoutes(app: Express) {
         .where(eq(billingSubscriptions.organizationId, orgId))
         .limit(1);
 
-      // Self-heal stuck pending upgrades (e.g. trial £0 invoice / missed webhook).
+      // Self-heal stuck pending upgrades (e.g. £0 invoice / missed webhook).
       if (sub?.pendingPlanCode) {
         try {
           const healed = await planLimits.reconcilePendingUpgrade(orgId);
@@ -107,16 +107,16 @@ export function registerBillingCatalogRoutes(app: Express) {
         }
       }
 
-      // Trial = bonus only. Never grant plan SMS while trialing/incomplete.
-      // Self-heal orgs that already received the old mistaken backfill during trial.
+      // Legacy purchase-trial rows: clear leftover trial SMS backfill and treat as active once Stripe ends trial.
       if (sub?.status === "trialing" && sub.stripeSubscriptionId) {
         try {
           await creditRules.expireMistakenTrialPlanSmsBackfill(
             orgId,
             sub.stripeSubscriptionId,
           );
+          await creditRules.expireTrialCredits(orgId);
         } catch (e) {
-          console.warn("[billing] trial SMS backfill cleanup skipped:", e);
+          console.warn("[billing] legacy purchase-trial cleanup skipped:", e);
         }
       }
 
@@ -177,12 +177,29 @@ export function registerBillingCatalogRoutes(app: Express) {
         .where(eq(billingOrgSettings.organizationId, orgId))
         .limit(1);
       const balances = await creditRules.getBalances(orgId);
+
+      let partnerOwnDiscount: {
+        eligible: boolean;
+        percentOff: number;
+        attached: boolean;
+        couponId?: string;
+      } | null = null;
+      try {
+        const { ensurePartnerDiscountOnStripeSubscription } = await import(
+          "../partnerProgramme/discountService"
+        );
+        partnerOwnDiscount = await ensurePartnerDiscountOnStripeSubscription(orgId);
+      } catch (e) {
+        console.warn("[billing] partner own discount status skipped:", e);
+      }
+
       res.json({
         subscription: sub ?? null,
         settings: settings ?? null,
         balances,
         selfServeEnabled: await catalog.isSelfServeEnabled(),
         companyModuleAccess,
+        partnerOwnDiscount,
       });
     } catch (error) {
       console.error("[billing] v2 subscription failed:", error);
@@ -467,7 +484,13 @@ export function registerBillingCatalogRoutes(app: Express) {
   app.put("/api/admin/billing/config", isAdminAuthenticated, async (req: any, res) => {
     try {
       const entries = req.body?.config && typeof req.body.config === "object" ? req.body.config : {};
+      const removedPurchaseTrialKeys = new Set([
+        "trial_days",
+        "trial_inspection_credits",
+        "trial_sms_credits",
+      ]);
       for (const [k, v] of Object.entries(entries)) {
+        if (removedPurchaseTrialKeys.has(String(k))) continue;
         await catalog.setConfigValue(String(k), String(v));
       }
       await catalog.writeBillingAudit({

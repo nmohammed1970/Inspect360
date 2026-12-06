@@ -665,18 +665,17 @@ export default function AdminBillingPricing() {
       <Card className="shadow-none">
         <CardHeader>
           <CardTitle className="text-lg">Platform config</CardTitle>
-          <CardDescription>Trial, credits, and enquire defaults</CardDescription>
+          <CardDescription>Credits, money-back, and enquire defaults</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             {[
-              ["trial_days", "Trial days"],
-              ["trial_inspection_credits", "Trial inspection credits"],
-              ["trial_sms_credits", "Trial SMS credits"],
               ["photos_per_credit", "Photos per credit"],
               ["enquire_calendly_url", "Enquire Calendly URL"],
               ["auto_topup_max_per_month", "Auto top-up max / month"],
               ["payment_failure_readonly_days", "Payment failure → read-only days"],
+              ["money_back_days", "Money-back days"],
+              ["money_back_enabled", "Money-back enabled (true/false)"],
             ].map(([key, label]) => (
               <div key={key} className="space-y-1.5">
                 <Label htmlFor={key}>{label}</Label>

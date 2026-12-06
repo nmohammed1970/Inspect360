@@ -16,6 +16,7 @@
     "test:billing": "tsx server/billing/catalogValidation.test.ts",
     "test:billing:all": "node server/billing/runAllBillingTests.mjs",
     "test:whatsapp": "tsx server/whatsapp/webhook.test.ts",
+    "test:partner": "tsx server/partnerProgramme/partnerProgramme.test.ts",
     "seed:billing": "tsx server/billing/seedCatalog.ts",
     "seed:demo": "tsx server/scripts/seedInspect360Demo.ts"
   },

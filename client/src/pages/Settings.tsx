@@ -18,7 +18,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Settings as SettingsIcon, Tags, Users, Plus, Edit2, Trash2, Plug, UsersIcon, Building2, Upload, X, FileText, ClipboardList, ChevronUp, ChevronDown, Award, Image as ImageIcon, ExternalLink, Calendar, Pencil, DoorOpen, Bell, SlidersHorizontal, Loader2, Palette, RotateCcw, BookOpen, UserCog } from "lucide-react";
+import { Settings as SettingsIcon, Tags, Users, Plus, Edit2, Trash2, Plug, UsersIcon, Building2, Upload, X, FileText, ClipboardList, ChevronUp, ChevronDown, Award, Image as ImageIcon, ExternalLink, Calendar, Pencil, DoorOpen, Bell, SlidersHorizontal, Loader2, Palette, RotateCcw, BookOpen, UserCog, Handshake } from "lucide-react";
 import { insertInspectionCategorySchema, insertComplianceDocumentTypeSchema, insertComplianceDocumentSchema, type InspectionCategory, type ComplianceDocumentType, type ComplianceDocument, type Organization, type User, type OrganizationTrademark } from "@shared/schema";
 import InspectionTemplatesContent from "./InspectionTemplates";
 import CompletionChecklistsContent from "./CompletionChecklists";
@@ -68,11 +68,12 @@ const categoryFormSchema = insertInspectionCategorySchema.extend({
 
 type CategoryFormValues = z.infer<typeof categoryFormSchema>;
 
-type SettingsSection = 'branding' | 'internal-modules' | 'templates' | 'completion-checklists' | 'categories' | 'document-types' | 'teams' | 'price-book' | 'maintenance-admin' | 'team' | 'integrations' | 'tenant-portal' | 'late-rent' | 'tenant-sms';
+type SettingsSection = 'branding' | 'internal-modules' | 'partner-programme' | 'templates' | 'completion-checklists' | 'categories' | 'document-types' | 'teams' | 'price-book' | 'maintenance-admin' | 'team' | 'integrations' | 'tenant-portal' | 'late-rent' | 'tenant-sms';
 
 const SETTINGS_SECTIONS: SettingsSection[] = [
   "branding",
   "internal-modules",
+  "partner-programme",
   "templates",
   "completion-checklists",
   "categories",
@@ -94,6 +95,12 @@ function isSettingsSection(value: string | null): value is SettingsSection {
 const settingsMenuItems: { id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }>; href?: string }[] = [
   { id: 'branding', label: 'Company Branding', icon: Building2 },
   { id: 'internal-modules', label: 'Internal Modules', icon: SlidersHorizontal },
+  {
+    id: 'partner-programme',
+    label: 'Partner Programme',
+    icon: Handshake,
+    href: '/settings/partner-programme',
+  },
   { id: 'templates', label: 'Inspection Templates', icon: ClipboardList },
   { id: 'completion-checklists', label: 'Completion Checklists', icon: ClipboardList },
   { id: 'document-types', label: 'Compliance Documents', icon: FileText },

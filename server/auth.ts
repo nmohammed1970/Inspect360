@@ -423,6 +423,28 @@ export async function setupAuth(app: Express) {
             console.error("Warning: Failed to record trial creation:", auditError);
           }
 
+          // Partner Programme: lock referral attribution at organisation registration.
+          try {
+            const { lockAttributionAtRegistration } = await import(
+              "./partnerProgramme/attributionService"
+            );
+            const referralToken =
+              (typeof req.body?.referralToken === "string" && req.body.referralToken) ||
+              (typeof req.cookies?.i360_ref === "string" && req.cookies.i360_ref) ||
+              null;
+            const referralCode =
+              (typeof req.body?.referralCode === "string" && req.body.referralCode) ||
+              (typeof req.query?.ref === "string" && req.query.ref) ||
+              null;
+            await lockAttributionAtRegistration({
+              customerOrganizationId: organization.id,
+              referralToken,
+              referralCode,
+            });
+          } catch (refErr) {
+            console.warn("[partner] attribution lock skipped:", refErr);
+          }
+
           // Grant welcome credits that expire with the trial. They are not paid entitlement.
           try {
             const batches = await storage.getCreditBatchesByOrganization(organization.id);

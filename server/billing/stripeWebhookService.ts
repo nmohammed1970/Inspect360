@@ -4,6 +4,7 @@ import {
   billingSubscriptions,
   billingWebhookEvents,
 } from "@shared/billingCatalogSchema";
+import { getUncachableStripeClient } from "../stripeClient";
 import * as catalog from "./catalogService";
 import { applyCheckoutCompletedFromStripe } from "./subscriptionLifecycle";
 import {
@@ -71,6 +72,23 @@ export async function processBillingV2WebhookEvent(event: {
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
         handled = await handleSubscriptionChange(event.data.object, event.type);
+        break;
+      }
+      case "charge.refunded": {
+        handled = await handleChargeRefunded(event.data.object);
+        break;
+      }
+      case "charge.dispute.created": {
+        handled = await handleDisputeCreated(event.data.object);
+        break;
+      }
+      case "charge.dispute.closed": {
+        handled = await handleDisputeClosed(event.data.object);
+        break;
+      }
+      case "credit_note.created": {
+        // Prefer refund id linkage; credit notes alone do not double-reverse when charge.refunded also fires.
+        handled = await handleCreditNoteCreated(event.data.object);
         break;
       }
       default:
@@ -179,7 +197,7 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
     }
   }
 
-  // Paid invoices only (skip $0 trial invoices). Grant plan credits and expire trial bonus.
+  // Paid invoices only (skip £0 settlement invoices). Grant plan credits; expire any leftover purchase-trial bonus batches.
   const shouldGrantPlanCredits =
     sub.planCode !== "pending" &&
     amountPaid > 0 &&
@@ -210,6 +228,28 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
       expiresAt: expiresAt || null,
       grantKey: planPeriodGrantKey(stripeSubId, periodStart),
     });
+
+    // Partner Programme commission (idempotent; no-op if disabled / ineligible).
+    try {
+      const {
+        accrueCommissionFromCollection,
+        estimateEligibleLicenceMinorFromInvoice,
+      } = await import("../partnerProgramme/commissionEngine");
+      const eligible = await estimateEligibleLicenceMinorFromInvoice(invoice, sub.planCode);
+      await accrueCommissionFromCollection({
+        customerOrganizationId: sub.organizationId,
+        providerInvoiceId: String(invoice.id),
+        paymentRef: invoice.payment_intent ? String(invoice.payment_intent) : invoice.id,
+        planCode: sub.planCode,
+        eligibleAmountMinor: eligible,
+        currency: String(invoice.currency || sub.currency || "GBP").toUpperCase(),
+        cycle: planCycle,
+        periodStart,
+        periodEnd,
+      });
+    } catch (e) {
+      console.warn("[billing] partner commission accrual skipped:", e);
+    }
   }
 
   try {
@@ -250,12 +290,10 @@ async function handlePaymentFailed(invoice: any): Promise<boolean> {
   }
 
   if (onlyUpgradeProrationFailed) {
-    const keepStatus =
-      sub.status === "trialing" || sub.status === "active" ? sub.status : "active";
     await db
       .update(billingSubscriptions)
       .set({
-        status: keepStatus,
+        status: "active",
         updatedAt: new Date(),
       })
       .where(eq(billingSubscriptions.organizationId, sub.organizationId));
@@ -303,8 +341,20 @@ async function handleSubscriptionChange(stripeSub: any, eventType: string): Prom
     return true;
   }
 
+  // End legacy Stripe purchase trials immediately — app no longer grants subscribe trials.
+  if (eventType === "customer.subscription.updated" && stripeSub.status === "trialing" && stripeSub.id) {
+    try {
+      const stripe = await getUncachableStripeClient();
+      await stripe.subscriptions.update(String(stripeSub.id), { trial_end: "now" });
+      // Follow-up subscription.updated (active) will persist status and grant credits.
+      return true;
+    } catch (e) {
+      console.error("[billing] failed to end Stripe purchase trial:", e);
+    }
+  }
+
   const statusMap: Record<string, string> = {
-    trialing: "trialing",
+    trialing: "active", // never persist purchase trials locally
     active: "active",
     past_due: "past_due",
     canceled: "canceled",
@@ -320,8 +370,7 @@ async function handleSubscriptionChange(stripeSub: any, eventType: string): Prom
     sub.pendingPlanCode &&
     (mapped === "past_due" || mapped === "incomplete" || mapped === "unpaid")
   ) {
-    mapped =
-      sub.status === "trialing" || sub.status === "active" ? sub.status : "active";
+    mapped = "active";
   }
   const periodStart = stripeSub.current_period_start
     ? new Date(stripeSub.current_period_start * 1000)
@@ -336,7 +385,7 @@ async function handleSubscriptionChange(stripeSub: any, eventType: string): Prom
       cancelAtPeriodEnd: Boolean(stripeSub.cancel_at_period_end),
       periodStart,
       periodEnd,
-      trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : sub.trialEnd,
+      trialEnd: null,
       updatedAt: new Date(),
     })
     .where(eq(billingSubscriptions.organizationId, sub.organizationId));
@@ -355,7 +404,7 @@ async function handleSubscriptionChange(stripeSub: any, eventType: string): Prom
     }
   }
 
-  // Only when leaving trial / incomplete → active (renewals are handled by invoice.paid).
+  // When becoming active (including ending a legacy purchase trial), grant plan credits.
   // Idempotent with invoice.paid via the same planPeriodGrantKey.
   if (
     mapped === "active" &&
@@ -380,6 +429,86 @@ async function handleSubscriptionChange(stripeSub: any, eventType: string): Prom
       cycle: (sub.cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly",
       expiresAt: expiresAt || null,
       grantKey: planPeriodGrantKey(String(stripeSub.id), start),
+    });
+  }
+  return true;
+}
+
+async function handleChargeRefunded(charge: any): Promise<boolean> {
+  const invoiceId =
+    typeof charge.invoice === "string" ? charge.invoice : charge.invoice?.id || null;
+  const customerId =
+    typeof charge.customer === "string" ? charge.customer : charge.customer?.id || null;
+  if (!invoiceId && !customerId) return false;
+  const sub = await findSubByStripe({
+    invoice: invoiceId,
+    customer: customerId,
+    metadata: charge.metadata || {},
+  });
+  if (!sub) return false;
+  try {
+    const { reverseCommissionForRefund } = await import("../partnerProgramme/commissionEngine");
+    const amountRefunded = Number(charge.amount_refunded || 0);
+    const taxPortion = 0; // net approximation; commission engine uses eligible net
+    await reverseCommissionForRefund({
+      customerOrganizationId: sub.organizationId,
+      providerInvoiceId: String(invoiceId || charge.id),
+      refundId: String(charge.id),
+      eligibleRefundMinor: Math.max(0, amountRefunded - taxPortion),
+      currency: String(charge.currency || "GBP").toUpperCase(),
+    });
+  } catch (e) {
+    console.warn("[billing] partner refund reverse skipped:", e);
+  }
+  return true;
+}
+
+async function handleCreditNoteCreated(creditNote: any): Promise<boolean> {
+  // If a refund already exists on the credit note, charge.refunded owns the reversal.
+  if (creditNote.refund) return true;
+  const invoiceId =
+    typeof creditNote.invoice === "string" ? creditNote.invoice : creditNote.invoice?.id;
+  if (!invoiceId) return false;
+  const sub = await findSubByStripe({ invoice: invoiceId, metadata: {} });
+  if (!sub) return false;
+  try {
+    const { reverseCommissionForRefund } = await import("../partnerProgramme/commissionEngine");
+    await reverseCommissionForRefund({
+      customerOrganizationId: sub.organizationId,
+      providerInvoiceId: String(invoiceId),
+      refundId: `cn:${creditNote.id}`,
+      eligibleRefundMinor: Number(creditNote.amount || 0),
+      currency: String(creditNote.currency || "GBP").toUpperCase(),
+    });
+  } catch (e) {
+    console.warn("[billing] partner credit-note reverse skipped:", e);
+  }
+  return true;
+}
+
+async function handleDisputeCreated(dispute: any): Promise<boolean> {
+  const charge = dispute.charge;
+  const invoiceId = dispute.invoice || null;
+  try {
+    const { holdCommissionForDispute } = await import("../partnerProgramme/commissionEngine");
+    if (invoiceId) await holdCommissionForDispute(String(invoiceId));
+    else if (charge) await holdCommissionForDispute(String(charge));
+  } catch (e) {
+    console.warn("[billing] partner dispute hold skipped:", e);
+  }
+  return true;
+}
+
+async function handleDisputeClosed(dispute: any): Promise<boolean> {
+  // Lost disputes typically also emit refunds; won disputes leave accruals.
+  if (String(dispute.status) === "lost") {
+    return handleChargeRefunded({
+      id: `dispute:${dispute.id}`,
+      invoice: dispute.invoice,
+      customer: dispute.customer,
+      amount_refunded: Number(dispute.amount || 0),
+      currency: dispute.currency,
+      metadata: {},
     });
   }
   return true;

@@ -6,6 +6,7 @@ import type { MatchedRoute, ResourceMeta, ShellKind, BreadcrumbItem } from "./ty
  */
 export const BREADCRUMB_EXCLUSIONS: string[] = [
   "/auth",
+  "/register",
   "/forgot-password",
   "/reset-password",
   "/tenant/login",

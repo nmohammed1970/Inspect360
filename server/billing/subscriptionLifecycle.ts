@@ -10,7 +10,12 @@ import {
 } from "@shared/billingCatalogSchema";
 import { storage as appStorage } from "../storage";
 import * as catalog from "./catalogService";
-import { grantPdfCredits } from "./creditRules";
+import {
+  grantPdfCredits,
+  grantPlanIncludedCredits,
+  planPeriodGrantKey,
+  expireTrialCredits,
+} from "./creditRules";
 
 function requireUrl(url: string, label: string) {
   if (!url || !/^https?:\/\//i.test(url)) {
@@ -199,16 +204,15 @@ export async function createCheckoutSession(input: {
   }
 
   const customerId = await ensureStripeCustomer(input.organizationId, input.email);
-  const trialDays = Number(await catalog.getConfigValue("trial_days", "14"));
 
-  const session = await createCheckoutSessionWithOptionalTax(stripe, {
+  // No purchase/subscribe trial — paid billing starts immediately (signup org trial is separate).
+  const sessionParams: Record<string, unknown> = {
     mode: "subscription",
     customer: customerId,
     success_url: input.successUrl,
     cancel_url: input.cancelUrl,
     line_items: [{ price: stripePriceId, quantity: 1 }],
     subscription_data: {
-      trial_period_days: trialDays > 0 ? trialDays : undefined,
       metadata: {
         organizationId: input.organizationId,
         planCode: input.planCode,
@@ -226,7 +230,20 @@ export async function createCheckoutSession(input: {
       billingV2: "true",
       purpose: "plan_subscribe",
     },
-  });
+  };
+
+  // Partner own-licence 20% discount (private coupon; never a public promo code).
+  try {
+    const { partnerOwnDiscountForOrg } = await import("../partnerProgramme/discountService");
+    const discount = await partnerOwnDiscountForOrg(input.organizationId);
+    if (discount?.coupon) {
+      sessionParams.discounts = [{ coupon: discount.coupon }];
+    }
+  } catch (e) {
+    console.warn("[billing] partner discount skipped:", e);
+  }
+
+  const session = await createCheckoutSessionWithOptionalTax(stripe, sessionParams);
 
   await catalog.writeBillingAudit({
     actorType: "user",
@@ -379,7 +396,7 @@ export async function confirmCheckoutSessionFromClient(input: {
     err.status = 409;
     throw err;
   }
-  // Subscriptions with trial can be complete with payment_status "no_payment_required"
+  // Subscriptions can be complete with payment_status "no_payment_required" (legacy) or paid immediately.
   if (session.status && session.status !== "complete") {
     const err: any = new Error(`Checkout status is ${session.status}`);
     err.status = 409;
@@ -454,14 +471,39 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
     const cycle = (session.metadata.cycle || "yearly") as "monthly" | "yearly";
     const priceVersionId = session.metadata.priceVersionId as string;
     const amountMinor = Number(session.metadata.amountMinor || 0);
-    const trialDays = Number(await catalog.getConfigValue("trial_days", "14"));
-    const trialEnd = new Date();
-    trialEnd.setDate(trialEnd.getDate() + trialDays);
 
     const stripeSubId =
       typeof session.subscription === "string"
         ? session.subscription
         : session.subscription?.id || null;
+
+    let periodStart = new Date();
+    let periodEnd: Date | null = null;
+    let mappedStatus = "active";
+
+    if (stripeSubId) {
+      try {
+        const stripe = await getUncachableStripeClient();
+        let stripeSub: any = await stripe.subscriptions.retrieve(stripeSubId);
+        // End any Stripe-managed purchase trial immediately (legacy or misconfigured).
+        if (stripeSub.status === "trialing") {
+          stripeSub = await stripe.subscriptions.update(stripeSubId, { trial_end: "now" });
+        }
+        if (stripeSub.current_period_start) {
+          periodStart = new Date(stripeSub.current_period_start * 1000);
+        }
+        if (stripeSub.current_period_end) {
+          periodEnd = new Date(stripeSub.current_period_end * 1000);
+        }
+        if (stripeSub.status === "active") mappedStatus = "active";
+        else if (stripeSub.status === "past_due") mappedStatus = "past_due";
+        else if (stripeSub.status === "incomplete") mappedStatus = "incomplete";
+        else if (stripeSub.status === "canceled") mappedStatus = "canceled";
+        else mappedStatus = stripeSub.status === "trialing" ? "active" : mappedStatus;
+      } catch (e) {
+        console.warn("[billing] retrieve/end Stripe subscription after checkout failed:", e);
+      }
+    }
 
     await db
       .insert(billingSubscriptions)
@@ -470,10 +512,10 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
         planCode,
         cycle,
         priceVersionId,
-        status: "trialing",
-        trialEnd,
-        periodStart: new Date(),
-        periodEnd: trialEnd,
+        status: mappedStatus,
+        trialEnd: null,
+        periodStart,
+        periodEnd,
         stripeCustomerId:
           typeof session.customer === "string" ? session.customer : session.customer?.id,
         stripeSubscriptionId: stripeSubId,
@@ -486,18 +528,16 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
           planCode,
           cycle,
           priceVersionId,
-          status: "trialing",
-          trialEnd,
-          periodStart: new Date(),
-          periodEnd: trialEnd,
+          status: mappedStatus,
+          trialEnd: null,
+          periodStart,
+          periodEnd,
           stripeSubscriptionId: stripeSubId,
           amountMinorFrozen: amountMinor,
           updatedAt: new Date(),
         },
       });
 
-    // Trial start: ONLY trial-bonus credits (config-driven). Plan inclusion is granted
-    // when Stripe bills after trial ends (invoice.paid / subscription → active).
     // AI Inspections plans cannot use Property Internal Modules — force them OFF.
     try {
       const { enforceAiPlanCompanyModuleLocks } = await import("./companyModulePlanLocks");
@@ -506,43 +546,24 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
       console.error("[Checkout] AI plan company-module lock failed:", lockErr);
     }
 
-    const inspBonus = Number(await catalog.getConfigValue("trial_inspection_credits", "0"));
-    const smsBonus = Number(await catalog.getConfigValue("trial_sms_credits", "0"));
-    const existingBatches = await appStorage.getCreditBatchesByOrganization(orgId);
-    const hasGrantKey = (key: string) =>
-      existingBatches.some((b: any) => {
-        const meta = (b.metadataJson || {}) as Record<string, unknown>;
-        return meta.grantKey === key;
-      });
-
-    if (inspBonus > 0 && !hasGrantKey(`trial:${session.id}:inspection`)) {
-      await grantPdfCredits({
+    // Expire any leftover purchase-trial bonus batches, then grant plan inclusion.
+    await expireTrialCredits(orgId);
+    if (stripeSubId && planCode && planCode !== "pending" && mappedStatus === "active") {
+      const planCycle = (cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly";
+      const expiresAt =
+        planCycle === "yearly"
+          ? periodEnd
+          : (() => {
+              const d = new Date();
+              d.setMonth(d.getMonth() + 3);
+              return d;
+            })();
+      await grantPlanIncludedCredits({
         organizationId: orgId,
-        kind: "inspection",
-        quantity: inspBonus,
-        source: "plan_inclusion",
-        expiresAt: trialEnd,
-        metadata: {
-          trial: true,
-          sessionId: session.id,
-          bonus: true,
-          grantKey: `trial:${session.id}:inspection`,
-        },
-      });
-    }
-    if (smsBonus > 0 && !hasGrantKey(`trial:${session.id}:sms`)) {
-      await grantPdfCredits({
-        organizationId: orgId,
-        kind: "sms",
-        quantity: smsBonus,
-        source: "plan_inclusion",
-        expiresAt: trialEnd,
-        metadata: {
-          trial: true,
-          sessionId: session.id,
-          bonus: true,
-          grantKey: `trial:${session.id}:sms`,
-        },
+        planCode,
+        cycle: planCycle,
+        expiresAt: expiresAt || null,
+        grantKey: planPeriodGrantKey(stripeSubId, periodStart),
       });
     }
 

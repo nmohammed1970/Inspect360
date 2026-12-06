@@ -101,10 +101,9 @@ export async function grantPlanIncludedCredits(input: {
 }
 
 /**
- * Zero out remaining credits from trial-bonus batches (metadata.trial === true).
- * Also clears mistaken plan-SMS backfills (grantKey backfill-sms:*) that were issued
- * during trial before that path was restricted to paid/active only.
- * Called when the subscription leaves trial and plan credits are granted.
+ * Zero out remaining credits from legacy purchase-trial bonus batches (metadata.trial === true).
+ * Also clears mistaken plan-SMS backfills (grantKey backfill-sms:*).
+ * Purchase/subscribe trials are no longer granted; this cleans leftover batches.
  */
 export async function expireTrialCredits(organizationId: string): Promise<number> {
   const batches = await storage.getCreditBatchesByOrganization(organizationId);
@@ -154,8 +153,7 @@ export async function hasPlanSmsGrantForSubscription(
 }
 
 /**
- * While still trialing, expire any plan-SMS backfill batches that should never
- * have been issued (trial = bonus only). Safe no-op when none exist.
+ * Expire legacy mistaken plan-SMS backfill batches. Safe no-op when none exist.
  */
 export async function expireMistakenTrialPlanSmsBackfill(
   organizationId: string,

@@ -110,7 +110,7 @@ type Plan = {
 };
 
 type Template = {
-  id: string;
+    id: string;
   name: string;
   version: number;
 };
@@ -890,10 +890,10 @@ export default function MobilisationPage() {
               disabled={!canCreate || createMutation.isPending}
               onClick={() => createMutation.mutate()}
             >
-              Create from template
-            </Button>
+            Create from template
+          </Button>
           </div>
-        </div>
+      </div>
       </BmPanel>
 
       {plans.length === 0 ? (

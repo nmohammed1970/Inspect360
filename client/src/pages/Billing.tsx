@@ -271,9 +271,10 @@ function formatGbp(minor: number, currency = "gbp") {
 
 function statusMeta(status?: string | null) {
   const s = (status || "unknown").toLowerCase();
+  // Legacy "trialing" (purchase trial removed) is shown as Active.
   if (s === "active" || s === "trialing") {
     return {
-      label: s === "trialing" ? "Trial" : "Active",
+      label: "Active",
       className: "bg-emerald-500/15 text-emerald-700 border-emerald-500/25 dark:text-emerald-400",
     };
   }
@@ -333,11 +334,25 @@ export default function Billing() {
     settings: any;
     balances: { inspection: number; sms: number; total: number };
     selfServeEnabled: boolean;
+    partnerOwnDiscount?: {
+      eligible: boolean;
+      percentOff: number;
+      attached: boolean;
+      couponId?: string;
+    } | null;
   }>({
     queryKey: ["/api/billing/v2/subscription"],
     queryFn: async () => (await apiRequest("GET", "/api/billing/v2/subscription")).json(),
     retry: false,
   });
+
+  const partnerDiscountPct =
+    v2?.partnerOwnDiscount?.eligible && v2.partnerOwnDiscount.percentOff > 0
+      ? v2.partnerOwnDiscount.percentOff
+      : 0;
+  const partnerDiscountActive = partnerDiscountPct > 0;
+  const discountedMinor = (amountMinor: number) =>
+    Math.round((amountMinor * (100 - partnerDiscountPct)) / 100);
 
   // Match the toggle to an existing subscription cycle once; keep monthly for new orgs.
   useEffect(() => {
@@ -539,13 +554,10 @@ export default function Billing() {
         queryClient.invalidateQueries({ queryKey: ["/api/organizations"] }),
         queryClient.invalidateQueries({ queryKey: ["/api/marketplace/my-modules"] }),
       ]);
-      const onTrial = v2?.subscription?.status === "trialing";
       toast({
         title: enabled ? "HMO add-on enabled" : "HMO add-on disabled",
         description: enabled
-          ? onTrial
-            ? "HMO is on now. No charge during your plan trial — Stripe may show a £0 invoice. The add-on fee starts when the trial ends."
-            : "HMO Compliance is available under Internal Modules. The add-on is billed on your subscription."
+          ? "HMO Compliance is available under Internal Modules. The add-on is billed on your subscription."
           : "HMO screens are hidden. Existing HMO data is kept.",
       });
     } catch (e: any) {
@@ -802,6 +814,23 @@ export default function Billing() {
           }
         />
 
+        {partnerDiscountActive ? (
+          <div className="rounded-xl border border-teal-500/30 bg-teal-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+            <div>
+              <p className="text-sm font-semibold text-teal-900 dark:text-teal-100">
+                Partner licence discount: {partnerDiscountPct}% off
+              </p>
+              <p className="text-xs text-muted-foreground mt-0.5">
+                Your organisation is an active partner. Plan prices below show your partner rate.
+                Stripe applies this automatically on checkout, plan changes, and renewals.
+              </p>
+            </div>
+            <Badge className="bg-teal-600/15 text-teal-800 border-teal-600/25 hover:bg-teal-600/15">
+              {partnerDiscountPct}% OFF
+            </Badge>
+          </div>
+        ) : null}
+
         {/* Current plan */}
         <Card>
           <CardContent className="p-4 md:p-5">
@@ -821,16 +850,6 @@ export default function Billing() {
                         </Badge>
                       ) : null}
               </div>
-                    {subStatus === "trialing" ? (
-                <p className="text-sm text-muted-foreground">
-                        You are on {planName} limits during trial
-                        {v2?.subscription?.trialEnd
-                          ? ` until ${format(new Date(v2.subscription.trialEnd), "dd MMM yyyy")}`
-                          : ""}
-                        . Upgrading the plan does not end the trial — billing for {planName} starts
-                        when the trial ends.
-                      </p>
-                    ) : null}
                     {v2?.subscription?.cancelAtPeriodEnd ? (
                       <p className="text-sm text-amber-700 dark:text-amber-400">
                         Cancels at the end of the current billing period.
@@ -1189,6 +1208,23 @@ export default function Billing() {
                       <CardContent className="space-y-4 flex-1">
                         {plan.enquireOnly ? (
                           <p className="text-3xl font-bold tracking-tight">Custom</p>
+                        ) : partnerDiscountActive && amount > 0 ? (
+                          <div className="space-y-1">
+                            <div className="flex flex-wrap items-baseline gap-2">
+                              <span className="text-lg text-muted-foreground line-through decoration-2">
+                                {formatGbp(amount)}
+                              </span>
+                              <span className="text-3xl font-bold tracking-tight text-teal-800 dark:text-teal-300">
+                                {formatGbp(discountedMinor(amount))}
+                              </span>
+                              <span className="text-sm font-normal text-muted-foreground">
+                                /{billingCycle === "yearly" ? "year" : "month"}
+                              </span>
+                            </div>
+                            <p className="text-xs font-medium text-teal-800 dark:text-teal-300">
+                              Partner {partnerDiscountPct}% off
+                            </p>
+                          </div>
                         ) : (
                           <p className="text-3xl font-bold tracking-tight">
                             {formatGbp(amount)}
@@ -1492,16 +1528,6 @@ export default function Billing() {
                     </div>
                   </CardHeader>
                   <CardContent className="space-y-3">
-                    {!hmoIncludedFree && subStatus === "trialing" ? (
-                      <p className="text-xs text-amber-800 leading-relaxed">
-                        You’re on a plan trial
-                        {v2?.subscription?.trialEnd
-                          ? ` until ${format(new Date(v2.subscription.trialEnd), "dd MMM yyyy")}`
-                          : ""}
-                        . Enabling HMO now unlocks it immediately, but Stripe charges £0 until the
-                        trial ends — then the add-on fee is included on the next real invoice.
-                      </p>
-                    ) : null}
                     <div className="flex items-center justify-between gap-3">
                       {!hmoIncludedFree ? (
                         <p className="text-xs text-muted-foreground">

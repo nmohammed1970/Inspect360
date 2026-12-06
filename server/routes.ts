@@ -23050,6 +23050,8 @@ ${optionalNotes || "No details provided."}`;
 
   const { registerBillingCatalogRoutes } = await import("./billing/registerBillingRoutes");
   registerBillingCatalogRoutes(app);
+  const { registerPartnerProgrammeRoutes } = await import("./partnerProgramme/routes");
+  registerPartnerProgrammeRoutes(app);
   const { registerAdminInspectionTemplateRoutes } = await import("./adminInspectionTemplateRoutes");
   registerAdminInspectionTemplateRoutes(app, isAdminAuthenticated);
   const { registerMaintenanceQuoteRoutes } = await import("./maintenance/quoteRoutes");

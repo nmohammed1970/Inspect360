@@ -102,6 +102,9 @@ import AdminCreditRequests from "@/pages/AdminCreditRequests";
 import AdminTeam from "@/pages/AdminTeam";
 import AdminUnitPricing from "@/pages/AdminUnitPricing";
 import AdminBillingPricing from "@/pages/AdminBillingPricing";
+import AdminPartnerProgramme from "@/pages/admin/partner-programme/AdminPartnerProgramme";
+import PartnerProgrammePortal from "@/pages/PartnerProgrammePortal";
+import { PartnerReferralCapture } from "@/components/PartnerReferralCapture";
 import AdminInspectionTemplates from "@/pages/AdminInspectionTemplates";
 import Pricing from "@/pages/Pricing";
 import KnowledgeBase from "@/pages/KnowledgeBase";
@@ -190,6 +193,7 @@ function AppContent() {
   const publicRoutes = [
     "/",
     "/auth",
+    "/register",
     "/forgot-password",
     "/reset-password",
     "/admin/login",
@@ -359,6 +363,13 @@ function AppContent() {
               </AdminPageWrapper>
             )}
           </Route>
+          <Route path="/admin/partner-programme">
+            {() => (
+              <AdminPageWrapper>
+                <AdminPartnerProgramme />
+              </AdminPageWrapper>
+            )}
+          </Route>
           <Route path="/admin/credit-requests">
             {() => (
               <AdminPageWrapper>
@@ -441,13 +452,7 @@ function AppContent() {
         <Switch>
           <Route path="/" component={Auth} />
           <Route path="/auth" component={Auth} />
-          <Route path="/public/quotes/:token" component={PublicQuote} />
-          <Route path="/public/invoices/:token" component={PublicInvoice} />
-          <Route path="/public/work-orders/accept/:token" component={PublicWorkOrderAccept} />
-          <Route path="/maintenance-feedback/:token" component={MaintenanceJobFeedbackPublic} />
-          <Route path="/forgot-password">
-            {() => <ForgotPassword portal="user" />}
-          </Route>
+          <Route path="/register" component={Auth} />
           <Route path="/reset-password">
             {() => <ResetPassword portal="user" />}
           </Route>
@@ -814,6 +819,7 @@ function AppContent() {
                   <>
                     <Route path="/" component={Dashboard} />
                     <Route path="/dashboard" component={Dashboard} />
+                    <Route path="/settings/partner-programme" component={PartnerProgrammePortal} />
                     <Route path="/settings" component={Settings} />
                   </>
                 )}

@@ -464,12 +464,23 @@ export async function changePlan(input: {
       err.status = 500;
       throw err;
     }
+    // Partner own-licence 20% discount on change-plan (private coupon; no public promo).
+    let partnerDiscounts: { coupon: string }[] | undefined;
+    try {
+      const { partnerOwnDiscountForOrg } = await import("../partnerProgramme/discountService");
+      const discount = await partnerOwnDiscountForOrg(input.organizationId);
+      if (discount?.coupon) partnerDiscounts = [{ coupon: discount.coupon }];
+    } catch (e) {
+      console.warn("[billing] partner discount on change-plan skipped:", e);
+    }
+
     // error_if_incomplete: success means payment completed or none was required
     // (typical during trial — Stripe accepts the price change with a £0 invoice).
     await stripe.subscriptions.update(sub.stripeSubscriptionId, {
       items: [{ id: itemId, price: stripePriceId }],
       proration_behavior: "always_invoice",
       payment_behavior: "error_if_incomplete",
+      ...(partnerDiscounts ? { discounts: partnerDiscounts } : {}),
       metadata: {
         organizationId: input.organizationId,
         planCode: input.planCode,

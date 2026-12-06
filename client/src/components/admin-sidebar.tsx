@@ -10,6 +10,7 @@ import {
   MessageSquarePlus,
   Lightbulb,
   UserCog,
+  Handshake,
 } from "lucide-react";
 import {
   Sidebar,

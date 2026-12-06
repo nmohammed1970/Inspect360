@@ -187,12 +187,27 @@ export default function Pricing() {
     }
   }
 
-  const { data: billingSub } = useQuery<{ subscription: any }>({
+  const { data: billingSub } = useQuery<{
+    subscription: any;
+    partnerOwnDiscount?: {
+      eligible: boolean;
+      percentOff: number;
+      attached: boolean;
+    } | null;
+  }>({
     queryKey: ["/api/billing/v2/subscription"],
     queryFn: async () => (await apiRequest("GET", "/api/billing/v2/subscription")).json(),
     enabled: isAuthenticated,
     retry: false,
   });
+
+  const partnerDiscountPct =
+    billingSub?.partnerOwnDiscount?.eligible && billingSub.partnerOwnDiscount.percentOff > 0
+      ? billingSub.partnerOwnDiscount.percentOff
+      : 0;
+  const partnerDiscountActive = partnerDiscountPct > 0;
+  const discountedMinor = (amountMinor: number) =>
+    Math.round((amountMinor * (100 - partnerDiscountPct)) / 100);
 
   async function startCheckout(planCode: string) {
     if (!isAuthenticated) {
@@ -330,6 +345,23 @@ export default function Pricing() {
                 <CardContent className="space-y-4 flex-1">
                   {plan.enquireOnly ? (
                     <p className="text-2xl font-semibold">Custom</p>
+                  ) : partnerDiscountActive && amount > 0 ? (
+                    <div className="space-y-1">
+                      <div className="flex flex-wrap items-baseline gap-2">
+                        <span className="text-lg text-muted-foreground line-through decoration-2">
+                          {formatGbp(amount)}
+                        </span>
+                        <span className="text-3xl font-bold tracking-tight text-teal-800 dark:text-teal-300">
+                          {formatGbp(discountedMinor(amount))}
+                        </span>
+                        <span className="text-sm font-normal text-muted-foreground">
+                          /{cycle === "yearly" ? "year" : "month"}
+                        </span>
+                      </div>
+                      <p className="text-xs font-medium text-teal-800 dark:text-teal-300">
+                        Partner {partnerDiscountPct}% off
+                      </p>
+                    </div>
                   ) : (
                     <p className="text-3xl font-bold tracking-tight">
                       {formatGbp(amount)}
@@ -397,7 +429,7 @@ export default function Pricing() {
                       ) : hasLiveSub ? (
                         "Switch plan"
                       ) : (
-                        "Start trial"
+                        "Subscribe"
                       )}
                     </Button>
                   )}

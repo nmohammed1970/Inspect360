@@ -140,10 +140,11 @@ export const billingSubscriptions = pgTable(
     planCode: varchar("plan_code", { length: 64 }).notNull(),
     cycle: varchar("cycle", { length: 16 }).notNull().default("yearly"),
     priceVersionId: varchar("price_version_id").references(() => billingPriceVersions.id),
-    status: varchar("status", { length: 32 }).notNull().default("trialing"),
-    // trialing | active | past_due | read_only | canceled | incomplete
+    status: varchar("status", { length: 32 }).notNull().default("incomplete"),
+    // active | past_due | read_only | canceled | incomplete (legacy "trialing" cleared by webhooks)
     periodStart: timestamp("period_start"),
     periodEnd: timestamp("period_end"),
+    /** Legacy; purchase trials are no longer granted. Cleared on checkout/webhook sync. */
     trialEnd: timestamp("trial_end"),
     cancelAtPeriodEnd: boolean("cancel_at_period_end").notNull().default(false),
     propertyPacks: integer("property_packs").notNull().default(0),
