@@ -66,6 +66,11 @@ export function AdminSidebar() {
       icon: Tags,
     },
     {
+      title: "Partner Programme",
+      url: "/admin/partner-programme",
+      icon: Handshake,
+    },
+    {
       title: "Feedback",
       url: "/admin/feedback",
       icon: MessageSquarePlus,

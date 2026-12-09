@@ -208,6 +208,7 @@ function AppContent() {
     "/admin/quotations",
     "/admin/credit-requests",
     "/admin/billing-pricing",
+    "/admin/partner-programme",
     "/admin/templates",
     "/admin/feedback",
     "/tenant/login",
@@ -540,6 +541,13 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <AdminBillingPricing />
+              </AdminPageWrapper>
+            )}
+          </Route>
+          <Route path="/admin/partner-programme">
+            {() => (
+              <AdminPageWrapper>
+                <AdminPartnerProgramme />
               </AdminPageWrapper>
             )}
           </Route>

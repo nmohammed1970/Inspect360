@@ -1,5 +1,5 @@
 import { createHash, randomBytes } from "crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   commissionLedger,
@@ -9,10 +9,15 @@ import {
   payoutItems,
   referralAttributions,
 } from "@shared/partnerProgrammeSchema";
+import { organizations, users } from "@shared/schema";
+import { billingSubscriptions } from "@shared/billingCatalogSchema";
 import { generatePublicPartnerCode } from "./attributionService";
 import { getActivePolicyVersion } from "./config";
 import { writePartnerAudit } from "./audit";
+import { buildCommissionPaymentRows, buildPartnerReferralRows } from "./referralOverview";
 import { storage } from "../storage";
+
+export { buildCommissionPaymentRows, buildPartnerReferralRows } from "./referralOverview";
 
 function hashToken(token: string) {
   return createHash("sha256").update(token).digest("hex");
@@ -250,6 +255,55 @@ export async function getPartnerOverview(partnerId: string) {
     })
     .reduce((s, p) => s + (p.netCommissionMinor || 0), 0);
 
+  const customerOrgIds = [
+    ...new Set(
+      [
+        ...attrs.map((a) => a.customerOrganizationId),
+        ...ledger.map((e) => e.customerOrganizationId),
+      ].filter(Boolean),
+    ),
+  ] as string[];
+  const orgRows =
+    customerOrgIds.length === 0
+      ? []
+      : await db.select().from(organizations).where(inArray(organizations.id, customerOrgIds));
+  const subRows =
+    customerOrgIds.length === 0
+      ? []
+      : await db
+          .select()
+          .from(billingSubscriptions)
+          .where(inArray(billingSubscriptions.organizationId, customerOrgIds));
+
+  const ownerIds = [...new Set(orgRows.map((o) => o.ownerId).filter(Boolean))] as string[];
+  const ownerRows =
+    ownerIds.length === 0
+      ? []
+      : await db.select().from(users).where(inArray(users.id, ownerIds));
+
+  const referrals = buildPartnerReferralRows({
+    attributions: attrs,
+    organizations: orgRows,
+    subscriptions: subRows,
+    ledger,
+  });
+
+  const upcomingCommissionPayments = buildCommissionPaymentRows({
+    attributions: attrs,
+    organizations: orgRows,
+    owners: ownerRows,
+    ledger,
+    upcomingOnly: true,
+  });
+
+  const commissionPayments = buildCommissionPaymentRows({
+    attributions: attrs,
+    organizations: orgRows,
+    owners: ownerRows,
+    ledger,
+    upcomingOnly: false,
+  }).slice(0, 100);
+
   return {
     partner: {
       ...partner,
@@ -269,13 +323,16 @@ export async function getPartnerOverview(partnerId: string) {
       referralCount: attrs.length,
       paidOutMinor: paidMinor,
       owedInPayoutsMinor,
+      referralsWithPlan: referrals.filter((r) => r.hasPurchasedPlan).length,
+      upcomingCommissionCount: upcomingCommissionPayments.length,
+      upcomingCommissionMinor: upcomingCommissionPayments.reduce(
+        (s, r) => s + (r.commissionMinor || 0),
+        0,
+      ),
     },
-    referrals: attrs.map((a) => ({
-      customerOrganizationId: a.customerOrganizationId,
-      registeredAt: a.registeredAt,
-      eligibilityStatus: a.eligibilityStatus,
-      sourceCode: a.sourceCode,
-    })),
+    referrals,
+    upcomingCommissionPayments,
+    commissionPayments,
     ledger: ledger
       .slice()
       .sort((a, b) => String(b.earningPeriodYm).localeCompare(String(a.earningPeriodYm)))

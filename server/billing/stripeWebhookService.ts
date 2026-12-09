@@ -228,28 +228,24 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
       expiresAt: expiresAt || null,
       grantKey: planPeriodGrantKey(stripeSubId, periodStart),
     });
+  }
 
-    // Partner Programme commission (idempotent; no-op if disabled / ineligible).
-    try {
-      const {
-        accrueCommissionFromCollection,
-        estimateEligibleLicenceMinorFromInvoice,
-      } = await import("../partnerProgramme/commissionEngine");
-      const eligible = await estimateEligibleLicenceMinorFromInvoice(invoice, sub.planCode);
-      await accrueCommissionFromCollection({
-        customerOrganizationId: sub.organizationId,
-        providerInvoiceId: String(invoice.id),
-        paymentRef: invoice.payment_intent ? String(invoice.payment_intent) : invoice.id,
-        planCode: sub.planCode,
-        eligibleAmountMinor: eligible,
-        currency: String(invoice.currency || sub.currency || "GBP").toUpperCase(),
-        cycle: planCycle,
-        periodStart,
-        periodEnd,
-      });
-    } catch (e) {
-      console.warn("[billing] partner commission accrual skipped:", e);
-    }
+  // Partner commission is independent of local planCode (which can still be "pending"
+  // when invoice.paid races ahead of checkout.session.completed). Idempotent.
+  try {
+    const { tryAccruePartnerCommissionForPaidInvoice } = await import(
+      "../partnerProgramme/billingHooks"
+    );
+    await tryAccruePartnerCommissionForPaidInvoice({
+      invoice,
+      organizationId: sub.organizationId,
+      planCode: sub.planCode,
+      cycle: sub.cycle === "monthly" ? "monthly" : "yearly",
+      periodStart,
+      periodEnd,
+    });
+  } catch (e) {
+    console.warn("[billing] partner commission accrual failed:", e);
   }
 
   try {

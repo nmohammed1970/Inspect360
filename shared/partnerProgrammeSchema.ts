@@ -314,3 +314,35 @@ export const partnerAdminGrants = pgTable(
   },
   (t) => [uniqueIndex("uq_partner_admin_grant").on(t.adminUserId, t.grantKey)],
 );
+
+/** Org-submitted applications to join the Partner Programme. */
+export const partnerApplications = pgTable(
+  "partner_applications",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    applicantUserId: varchar("applicant_user_id")
+      .notNull()
+      .references(() => users.id),
+    legalName: varchar("legal_name", { length: 255 }).notNull(),
+    contactEmail: varchar("contact_email", { length: 255 }).notNull(),
+    message: text("message"),
+    // pending | accepted | rejected | withdrawn
+    status: varchar("status", { length: 32 }).notNull().default("pending"),
+    reviewedByAdminId: varchar("reviewed_by_admin_id").references(() => adminUsers.id),
+    reviewedAt: timestamp("reviewed_at"),
+    reviewNote: text("review_note"),
+    partnerId: varchar("partner_id").references(() => partners.id),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    index("idx_partner_applications_status").on(t.status),
+    index("idx_partner_applications_org").on(t.organizationId),
+    uniqueIndex("uq_partner_applications_org_pending")
+      .on(t.organizationId)
+      .where(sql`${t.status} = 'pending'`),
+  ],
+);

@@ -38,8 +38,9 @@ import {
 } from "@shared/inspectionLabels";
 import { inspectionStatusTone } from "@shared/statusPriorityStyles";
 import { StatusBadge } from "@/components/StatusBadge";
+import { PortfolioEntityCard } from "@/components/PortfolioEntityCard";
 import { cn } from "@/lib/utils";
-import { pagePad, formGrid2, textBreak, tabsListScroll } from "@/lib/responsive";
+import { pagePad, formGrid2, textBreak, tabsListScroll, cardGrid } from "@/lib/responsive";
 import { BlockLocationsPanel } from "@/pages/block-management/BlockLocationsPanel";
 import type { BmAuditEvent } from "@shared/blockManagementSchema";
 
@@ -71,6 +72,7 @@ interface Property {
   name: string;
   address: string;
   blockId: string | null;
+  imageUrl?: string | null;
   stats: PropertyStats;
 }
 
@@ -1230,84 +1232,42 @@ export default function BlockDetail() {
               </CardContent>
             </Card>
           ) : (
-            <div className="grid gap-4">
-              {properties.slice((propertyPage - 1) * LIST_PAGE_SIZE, propertyPage * LIST_PAGE_SIZE).map((property) => (
-                <ContextualLink
-                  key={property.id}
-                  href={`/properties/${property.id}`}
-                  fromLabel={block?.name ?? "Block"}
-                >
-                  <Card className="rounded-lg border-border/80 shadow-sm cursor-pointer" data-testid={`card-property-${property.id}`}>
-                    <CardHeader>
-                      <div className="flex items-start justify-between">
-                        <div>
-                          <CardTitle className="flex items-center gap-2">
-                            <Building2 className="h-5 w-5 text-primary" />
-                            {property.name}
-                          </CardTitle>
-                          <p className="text-sm text-muted-foreground mt-1">{property.address}</p>
-                        </div>
-                      </div>
-                    </CardHeader>
-                    <CardContent>
-                      <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-                        {/* Occupancy */}
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-sm font-medium">
-                            <Users className="h-4 w-4 text-muted-foreground" />
-                            Occupancy
-                          </div>
-                          <p className="text-sm font-semibold">
-                            {property.stats?.occupancyStatus ?? "Vacant"}
-                          </p>
-                        </div>
-
-                        {/* Compliance */}
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-sm font-medium">
-                            <CheckCircle2 className="h-4 w-4 text-muted-foreground" />
-                            Compliance
-                          </div>
-                          <Badge 
-                            variant={(property.stats?.complianceRate ?? 0) >= 80 ? "default" : "destructive"}
-                            className="text-xs"
-                          >
-                            {property.stats?.complianceRate ?? 0}%
-                          </Badge>
-                        </div>
-
-                        {/* Due Soon */}
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-sm font-medium">
-                            <CalendarIcon className="h-4 w-4 text-muted-foreground" />
-                            Due Soon
-                          </div>
-                          <Badge 
-                            variant={(property.stats?.inspectionsDue || 0) > 0 ? "secondary" : "outline"}
-                            className="text-xs"
-                          >
-                            {property.stats?.inspectionsDue || 0} inspection{(property.stats?.inspectionsDue || 0) !== 1 ? 's' : ''}
-                          </Badge>
-                        </div>
-
-                        {/* Overdue */}
-                        <div className="space-y-1">
-                          <div className="flex items-center gap-2 text-sm font-medium">
-                            <AlertTriangle className="h-4 w-4 text-muted-foreground" />
-                            Overdue
-                          </div>
-                          <Badge 
-                            variant={(property.stats?.inspectionsOverdue || 0) > 0 ? "destructive" : "outline"}
-                            className="text-xs"
-                          >
-                            {property.stats?.inspectionsOverdue || 0} inspection{(property.stats?.inspectionsOverdue || 0) !== 1 ? 's' : ''}
-                          </Badge>
-                        </div>
-                      </div>
-                    </CardContent>
-                  </Card>
-                </ContextualLink>
-              ))}
+            <div className={cardGrid}>
+              {properties
+                .slice((propertyPage - 1) * LIST_PAGE_SIZE, propertyPage * LIST_PAGE_SIZE)
+                .map((property) => {
+                  const due = property.stats?.inspectionsDue || 0;
+                  const overdue = property.stats?.inspectionsOverdue || 0;
+                  const compliance = property.stats?.complianceRate ?? 0;
+                  const occupancy = property.stats?.occupancyStatus ?? "Vacant";
+                  return (
+                    <PortfolioEntityCard
+                      key={property.id}
+                      id={property.id}
+                      kind="property"
+                      title={property.name}
+                      subtitle={property.address}
+                      href={`/properties/${property.id}`}
+                      fromLabel={block?.name ?? "Block"}
+                      imageUrl={property.imageUrl}
+                      progressPercent={compliance}
+                      rating={occupancy}
+                      metrics={[
+                        { label: "Due", value: String(due), emphasize: due > 0 },
+                        {
+                          label: "Units",
+                          value: `${property.stats?.occupiedUnits ?? 0}/${property.stats?.totalUnits ?? 0}`,
+                        },
+                        {
+                          label: "Overdue",
+                          value: String(overdue),
+                          emphasize: overdue > 0,
+                        },
+                      ]}
+                      testId={`card-property-${property.id}`}
+                    />
+                  );
+                })}
             </div>
           )}
           <ListPagination

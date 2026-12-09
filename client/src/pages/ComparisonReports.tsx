@@ -1,6 +1,7 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { motion } from "framer-motion";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -11,22 +12,13 @@ import {
   DialogDescription,
   DialogHeader,
   DialogTitle,
-  DialogTrigger,
 } from "@/components/ui/dialog";
-import {
-  Select,
-  SelectContent,
-  SelectItem,
-  SelectTrigger,
-  SelectValue,
-} from "@/components/ui/select";
-import { FileText, ArrowRight, User, Building2, Calendar, Plus, Loader2, GitCompare } from "lucide-react";
+import { FileText, ArrowRight, User, Building2, Calendar, Plus, Loader2, GitCompare, CheckCircle2, Clock3 } from "lucide-react";
 import { format } from "date-fns";
 import { Link } from "wouter";
 import { ContextualLink } from "@/navigation";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
-import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { pagePad } from "@/lib/responsive";
@@ -34,6 +26,14 @@ import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { comparisonReportStatusTone } from "@shared/statusPriorityStyles";
 import { formatEnumLabel } from "@shared/inspectionLabels";
+
+const STATUS_ACCENT: Record<string, string> = {
+  draft: "bg-slate-400",
+  under_review: "bg-sky-500",
+  awaiting_signatures: "bg-amber-500",
+  signed: "bg-emerald-500",
+  filed: "bg-teal-600",
+};
 
 interface ComparisonReport {
   id: string;
@@ -167,24 +167,24 @@ export default function ComparisonReports() {
     // Show error state if query failed
     if (error) {
       return (
-        <div className="space-y-2 pt-2 border-t">
+        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>Unable to load progress</span>
             <span>-</span>
           </div>
-          <Progress value={0} className="h-1.5" />
+          <Progress value={0} className="h-2" />
         </div>
       );
     }
 
     if (!items || items.length === 0) {
       return (
-        <div className="space-y-2 pt-2 border-t">
+        <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
           <div className="flex justify-between text-xs text-muted-foreground">
             <span>Initializing...</span>
-            <span>0%</span>
+            <span className="font-semibold text-foreground">0%</span>
           </div>
-          <Progress value={0} className="h-1.5" />
+          <Progress value={0} className="h-2" />
         </div>
       );
     }
@@ -267,15 +267,15 @@ export default function ComparisonReports() {
     }
 
     return (
-      <div className="space-y-2 pt-2 border-t">
-        <div className="flex justify-between items-center text-xs">
+      <div className="space-y-2 rounded-xl border border-border/60 bg-muted/30 px-3 py-2.5">
+        <div className="flex items-center justify-between gap-3 text-xs">
           <span className="text-muted-foreground">{statusMessage}</span>
-          <span className="font-medium">{progress}%</span>
+          <span className="font-semibold tabular-nums text-foreground">{progress}%</span>
         </div>
-        <Progress value={progress} className="h-1.5" />
-        <div className="flex gap-4 text-xs text-muted-foreground">
+        <Progress value={progress} className="h-2" />
+        <div className="flex flex-wrap gap-x-3 gap-y-1 text-[11px] text-muted-foreground">
           <span>{totalItems} items with photos</span>
-          <span>•</span>
+          <span className="text-border">•</span>
           <span>{itemsWithComparison} comparisons done</span>
         </div>
       </div>
@@ -377,96 +377,140 @@ export default function ComparisonReports() {
         <div className="grid gap-4">
           {reports.map((report) => {
             const statusInfo = statusConfig[report.status];
-            const totalCost = parseFloat(report.totalEstimatedCost);
-            
+            const totalCost = parseFloat(report.totalEstimatedCost) || 0;
+            const accent = STATUS_ACCENT[report.status] || "bg-primary";
+
             return (
-              <Card 
-                key={report.id} 
-                className="rounded-lg border-border/80 shadow-sm transition-all duration-150"
-                data-testid={`card-report-${report.id}`}
+              <motion.div
+                key={report.id}
+                whileHover={{ y: -3 }}
+                transition={{ type: "spring", stiffness: 380, damping: 28 }}
               >
-                <CardContent className="p-4 md:p-6">
-                  <div className="flex flex-col sm:flex-row items-start justify-between gap-4">
-                    <div className="flex-1 space-y-3 w-full min-w-0">
-                      {/* Status and Date */}
-                      <div className="flex items-center gap-2 md:gap-3 flex-wrap">
-                        <StatusBadge
-                          tone={comparisonReportStatusTone(report.status)}
-                          appearance="solid"
-                          className="text-xs"
+                <Card
+                  className="relative overflow-hidden rounded-2xl border-border/70 shadow-card transition-shadow duration-200 hover:shadow-card-hover"
+                  data-testid={`card-report-${report.id}`}
+                >
+                  <div className={cn("absolute inset-y-0 left-0 w-1", accent)} aria-hidden />
+                  <CardContent className="p-4 pl-5 md:p-5 md:pl-6">
+                    <div className="flex flex-col gap-4 lg:flex-row lg:items-stretch lg:justify-between">
+                      <div className="min-w-0 flex-1 space-y-4">
+                        <div className="flex flex-wrap items-center justify-between gap-3">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <StatusBadge
+                              tone={comparisonReportStatusTone(report.status)}
+                              appearance="solid"
+                              className="text-xs"
+                            >
+                              {statusInfo?.label || formatEnumLabel(report.status)}
+                            </StatusBadge>
+                            <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
+                              <Calendar className="h-3.5 w-3.5 shrink-0" />
+                              {format(new Date(report.createdAt), "MMM d, yyyy")}
+                            </span>
+                          </div>
+                          <ContextualLink
+                            href={`/comparisons/${report.id}`}
+                            fromLabel="Comparisons"
+                            className="hidden sm:inline-flex"
+                          >
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              data-testid={`button-view-${report.id}`}
+                              className="rounded-button"
+                            >
+                              View Details
+                              <ArrowRight className="ml-2 h-4 w-4" />
+                            </Button>
+                          </ContextualLink>
+                        </div>
+
+                        <div className="flex items-start gap-3">
+                          <div className="mt-0.5 flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary ring-1 ring-primary/15">
+                            <Building2 className="h-5 w-5" strokeWidth={1.75} />
+                          </div>
+                          <div className="min-w-0 space-y-1">
+                            <h3 className="truncate text-base font-semibold tracking-tight text-foreground md:text-lg">
+                              {getPropertyName(report.propertyId)}
+                            </h3>
+                            <div className="flex flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                              <span className="text-xl font-bold tabular-nums tracking-tight text-foreground md:text-2xl">
+                                £{totalCost.toFixed(2)}
+                              </span>
+                              <span className="text-xs text-muted-foreground md:text-sm">
+                                estimated tenant liability
+                              </span>
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="grid gap-2 sm:grid-cols-2">
+                          <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-muted/25 px-3 py-2">
+                            <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="text-xs text-muted-foreground">Operator</span>
+                            {report.operatorSignature ? (
+                              <Badge
+                                variant="outline"
+                                className="ml-auto gap-1 border-emerald-600/25 bg-emerald-600/10 text-xs text-emerald-800"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Signed
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="ml-auto gap-1 border-sky-500/25 bg-sky-500/10 text-xs text-sky-900"
+                              >
+                                <Clock3 className="h-3 w-3" />
+                                Pending
+                              </Badge>
+                            )}
+                          </div>
+                          <div className="flex items-center gap-2 rounded-xl border border-border/60 bg-muted/25 px-3 py-2">
+                            <User className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
+                            <span className="text-xs text-muted-foreground">Tenant</span>
+                            {report.tenantSignature ? (
+                              <Badge
+                                variant="outline"
+                                className="ml-auto gap-1 border-emerald-600/25 bg-emerald-600/10 text-xs text-emerald-800"
+                              >
+                                <CheckCircle2 className="h-3 w-3" />
+                                Signed
+                              </Badge>
+                            ) : (
+                              <Badge
+                                variant="outline"
+                                className="ml-auto gap-1 border-sky-500/25 bg-sky-500/10 text-xs text-sky-900"
+                              >
+                                <Clock3 className="h-3 w-3" />
+                                Pending
+                              </Badge>
+                            )}
+                          </div>
+                        </div>
+
+                        <ReportProgress reportId={report.id} />
+
+                        <ContextualLink
+                          href={`/comparisons/${report.id}`}
+                          fromLabel="Comparisons"
+                          className="block sm:hidden"
                         >
-                          {statusInfo?.label || formatEnumLabel(report.status)}
-                        </StatusBadge>
-                        <div className="flex items-center gap-1.5 md:gap-2 text-xs md:text-sm text-muted-foreground">
-                          <Calendar className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
-                          <span>{format(new Date(report.createdAt), "MMM d, yyyy")}</span>
-                        </div>
+                          <Button
+                            variant="outline"
+                            size="sm"
+                            className="w-full rounded-button"
+                            data-testid={`button-view-mobile-${report.id}`}
+                          >
+                            View Details
+                            <ArrowRight className="ml-2 h-4 w-4" />
+                          </Button>
+                        </ContextualLink>
                       </div>
-
-                      {/* Property */}
-                      <div className="flex items-center gap-2">
-                        <Building2 className="w-3 h-3 md:w-4 md:h-4 text-muted-foreground shrink-0" />
-                        <span className="font-medium text-sm md:text-base truncate">{getPropertyName(report.propertyId)}</span>
-                      </div>
-
-                      {/* Cost */}
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="w-3 h-3 md:w-4 md:h-4 text-muted-foreground flex items-center justify-center font-semibold text-sm md:text-base shrink-0">£</span>
-                        <span className="text-base md:text-lg font-semibold">
-                          £{totalCost.toFixed(2)}
-                        </span>
-                        <span className="text-xs md:text-sm text-muted-foreground">estimated tenant liability</span>
-                      </div>
-
-                      {/* Signatures */}
-                      <div className="flex flex-col sm:flex-row items-start sm:items-center gap-3 sm:gap-6 text-xs md:text-sm">
-                        <div className="flex items-center gap-2">
-                          <User className="w-3 h-3 md:w-4 md:h-4 text-muted-foreground shrink-0" />
-                          <span className="text-muted-foreground">Operator:</span>
-                          {report.operatorSignature ? (
-                            <Badge variant="outline" className="border-[color:var(--brand-success)]/30 text-[color:var(--brand-success)] text-xs">
-                              Signed
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-xs">Pending</Badge>
-                          )}
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <User className="w-3 h-3 md:w-4 md:h-4 text-muted-foreground shrink-0" />
-                          <span className="text-muted-foreground">Tenant:</span>
-                          {report.tenantSignature ? (
-                            <Badge variant="outline" className="border-[color:var(--brand-success)]/30 text-[color:var(--brand-success)] text-xs">
-                              Signed
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-xs">Pending</Badge>
-                          )}
-                        </div>
-                      </div>
-
-                      {/* Progress Bar */}
-                      <ReportProgress reportId={report.id} />
                     </div>
-
-                    {/* View Button */}
-                    <ContextualLink
-                      href={`/comparisons/${report.id}`}
-                      fromLabel="Comparisons"
-                      className="inline-block w-full sm:w-auto"
-                    >
-                      <Button 
-                        variant="outline" 
-                        size="sm" 
-                        data-testid={`button-view-${report.id}`}
-                        className="cursor-pointer w-full sm:w-auto"
-                      >
-                        View Details
-                        <ArrowRight className="w-4 h-4 ml-2" />
-                      </Button>
-                    </ContextualLink>
-                  </div>
-                </CardContent>
-              </Card>
+                  </CardContent>
+                </Card>
+              </motion.div>
             );
           })}
         </div>

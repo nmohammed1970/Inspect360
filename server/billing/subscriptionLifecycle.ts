@@ -592,6 +592,35 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
         });
     }
 
+    // Retry partner commission after planCode is written — covers invoice.paid racing
+    // ahead while local billing_subscriptions.planCode was still "pending".
+    if (stripeSubId && planCode && planCode !== "pending") {
+      try {
+        const stripe = await getUncachableStripeClient();
+        const paidInvoices = await stripe.invoices.list({
+          subscription: stripeSubId,
+          status: "paid",
+          limit: 3,
+        });
+        const { tryAccruePartnerCommissionForPaidInvoice } = await import(
+          "../partnerProgramme/billingHooks"
+        );
+        for (const inv of paidInvoices.data || []) {
+          if (Number(inv.amount_paid || 0) <= 0) continue;
+          await tryAccruePartnerCommissionForPaidInvoice({
+            invoice: inv,
+            organizationId: orgId,
+            planCode,
+            cycle: cycle === "monthly" ? "monthly" : "yearly",
+            periodStart,
+            periodEnd,
+          });
+        }
+      } catch (e) {
+        console.warn("[billing] partner commission retry after checkout failed:", e);
+      }
+    }
+
     return { handled: true, type: "subscribe" };
   }
 

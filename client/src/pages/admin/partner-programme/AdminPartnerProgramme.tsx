@@ -10,13 +10,16 @@ import {
   PauseCircle,
   CheckCircle2,
   Search,
-  Wallet,
   History,
   Bot,
   UserRound,
   Shield,
   Loader2,
   Upload,
+  Inbox,
+  Building2,
+  Check,
+  X,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -105,6 +108,57 @@ function sourceLabel(source?: string | null) {
   return source || "—";
 }
 
+function ReferredCustomerCell({
+  row,
+  fallbackOrgLabel,
+}: {
+  row: any;
+  fallbackOrgLabel: (id?: string | null) => string;
+}) {
+  const orgName =
+    row.customerOrganizationName || fallbackOrgLabel(row.customerOrganizationId);
+  const contactName = row.customerContactName || null;
+  const contactEmail = row.customerContactEmail || null;
+  const signedUp = row.referralRegisteredAt
+    ? new Date(row.referralRegisteredAt).toLocaleDateString("en-GB", {
+        day: "numeric",
+        month: "short",
+        year: "numeric",
+      })
+    : null;
+  const planCode = row.customerPlanCode || null;
+  const subStatus = row.customerSubscriptionStatus
+    ? String(row.customerSubscriptionStatus).replace(/_/g, " ")
+    : null;
+
+  return (
+    <div className="min-w-[14rem] max-w-[18rem] space-y-1.5 py-0.5">
+      <div>
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Organisation</p>
+        <p className="font-medium leading-snug text-foreground break-words">{orgName}</p>
+      </div>
+      <div>
+        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Contact</p>
+        <p className="text-sm leading-snug">
+          {contactName || "—"}
+          {contactEmail ? (
+            <span className="block text-xs text-muted-foreground truncate">{contactEmail}</span>
+          ) : null}
+        </p>
+      </div>
+      <div className="flex flex-wrap gap-x-3 gap-y-0.5 text-xs text-muted-foreground">
+        <span>Signed up {signedUp || "—"}</span>
+        {planCode ? (
+          <span className="capitalize">
+            Plan {planCode}
+            {subStatus ? ` · ${subStatus}` : ""}
+          </span>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function formatAuditWhen(iso?: string | null) {
   if (!iso) return "—";
   const d = new Date(iso);
@@ -181,6 +235,21 @@ function auditActionLabel(action?: string | null) {
       detail: "Bank settlement confirmed for a payout item",
       tone: "bg-emerald-600/15 text-emerald-800 border-emerald-600/20",
     },
+    "partner_application.submitted": {
+      title: "Application submitted",
+      detail: "Organisation applied to join the Partner Programme",
+      tone: "bg-sky-500/15 text-sky-900 border-sky-500/25",
+    },
+    "partner_application.accepted": {
+      title: "Application accepted",
+      detail: "Application approved and partner created",
+      tone: "bg-emerald-600/15 text-emerald-800 border-emerald-600/20",
+    },
+    "partner_application.rejected": {
+      title: "Application rejected",
+      detail: "Application declined by admin",
+      tone: "bg-rose-600/15 text-rose-800 border-rose-600/20",
+    },
   };
   if (map[a]) return map[a];
   if (a.startsWith("partner.status.")) {
@@ -251,9 +320,13 @@ export default function AdminPartnerProgramme() {
   const [selectedPendingId, setSelectedPendingId] = useState<string | null>(null);
   const [payoutProofUrl, setPayoutProofUrl] = useState("");
   const [payoutComment, setPayoutComment] = useState("");
+  const [payoutSubTab, setPayoutSubTab] = useState<"pending" | "done">("pending");
   const [ledgerPartnerFilter, setLedgerPartnerFilter] = useState("");
   const [ledgerSearch, setLedgerSearch] = useState("");
   const [auditSearch, setAuditSearch] = useState("");
+  const [applicationFilter, setApplicationFilter] = useState<"pending" | "all">("pending");
+  const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null);
+  const [reviewNote, setReviewNote] = useState("");
 
   const { data: status } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/admin/partner-programme/status"],
@@ -306,10 +379,59 @@ export default function AdminPartnerProgramme() {
     enabled: !!status?.enabled,
   });
 
+  const {
+    data: paidPayoutsFromApi = [],
+    isLoading: paidLoading,
+    isError: paidPayoutsError,
+  } = useQuery<any[]>({
+    queryKey: ["/api/admin/partner-programme/paid-payouts"],
+    queryFn: async () =>
+      (await apiRequest("GET", "/api/admin/partner-programme/paid-payouts")).json(),
+    enabled: !!status?.enabled,
+    retry: false,
+  });
+
   const { data: audit = [] } = useQuery<any[]>({
     queryKey: ["/api/admin/partner-programme/audit"],
     queryFn: async () => (await apiRequest("GET", "/api/admin/partner-programme/audit")).json(),
     enabled: !!status?.enabled,
+  });
+
+  const { data: applications = [], isLoading: applicationsLoading } = useQuery<any[]>({
+    queryKey: ["/api/admin/partner-programme/applications"],
+    queryFn: async () =>
+      (await apiRequest("GET", "/api/admin/partner-programme/applications?status=all")).json(),
+    enabled: !!status?.enabled,
+  });
+
+  const pendingApplicationCount = useMemo(
+    () => applications.filter((a) => a.status === "pending").length,
+    [applications],
+  );
+
+  const visibleApplications = useMemo(
+    () =>
+      applicationFilter === "pending"
+        ? applications.filter((a) => a.status === "pending")
+        : applications,
+    [applications, applicationFilter],
+  );
+
+  const selectedApplication = useMemo(
+    () => applications.find((a) => a.id === selectedApplicationId) || null,
+    [applications, selectedApplicationId],
+  );
+
+  const { data: applicationOrgDetail } = useQuery<any>({
+    queryKey: ["/api/admin/instances", selectedApplication?.organizationId],
+    queryFn: async () => {
+      const id = selectedApplication?.organizationId;
+      if (!id) return null;
+      const res = await apiRequest("GET", `/api/admin/instances/${id}`);
+      if (!res.ok) throw new Error("Failed to load organisation");
+      return res.json();
+    },
+    enabled: !!status?.enabled && !!selectedApplication?.organizationId,
   });
 
   const partnerOrgIds = useMemo(
@@ -396,6 +518,40 @@ export default function AdminPartnerProgramme() {
     });
   }, [ledger, ledgerPartnerFilter, ledgerSearch, partnerById, orgById]);
 
+  /** Prefer dedicated paid-payouts API; fall back to ledger if that route isn't available yet. */
+  const paidPayouts = useMemo(() => {
+    if (!paidPayoutsError) return paidPayoutsFromApi;
+
+    return ledger
+      .filter((row) => String(row.allocationStatus || "").toLowerCase() === "paid")
+      .slice()
+      .sort((a, b) => {
+        const ta = a.paidAt ? new Date(a.paidAt).getTime() : 0;
+        const tb = b.paidAt ? new Date(b.paidAt).getTime() : 0;
+        return tb - ta;
+      })
+      .map((row) => {
+        const partner = partnerById.get(row.partnerId);
+        return {
+          ...row,
+          customerOrganizationName: orgLabel(row.customerOrganizationId),
+          referralRegisteredAt: null,
+          partner: partner
+            ? {
+                id: partner.id,
+                legalName: partner.legalName,
+                email: partner.email,
+                publicCode: partner.publicCode,
+                status: partner.status,
+                payoutVerified: partner.payoutVerified,
+                payoutHold: partner.payoutHold,
+                bankDetailsJson: partner.bankDetailsJson || null,
+              }
+            : null,
+        };
+      });
+  }, [paidPayoutsFromApi, paidPayoutsError, ledger, partnerById, orgById]);
+
   const filteredAudit = useMemo(() => {
     const q = auditSearch.trim().toLowerCase();
     if (!q) return audit;
@@ -473,12 +629,64 @@ export default function AdminPartnerProgramme() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/pending-payouts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/paid-payouts"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/ledger"] });
       queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/overview"] });
       toast({ title: "Marked as paid" });
       setSelectedPendingId(null);
       setPayoutProofUrl("");
       setPayoutComment("");
+      setPayoutSubTab("done");
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const acceptApplication = useMutation({
+    mutationFn: async (input: { id: string; reviewNote?: string }) => {
+      const res = await apiRequest(
+        "POST",
+        `/api/admin/partner-programme/applications/${input.id}/accept`,
+        { reviewNote: input.reviewNote?.trim() || undefined },
+      );
+      return res.json();
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/applications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/partners"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/overview"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/audit"] });
+      toast({
+        title: "Application accepted",
+        description: "Partner created and the applicant has been emailed.",
+      });
+      if (selectedApplicationId === vars.id) {
+        setSelectedApplicationId(null);
+        setReviewNote("");
+      }
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
+  const rejectApplication = useMutation({
+    mutationFn: async (input: { id: string; reviewNote?: string }) => {
+      const res = await apiRequest(
+        "POST",
+        `/api/admin/partner-programme/applications/${input.id}/reject`,
+        { reviewNote: input.reviewNote?.trim() || undefined },
+      );
+      return res.json();
+    },
+    onSuccess: (_data, vars) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/applications"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/audit"] });
+      toast({
+        title: "Application rejected",
+        description: "The applicant has been emailed.",
+      });
+      if (selectedApplicationId === vars.id) {
+        setSelectedApplicationId(null);
+        setReviewNote("");
+      }
     },
     onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
   });
@@ -559,6 +767,14 @@ export default function AdminPartnerProgramme() {
         <Tabs defaultValue="overview" className="space-y-4">
           <TabsList className="h-auto flex-wrap gap-1 bg-muted/60 p-1">
             <TabsTrigger value="overview">Overview</TabsTrigger>
+            <TabsTrigger value="requests" className="gap-1.5">
+              Requests
+              {pendingApplicationCount > 0 ? (
+                <Badge className="h-5 min-w-5 justify-center rounded-full px-1.5 text-[10px] bg-amber-500 text-white hover:bg-amber-500">
+                  {pendingApplicationCount}
+                </Badge>
+              ) : null}
+            </TabsTrigger>
             <TabsTrigger value="ledger">Commission Ledger</TabsTrigger>
             <TabsTrigger value="payouts">Payouts</TabsTrigger>
             <TabsTrigger value="audit">Audit Log</TabsTrigger>
@@ -757,6 +973,180 @@ export default function AdminPartnerProgramme() {
             </div>
           </TabsContent>
 
+          <TabsContent value="requests" className="space-y-4">
+            <Card className="shadow-sm">
+              <CardHeader className="pb-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div>
+                    <CardTitle className="flex items-center gap-2 text-lg">
+                      <Inbox className="h-4 w-4 text-teal-700" />
+                      Partner applications
+                    </CardTitle>
+                    <CardDescription>
+                      Organisations that applied from Settings → Partner Programme. Accept or reject
+                      from the row, or click the row to review organisation details first.
+                    </CardDescription>
+                  </div>
+                  <div className="flex gap-2">
+                    <Button
+                      size="sm"
+                      variant={applicationFilter === "pending" ? "default" : "outline"}
+                      onClick={() => setApplicationFilter("pending")}
+                    >
+                      Pending
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant={applicationFilter === "all" ? "default" : "outline"}
+                      onClick={() => setApplicationFilter("all")}
+                    >
+                      All
+                    </Button>
+                  </div>
+                </div>
+              </CardHeader>
+              <CardContent className="pt-0">
+                <div className="overflow-x-auto rounded-xl border">
+                  <Table>
+                    <TableHeader>
+                      <TableRow className="bg-muted/40">
+                        <TableHead>Organisation</TableHead>
+                        <TableHead>Applicant</TableHead>
+                        <TableHead>Submitted</TableHead>
+                        <TableHead>Status</TableHead>
+                        <TableHead className="text-right">Actions</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {applicationsLoading ? (
+                        <TableRow>
+                          <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
+                            <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                          </TableCell>
+                        </TableRow>
+                      ) : visibleApplications.length ? (
+                        visibleApplications.map((app) => {
+                          const orgName =
+                            app.organization?.name ||
+                            app.organization?.brandingName ||
+                            app.legalName;
+                          const applicantName = [app.applicant?.firstName, app.applicant?.lastName]
+                            .filter(Boolean)
+                            .join(" ")
+                            .trim();
+                          const rowBusy =
+                            (acceptApplication.isPending &&
+                              acceptApplication.variables?.id === app.id) ||
+                            (rejectApplication.isPending &&
+                              rejectApplication.variables?.id === app.id);
+                          return (
+                            <TableRow
+                              key={app.id}
+                              className="cursor-pointer hover:bg-muted/50"
+                              onClick={() => {
+                                setSelectedApplicationId(app.id);
+                                setReviewNote(app.reviewNote || "");
+                              }}
+                            >
+                              <TableCell>
+                                <div className="min-w-[12rem]">
+                                  <p className="font-medium leading-tight">{orgName}</p>
+                                  <p className="text-xs text-muted-foreground mt-0.5">
+                                    {app.contactEmail}
+                                  </p>
+                                </div>
+                              </TableCell>
+                              <TableCell className="text-sm">
+                                {applicantName || app.applicant?.email || "—"}
+                              </TableCell>
+                              <TableCell className="text-sm text-muted-foreground">
+                                {app.createdAt
+                                  ? new Date(app.createdAt).toLocaleString("en-GB")
+                                  : "—"}
+                              </TableCell>
+                              <TableCell>
+                                {app.status === "pending" ? (
+                                  <Badge className="bg-amber-500/15 text-amber-900 border-amber-500/25 hover:bg-amber-500/15">
+                                    Pending
+                                  </Badge>
+                                ) : app.status === "accepted" ? (
+                                  <Badge className="bg-emerald-600/15 text-emerald-800 border-emerald-600/20 hover:bg-emerald-600/15">
+                                    Accepted
+                                  </Badge>
+                                ) : (
+                                  <Badge className="bg-rose-600/15 text-rose-800 border-rose-600/20 hover:bg-rose-600/15 capitalize">
+                                    {app.status}
+                                  </Badge>
+                                )}
+                              </TableCell>
+                              <TableCell className="text-right">
+                                {app.status === "pending" ? (
+                                  <div
+                                    className="flex justify-end gap-2"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <Button
+                                      size="sm"
+                                      className="bg-emerald-700 hover:bg-emerald-800"
+                                      disabled={
+                                        rowBusy ||
+                                        acceptApplication.isPending ||
+                                        rejectApplication.isPending
+                                      }
+                                      onClick={() => acceptApplication.mutate({ id: app.id })}
+                                      data-testid={`accept-application-${app.id}`}
+                                    >
+                                      {acceptApplication.isPending &&
+                                      acceptApplication.variables?.id === app.id ? (
+                                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <Check className="mr-1.5 h-3.5 w-3.5" />
+                                      )}
+                                      Accept
+                                    </Button>
+                                    <Button
+                                      size="sm"
+                                      variant="destructive"
+                                      disabled={
+                                        rowBusy ||
+                                        acceptApplication.isPending ||
+                                        rejectApplication.isPending
+                                      }
+                                      onClick={() => rejectApplication.mutate({ id: app.id })}
+                                      data-testid={`reject-application-${app.id}`}
+                                    >
+                                      {rejectApplication.isPending &&
+                                      rejectApplication.variables?.id === app.id ? (
+                                        <Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin" />
+                                      ) : (
+                                        <X className="mr-1.5 h-3.5 w-3.5" />
+                                      )}
+                                      Reject
+                                    </Button>
+                                  </div>
+                                ) : (
+                                  <span className="text-xs text-muted-foreground">—</span>
+                                )}
+                              </TableCell>
+                            </TableRow>
+                          );
+                        })
+                      ) : (
+                        <TableRow>
+                          <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
+                            {applicationFilter === "pending"
+                              ? "No pending applications."
+                              : "No applications yet."}
+                          </TableCell>
+                        </TableRow>
+                      )}
+                    </TableBody>
+                  </Table>
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
           <TabsContent value="ledger" className="space-y-4">
             <div className="rounded-2xl border bg-muted/30 p-4 md:p-5">
               <h2 className="text-lg font-semibold tracking-tight">Who earned commission?</h2>
@@ -933,84 +1323,233 @@ export default function AdminPartnerProgramme() {
           </TabsContent>
 
           <TabsContent value="payouts" className="space-y-4">
-            <div className="rounded-2xl border bg-muted/30 p-4 md:p-5">
-              <div className="flex items-start gap-3">
-                <div className="rounded-lg bg-teal-500/10 p-2 text-teal-800">
-                  <Wallet className="h-5 w-5" />
-                </div>
-                <div>
-                  <h2 className="text-lg font-semibold tracking-tight">Pending commissions</h2>
-                  <p className="mt-1 text-sm text-muted-foreground max-w-3xl">
-                    Open a row, check the partner bank details, pay them, then mark as paid with
-                    optional proof and a comment the partner can see.
-                  </p>
-                </div>
-              </div>
-            </div>
+            <Tabs
+              value={payoutSubTab}
+              onValueChange={(v) => setPayoutSubTab(v === "done" ? "done" : "pending")}
+            >
+              <TabsList className="mb-3 h-auto flex-wrap">
+                <TabsTrigger value="pending" className="gap-2">
+                  Pending payment
+                  <Badge variant="secondary" className="ml-0.5">
+                    {pendingPayouts.length}
+                  </Badge>
+                </TabsTrigger>
+                <TabsTrigger value="done" className="gap-2">
+                  Done
+                  <Badge variant="secondary" className="ml-0.5">
+                    {paidPayouts.length}
+                  </Badge>
+                </TabsTrigger>
+              </TabsList>
 
-            <Card className="shadow-sm">
-              <CardHeader className="pb-3">
-                <CardTitle className="text-lg">Awaiting payout</CardTitle>
-                <CardDescription>
-                  {pendingPayouts.length} pending
-                  {pendingLoading ? " · loading…" : ""}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="pt-0">
-                <div className="overflow-x-auto rounded-xl border">
-                  <Table>
-                    <TableHeader>
-                      <TableRow className="bg-muted/40">
-                        <TableHead>Partner</TableHead>
-                        <TableHead>Period</TableHead>
-                        <TableHead>Type</TableHead>
-                        <TableHead>Commission</TableHead>
-                        <TableHead>Bank</TableHead>
-                      </TableRow>
-                    </TableHeader>
-                    <TableBody>
-                      {pendingPayouts.map((row) => (
-                        <TableRow
-                          key={row.id}
-                          className="cursor-pointer hover:bg-muted/50"
-                          onClick={() => {
-                            setSelectedPendingId(row.id);
-                            setPayoutProofUrl("");
-                            setPayoutComment("");
-                          }}
-                        >
-                          <TableCell>
-                            <p className="font-medium">{row.partner?.legalName || "Unknown"}</p>
-                            <p className="text-xs text-muted-foreground">{row.partner?.email}</p>
-                          </TableCell>
-                          <TableCell>{row.earningPeriodYm}</TableCell>
-                          <TableCell className="capitalize text-sm">{row.entryType}</TableCell>
-                          <TableCell className="font-semibold text-teal-800">
-                            {formatGbp(row.commissionMinor)}
-                          </TableCell>
-                          <TableCell className="text-xs text-muted-foreground">
-                            {row.partner?.bankDetailsJson?.accountName
-                              ? (
-                                  row.partner.bankDetailsJson.accountName +
-                                  " · ••••" +
-                                  (row.partner.bankDetailsJson.accountLast4 || "")
-                                )
-                              : "No bank details"}
-                          </TableCell>
-                        </TableRow>
-                      ))}
-                      {!pendingPayouts.length ? (
-                        <TableRow>
-                          <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
-                            No pending commissions — nothing to pay right now.
-                          </TableCell>
-                        </TableRow>
-                      ) : null}
-                    </TableBody>
-                  </Table>
-                </div>
-              </CardContent>
-            </Card>
+              <TabsContent value="pending" className="mt-0 space-y-4">
+                <Card className="shadow-sm">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-lg">Awaiting payout</CardTitle>
+                    <CardDescription>
+                      Open a row to check bank details, pay the partner, then mark as paid
+                      {pendingLoading ? " · loading…" : ""}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="pt-0">
+                    <div className="overflow-x-auto rounded-xl border">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/40">
+                            <TableHead>Partner to pay</TableHead>
+                            <TableHead>Who was referred</TableHead>
+                            <TableHead>Period</TableHead>
+                            <TableHead>Commission</TableHead>
+                            <TableHead>Status</TableHead>
+                            <TableHead>Bank</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {pendingLoading ? (
+                            <TableRow>
+                              <TableCell
+                                colSpan={6}
+                                className="h-24 text-center text-muted-foreground"
+                              >
+                                <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                              </TableCell>
+                            </TableRow>
+                          ) : pendingPayouts.length ? (
+                            pendingPayouts.map((row) => {
+                              const alloc = allocationLabel(row.allocationStatus);
+                              return (
+                                <TableRow
+                                  key={row.id}
+                                  className="cursor-pointer hover:bg-muted/50"
+                                  onClick={() => {
+                                    setSelectedPendingId(row.id);
+                                    setPayoutProofUrl("");
+                                    setPayoutComment("");
+                                  }}
+                                >
+                                  <TableCell>
+                                    <p className="font-medium leading-snug">
+                                      {row.partner?.legalName || "Unknown"}
+                                    </p>
+                                    <p className="text-xs text-muted-foreground mt-0.5">
+                                      {row.partner?.email || "—"}
+                                      {row.partner?.publicCode
+                                        ? ` · ${row.partner.publicCode}`
+                                        : ""}
+                                    </p>
+                                  </TableCell>
+                                  <TableCell>
+                                    <ReferredCustomerCell row={row} fallbackOrgLabel={orgLabel} />
+                                  </TableCell>
+                                  <TableCell className="whitespace-nowrap">
+                                    <p className="font-medium">
+                                      {formatPeriodYm(row.earningPeriodYm)}
+                                    </p>
+                                    {row.payoutDueYm ? (
+                                      <p className="text-xs text-muted-foreground">
+                                        Due {formatPeriodYm(row.payoutDueYm)}
+                                      </p>
+                                    ) : null}
+                                  </TableCell>
+                                  <TableCell className="font-semibold text-teal-800">
+                                    {formatGbp(row.commissionMinor)}
+                                  </TableCell>
+                                  <TableCell>
+                                    <Badge
+                                      variant="outline"
+                                      className={cn("border", alloc.className)}
+                                    >
+                                      {alloc.label}
+                                    </Badge>
+                                  </TableCell>
+                                  <TableCell className="text-xs text-muted-foreground max-w-[12rem]">
+                                    {row.partner?.bankDetailsJson?.accountName ? (
+                                      <span>
+                                        {row.partner.bankDetailsJson.accountName}
+                                        <br />
+                                        ••••{row.partner.bankDetailsJson.accountLast4 || ""}
+                                      </span>
+                                    ) : (
+                                      "No bank details"
+                                    )}
+                                  </TableCell>
+                                </TableRow>
+                              );
+                            })
+                          ) : (
+                            <TableRow>
+                              <TableCell
+                                colSpan={6}
+                                className="h-24 text-center text-muted-foreground"
+                              >
+                                No pending commissions — nothing to pay right now.
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </CardContent>
+                </Card>
+              </TabsContent>
+
+              <TabsContent value="done" className="mt-0 space-y-4">
+                <Card className="shadow-sm">
+                  <CardHeader className="pb-3">
+                    <CardTitle className="text-lg">Paid commissions</CardTitle>
+                    <CardDescription>
+                      Completed payouts with payment notes and proof the partner can see
+                      {paidLoading ? " · loading…" : ""}
+                    </CardDescription>
+                  </CardHeader>
+                  <CardContent className="pt-0">
+                    <div className="overflow-x-auto rounded-xl border">
+                      <Table>
+                        <TableHeader>
+                          <TableRow className="bg-muted/40">
+                            <TableHead>Partner paid</TableHead>
+                            <TableHead>Who was referred</TableHead>
+                            <TableHead>Period</TableHead>
+                            <TableHead>Commission</TableHead>
+                            <TableHead>Paid</TableHead>
+                            <TableHead>Note / proof</TableHead>
+                          </TableRow>
+                        </TableHeader>
+                        <TableBody>
+                          {paidLoading ? (
+                            <TableRow>
+                              <TableCell
+                                colSpan={6}
+                                className="h-24 text-center text-muted-foreground"
+                              >
+                                <Loader2 className="mx-auto h-5 w-5 animate-spin" />
+                              </TableCell>
+                            </TableRow>
+                          ) : paidPayouts.length ? (
+                            paidPayouts.map((row) => (
+                              <TableRow key={row.id}>
+                                <TableCell>
+                                  <p className="font-medium leading-snug">
+                                    {row.partner?.legalName || "Unknown"}
+                                  </p>
+                                  <p className="text-xs text-muted-foreground mt-0.5">
+                                    {row.partner?.email || "—"}
+                                  </p>
+                                </TableCell>
+                                <TableCell>
+                                  <ReferredCustomerCell row={row} fallbackOrgLabel={orgLabel} />
+                                </TableCell>
+                                <TableCell className="whitespace-nowrap font-medium">
+                                  {formatPeriodYm(row.earningPeriodYm)}
+                                </TableCell>
+                                <TableCell className="font-semibold text-teal-800">
+                                  {formatGbp(row.commissionMinor)}
+                                </TableCell>
+                                <TableCell className="text-sm whitespace-nowrap">
+                                  {row.paidAt
+                                    ? new Date(row.paidAt).toLocaleString("en-GB")
+                                    : "—"}
+                                </TableCell>
+                                <TableCell className="text-sm max-w-[16rem]">
+                                  <div className="space-y-1">
+                                    {row.payoutComment ? (
+                                      <p className="text-muted-foreground leading-snug">
+                                        {row.payoutComment}
+                                      </p>
+                                    ) : (
+                                      <p className="text-muted-foreground">No comment</p>
+                                    )}
+                                    {row.payoutProofUrl ? (
+                                      <a
+                                        className="text-primary underline text-xs"
+                                        href={row.payoutProofUrl}
+                                        target="_blank"
+                                        rel="noreferrer"
+                                      >
+                                        View proof
+                                      </a>
+                                    ) : null}
+                                  </div>
+                                </TableCell>
+                              </TableRow>
+                            ))
+                          ) : (
+                            <TableRow>
+                              <TableCell
+                                colSpan={6}
+                                className="h-24 text-center text-muted-foreground"
+                              >
+                                No paid commissions yet.
+                              </TableCell>
+                            </TableRow>
+                          )}
+                        </TableBody>
+                      </Table>
+                    </div>
+                  </CardContent>
+                </Card>
+              </TabsContent>
+            </Tabs>
           </TabsContent>
 
           <TabsContent value="audit" className="space-y-4">
@@ -1168,6 +1707,192 @@ export default function AdminPartnerProgramme() {
           </TabsContent>
         </Tabs>
       )}
+
+      <Sheet
+        open={!!selectedApplicationId}
+        onOpenChange={(open) => {
+          if (!open) {
+            setSelectedApplicationId(null);
+            setReviewNote("");
+          }
+        }}
+      >
+        <SheetContent className="w-[min(92vw,36rem)] sm:max-w-xl overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle className="flex items-center gap-2">
+              <Building2 className="h-4 w-4 text-teal-700" />
+              {selectedApplication?.organization?.name ||
+                selectedApplication?.legalName ||
+                "Application"}
+            </SheetTitle>
+            <SheetDescription>
+              Review the organisation and accept or reject this Partner Programme request.
+            </SheetDescription>
+          </SheetHeader>
+
+          {selectedApplication ? (
+            <div className="mt-4 space-y-5">
+              <div className="rounded-lg border p-3 space-y-2 text-sm">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-muted-foreground">Status</span>
+                  <Badge
+                    className={
+                      selectedApplication.status === "pending"
+                        ? "bg-amber-500/15 text-amber-900 border-amber-500/25"
+                        : selectedApplication.status === "accepted"
+                          ? "bg-emerald-600/15 text-emerald-800 border-emerald-600/20"
+                          : "bg-rose-600/15 text-rose-800 border-rose-600/20"
+                    }
+                  >
+                    {selectedApplication.status}
+                  </Badge>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Legal name</span>
+                  <span className="font-medium text-right">{selectedApplication.legalName}</span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Contact email</span>
+                  <span className="font-medium break-all text-right">
+                    {selectedApplication.contactEmail}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Applicant</span>
+                  <span className="font-medium text-right">
+                    {[selectedApplication.applicant?.firstName, selectedApplication.applicant?.lastName]
+                      .filter(Boolean)
+                      .join(" ")
+                      .trim() ||
+                      selectedApplication.applicant?.email ||
+                      "—"}
+                  </span>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <span className="text-muted-foreground">Submitted</span>
+                  <span>
+                    {selectedApplication.createdAt
+                      ? new Date(selectedApplication.createdAt).toLocaleString("en-GB")
+                      : "—"}
+                  </span>
+                </div>
+                {selectedApplication.message ? (
+                  <div className="pt-2 border-t">
+                    <p className="text-xs text-muted-foreground mb-1">Applicant message</p>
+                    <p className="text-sm whitespace-pre-wrap">{selectedApplication.message}</p>
+                  </div>
+                ) : null}
+              </div>
+
+              <div>
+                <h3 className="font-semibold text-sm mb-2">Organisation detail</h3>
+                <div className="rounded-lg border p-3 space-y-2 text-sm">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Name</span>
+                    <span className="font-medium text-right">
+                      {applicationOrgDetail?.name ||
+                        selectedApplication.organization?.name ||
+                        "—"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Branding</span>
+                    <span className="font-medium text-right">
+                      {applicationOrgDetail?.brandingName ||
+                        selectedApplication.organization?.brandingName ||
+                        "—"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Subscription</span>
+                    <span className="capitalize font-medium">
+                      {applicationOrgDetail?.subscriptionStatus ||
+                        selectedApplication.organization?.subscriptionStatus ||
+                        "—"}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Country / currency</span>
+                    <span className="font-medium">
+                      {(applicationOrgDetail?.countryCode ||
+                        selectedApplication.organization?.countryCode ||
+                        "—") +
+                        " · " +
+                        (applicationOrgDetail?.preferredCurrency ||
+                          selectedApplication.organization?.preferredCurrency ||
+                          "—")}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Org ID</span>
+                    <code className="text-xs break-all text-right">
+                      {selectedApplication.organizationId}
+                    </code>
+                  </div>
+                  <div className="pt-1">
+                    <Link href="/admin/dashboard" className="text-sm text-primary underline">
+                      Open Admin Dashboard to manage this organisation
+                    </Link>
+                  </div>
+                </div>
+              </div>
+
+              {selectedApplication.status === "pending" ? (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <Label htmlFor="application-review-note">Note to applicant (optional)</Label>
+                    <Textarea
+                      id="application-review-note"
+                      rows={3}
+                      value={reviewNote}
+                      onChange={(e) => setReviewNote(e.target.value)}
+                      placeholder="Included in the accept/reject email…"
+                    />
+                  </div>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      className="bg-emerald-700 hover:bg-emerald-800"
+                      onClick={() =>
+                        selectedApplicationId &&
+                        acceptApplication.mutate({
+                          id: selectedApplicationId,
+                          reviewNote,
+                        })
+                      }
+                      disabled={acceptApplication.isPending || rejectApplication.isPending}
+                    >
+                      <Check className="mr-1.5 h-4 w-4" />
+                      {acceptApplication.isPending ? "Accepting…" : "Accept"}
+                    </Button>
+                    <Button
+                      variant="destructive"
+                      onClick={() =>
+                        selectedApplicationId &&
+                        rejectApplication.mutate({
+                          id: selectedApplicationId,
+                          reviewNote,
+                        })
+                      }
+                      disabled={acceptApplication.isPending || rejectApplication.isPending}
+                    >
+                      <X className="mr-1.5 h-4 w-4" />
+                      {rejectApplication.isPending ? "Rejecting…" : "Reject"}
+                    </Button>
+                  </div>
+                </div>
+              ) : (
+                <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
+                  This application was already {selectedApplication.status}
+                  {selectedApplication.reviewedAt
+                    ? ` on ${new Date(selectedApplication.reviewedAt).toLocaleString("en-GB")}`
+                    : ""}
+                  {selectedApplication.reviewNote ? `. Note: ${selectedApplication.reviewNote}` : "."}
+                </div>
+              )}
+            </div>
+          ) : null}
+        </SheetContent>
+      </Sheet>
 
       <Sheet
         open={!!selectedPartnerId}
@@ -1456,20 +2181,25 @@ export default function AdminPartnerProgramme() {
 
           {selectedPending ? (
             <div className="mt-4 space-y-4">
-              <div className="rounded-lg border p-3 space-y-2 text-sm">
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Period</span>
-                  <span className="font-medium">{selectedPending.earningPeriodYm}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Type</span>
-                  <span className="capitalize font-medium">{selectedPending.entryType}</span>
-                </div>
-                <div className="flex justify-between gap-2">
-                  <span className="text-muted-foreground">Amount</span>
-                  <span className="font-semibold text-teal-800">
-                    {formatGbp(selectedPending.commissionMinor)}
-                  </span>
+              <div className="rounded-lg border p-3 space-y-3 text-sm">
+                <ReferredCustomerCell row={selectedPending} fallbackOrgLabel={orgLabel} />
+                <div className="border-t pt-2 space-y-2">
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Period</span>
+                    <span className="font-medium">
+                      {formatPeriodYm(selectedPending.earningPeriodYm)}
+                    </span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Type</span>
+                    <span className="capitalize font-medium">{selectedPending.entryType}</span>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <span className="text-muted-foreground">Amount</span>
+                    <span className="font-semibold text-teal-800">
+                      {formatGbp(selectedPending.commissionMinor)}
+                    </span>
+                  </div>
                 </div>
               </div>
 

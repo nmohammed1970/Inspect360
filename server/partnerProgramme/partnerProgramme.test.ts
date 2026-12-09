@@ -13,6 +13,7 @@ import {
   payoutDueYmForSchedule,
   resolvePayeeFromFacts,
 } from "./commissionMath";
+import { buildCommissionPaymentRows, buildPartnerReferralRows } from "./referralOverview";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
 
@@ -145,9 +146,16 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
     path.join(root, "server/billing/stripeWebhookService.ts"),
     "utf8",
   );
-  assert.ok(webhook.includes("accrueCommissionFromCollection"));
+  assert.ok(webhook.includes("tryAccruePartnerCommissionForPaidInvoice"));
   assert.ok(webhook.includes("reverseCommissionForRefund"));
   assert.ok(webhook.includes("holdCommissionForDispute"));
+
+  const hooks = fs.readFileSync(
+    path.join(root, "server/partnerProgramme/billingHooks.ts"),
+    "utf8",
+  );
+  assert.ok(hooks.includes("tryAccruePartnerCommissionForPaidInvoice"));
+  assert.ok(hooks.includes("plan_pending"));
 
   const auth = fs.readFileSync(path.join(root, "server/auth.ts"), "utf8");
   assert.ok(auth.includes("lockAttributionAtRegistration"));
@@ -162,6 +170,188 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
   const routes = fs.readFileSync(path.join(root, "server/partnerProgramme/routes.ts"), "utf8");
   assert.ok(routes.includes("registerPartnerProgrammeRoutes"));
   assert.ok(routes.includes("request-otp") || routes.includes("bank-details/request-otp"));
+
+  const referralOverview = fs.readFileSync(
+    path.join(root, "server/partnerProgramme/referralOverview.ts"),
+    "utf8",
+  );
+  assert.ok(referralOverview.includes("buildPartnerReferralRows"));
+  assert.ok(referralOverview.includes("hasPurchasedPlan"));
+  assert.ok(referralOverview.includes("buildCommissionPaymentRows"));
+
+  const partnerService = fs.readFileSync(
+    path.join(root, "server/partnerProgramme/partnerService.ts"),
+    "utf8",
+  );
+  assert.ok(partnerService.includes("buildPartnerReferralRows"));
+  assert.ok(partnerService.includes("upcomingCommissionPayments"));
+
+  const portal = fs.readFileSync(
+    path.join(root, "client/src/pages/PartnerProgrammePortal.tsx"),
+    "utf8",
+  );
+  assert.ok(portal.includes("Plan purchased") || portal.includes("hasPurchasedPlan"));
+  assert.ok(portal.includes("No plan yet"));
+  assert.ok(portal.includes("Upcoming commission payments"));
+  assert.ok(portal.includes("Commission payments"));
+}
+
+// ---- Referral enrichment: org name + plan purchased vs signup-only ----
+{
+  const rows = buildPartnerReferralRows({
+    attributions: [
+      {
+        customerOrganizationId: "org-no-plan",
+        registeredAt: "2026-12-01T00:00:00.000Z",
+        eligibilityStatus: "eligible",
+        sourceCode: "ABC",
+      },
+      {
+        customerOrganizationId: "org-paid",
+        registeredAt: "2026-12-07T00:00:00.000Z",
+        eligibilityStatus: "eligible",
+        sourceCode: "ABC",
+      },
+      {
+        customerOrganizationId: "org-checkout",
+        registeredAt: "2026-12-05T00:00:00.000Z",
+        eligibilityStatus: "eligible",
+        sourceCode: "ABC",
+      },
+    ],
+    organizations: [
+      { id: "org-paid", name: "Acme Inspections" },
+      { id: "org-no-plan", brandingName: "Signup Only Ltd" },
+      { id: "org-checkout", name: "Almost There Co" },
+    ],
+    subscriptions: [
+      { organizationId: "org-paid", planCode: "pro", status: "active" },
+      { organizationId: "org-checkout", planCode: "pending", status: "incomplete" },
+    ],
+    ledger: [
+      { customerOrganizationId: "org-paid", commissionMinor: 2000 },
+      { customerOrganizationId: "org-paid", commissionMinor: 500 },
+    ],
+  });
+
+  assert.equal(rows[0].customerOrganizationId, "org-paid");
+  assert.equal(rows[0].organizationName, "Acme Inspections");
+  assert.equal(rows[0].hasPurchasedPlan, true);
+  assert.equal(rows[0].planCode, "pro");
+  assert.equal(rows[0].commissionEarnedMinor, 2500);
+  assert.match(String(rows[0].planPurchaseLabel), /Purchased plan/);
+
+  const checkout = rows.find((r) => r.customerOrganizationId === "org-checkout");
+  assert.ok(checkout);
+  assert.equal(checkout!.hasPurchasedPlan, false);
+  assert.match(String(checkout!.planPurchaseLabel), /Checkout started/);
+
+  const signupOnly = rows.find((r) => r.customerOrganizationId === "org-no-plan");
+  assert.ok(signupOnly);
+  assert.equal(signupOnly!.organizationName, "Signup Only Ltd");
+  assert.equal(signupOnly!.hasPurchasedPlan, false);
+  assert.equal(signupOnly!.planPurchaseLabel, "No plan purchased");
+
+  const cancelled = buildPartnerReferralRows({
+    attributions: [
+      {
+        customerOrganizationId: "org-churned",
+        registeredAt: "2026-11-01T00:00:00.000Z",
+        eligibilityStatus: "eligible",
+      },
+    ],
+    organizations: [{ id: "org-churned", name: "Churned Co" }],
+    subscriptions: [
+      { organizationId: "org-churned", planCode: "pro", status: "canceled" },
+    ],
+    ledger: [],
+  });
+  assert.equal(cancelled[0].hasPurchasedPlan, true);
+  assert.match(String(cancelled[0].planPurchaseLabel), /now cancelled/);
+}
+
+// ---- Upcoming commission payments: instance, person, signup date ----
+{
+  const payments = buildCommissionPaymentRows({
+    attributions: [
+      {
+        customerOrganizationId: "org-paid",
+        registeredAt: "2026-12-07T00:00:00.000Z",
+        eligibilityStatus: "eligible",
+      },
+    ],
+    organizations: [
+      { id: "org-paid", name: "Acme Inspections", ownerId: "user-1" },
+    ],
+    owners: [
+      { id: "user-1", firstName: "Alex", lastName: "Rivera", email: "alex@acme.test" },
+    ],
+    ledger: [
+      {
+        id: "led-open",
+        customerOrganizationId: "org-paid",
+        commissionMinor: 2000,
+        currency: "GBP",
+        entryType: "accrual",
+        allocationStatus: "open",
+        earningPeriodYm: "2026-12",
+        payoutDueYm: "2027-01",
+        createdAt: "2026-12-08T00:00:00.000Z",
+      },
+      {
+        id: "led-paid",
+        customerOrganizationId: "org-paid",
+        commissionMinor: 1500,
+        currency: "GBP",
+        entryType: "accrual",
+        allocationStatus: "paid",
+        earningPeriodYm: "2026-11",
+        payoutDueYm: "2026-12",
+        paidAt: "2026-12-01T00:00:00.000Z",
+      },
+    ],
+    upcomingOnly: true,
+  });
+
+  assert.equal(payments.length, 1);
+  assert.equal(payments[0].id, "led-open");
+  assert.equal(payments[0].instanceName, "Acme Inspections");
+  assert.equal(payments[0].personName, "Alex Rivera");
+  assert.equal(payments[0].whoSignedUp, "Acme Inspections");
+  assert.equal(String(payments[0].signedUpAt), "2026-12-07T00:00:00.000Z");
+  assert.equal(payments[0].isUpcoming, true);
+  assert.match(String(payments[0].paymentLabel), /Due 2027-01/);
+
+  const all = buildCommissionPaymentRows({
+    attributions: [
+      {
+        customerOrganizationId: "org-paid",
+        registeredAt: "2026-12-07T00:00:00.000Z",
+      },
+    ],
+    organizations: [{ id: "org-paid", name: "Acme Inspections", ownerId: "user-1" }],
+    owners: [{ id: "user-1", firstName: "Alex", lastName: "Rivera" }],
+    ledger: [
+      {
+        id: "led-open",
+        customerOrganizationId: "org-paid",
+        commissionMinor: 2000,
+        allocationStatus: "open",
+        earningPeriodYm: "2026-12",
+        payoutDueYm: "2027-01",
+      },
+      {
+        id: "led-paid",
+        customerOrganizationId: "org-paid",
+        commissionMinor: 1500,
+        allocationStatus: "paid",
+        earningPeriodYm: "2026-11",
+        payoutDueYm: "2026-12",
+      },
+    ],
+    upcomingOnly: false,
+  });
+  assert.equal(all.length, 2);
 }
 
 console.log("partnerProgramme Tests A/B + wiring checks passed");

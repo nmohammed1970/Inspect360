@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   commissionLedger,
@@ -6,7 +6,10 @@ import {
   payoutAllocations,
   payoutBatches,
   payoutItems,
+  referralAttributions,
 } from "@shared/partnerProgrammeSchema";
+import { organizations, users } from "@shared/schema";
+import { billingSubscriptions } from "@shared/billingCatalogSchema";
 import { getActivePolicyVersion } from "./config";
 import { writePartnerAudit } from "./audit";
 
@@ -201,26 +204,75 @@ export async function listBatchItems(batchId: string) {
   return db.select().from(payoutItems).where(eq(payoutItems.batchId, batchId));
 }
 
-/** Pending commission rows waiting for a simple admin mark-as-paid. */
-export async function listPendingCommissionPayouts() {
-  const rows = await db
-    .select()
-    .from(commissionLedger)
-    .where(eq(commissionLedger.allocationStatus, "open"))
-    .orderBy(sql`${commissionLedger.createdAt} desc`)
-    .limit(500);
-
+async function enrichCommissionPayoutRows(
+  rows: (typeof commissionLedger.$inferSelect)[],
+) {
   const partnerIds = [...new Set(rows.map((r) => r.partnerId))];
+  const customerOrgIds = [
+    ...new Set(rows.map((r) => r.customerOrganizationId).filter(Boolean)),
+  ] as string[];
+
   const partnerRows =
     partnerIds.length === 0
       ? []
       : await db.select().from(partners).where(inArray(partners.id, partnerIds));
+  const orgRows =
+    customerOrgIds.length === 0
+      ? []
+      : await db.select().from(organizations).where(inArray(organizations.id, customerOrgIds));
+  const attrRows =
+    customerOrgIds.length === 0
+      ? []
+      : await db
+          .select()
+          .from(referralAttributions)
+          .where(inArray(referralAttributions.customerOrganizationId, customerOrgIds));
+  const ownerIds = [...new Set(orgRows.map((o) => o.ownerId).filter(Boolean))] as string[];
+  const ownerRows =
+    ownerIds.length === 0
+      ? []
+      : await db.select().from(users).where(inArray(users.id, ownerIds));
+  const subRows =
+    customerOrgIds.length === 0
+      ? []
+      : await db
+          .select()
+          .from(billingSubscriptions)
+          .where(inArray(billingSubscriptions.organizationId, customerOrgIds));
+
   const partnerById = new Map(partnerRows.map((p) => [p.id, p]));
+  const orgById = new Map(orgRows.map((o) => [o.id, o]));
+  const attrByOrgId = new Map(attrRows.map((a) => [a.customerOrganizationId, a]));
+  const ownerById = new Map(ownerRows.map((u) => [u.id, u]));
+  const subByOrgId = new Map(subRows.map((s) => [s.organizationId, s]));
 
   return rows.map((row) => {
     const partner = partnerById.get(row.partnerId);
+    const org = orgById.get(row.customerOrganizationId);
+    const attr = attrByOrgId.get(row.customerOrganizationId);
+    const owner = org?.ownerId ? ownerById.get(org.ownerId) : null;
+    const sub = subByOrgId.get(row.customerOrganizationId);
+    const customerName =
+      (org?.name && org.name.trim()) ||
+      (org?.brandingName && org.brandingName.trim()) ||
+      null;
+    const contactName = owner
+      ? [owner.firstName, owner.lastName]
+          .map((p) => (p || "").trim())
+          .filter(Boolean)
+          .join(" ") || null
+      : null;
+    const planCode =
+      sub?.planCode && sub.planCode !== "pending" ? sub.planCode : null;
+
     return {
       ...row,
+      customerOrganizationName: customerName,
+      customerContactName: contactName,
+      customerContactEmail: owner?.email || null,
+      customerPlanCode: planCode,
+      customerSubscriptionStatus: sub?.status || null,
+      referralRegisteredAt: attr?.registeredAt || null,
       partner: partner
         ? {
             id: partner.id,
@@ -241,6 +293,30 @@ export async function listPendingCommissionPayouts() {
         : null,
     };
   });
+}
+
+/** Pending commission rows waiting for a simple admin mark-as-paid. */
+export async function listPendingCommissionPayouts() {
+  const rows = await db
+    .select()
+    .from(commissionLedger)
+    .where(inArray(commissionLedger.allocationStatus, ["open", "held"]))
+    .orderBy(sql`${commissionLedger.createdAt} desc`)
+    .limit(500);
+
+  return enrichCommissionPayoutRows(rows);
+}
+
+/** Paid commission rows for the admin Done payouts tab. */
+export async function listPaidCommissionPayouts() {
+  const rows = await db
+    .select()
+    .from(commissionLedger)
+    .where(eq(commissionLedger.allocationStatus, "paid"))
+    .orderBy(desc(commissionLedger.paidAt), sql`${commissionLedger.createdAt} desc`)
+    .limit(500);
+
+  return enrichCommissionPayoutRows(rows);
 }
 
 export async function markLedgerEntryPaid(

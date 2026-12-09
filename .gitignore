@@ -40,3 +40,9 @@ storage-backup-*.tar.gz
 # OS files
 Thumbs.db
 .DS_Store
+
+# Local / editor / tooling (machine-specific)
+.cursor/
+.expo/
+.local/
+.agent/

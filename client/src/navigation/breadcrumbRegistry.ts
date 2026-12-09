@@ -148,6 +148,7 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/admin/templates", shell: "admin" },
   { pattern: "/admin/unit-pricing", shell: "admin" },
   { pattern: "/admin/billing-pricing", shell: "admin" },
+  { pattern: "/admin/partner-programme", shell: "admin" },
   { pattern: "/admin/credit-requests", shell: "admin" },
   { pattern: "/admin/quotations", shell: "admin" },
 

@@ -1,21 +1,21 @@
 import { useEffect, useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { TagFilter } from "@/components/TagFilter";
 import type { Tag } from "@shared/schema";
-import { Plus, Building2, MapPin, Search, Package, ClipboardCheck, FileText, ArrowLeft, Pencil, Tag as TagIcon, Filter, X, Trash2, Banknote, Wrench } from "lucide-react";
+import { Plus, Building2, Search, Package, ClipboardCheck, FileText, ArrowLeft, Pencil, Filter, X, Trash2, Banknote, Wrench } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { Link, useSearch } from "wouter";
-import { ContextualLink } from "@/navigation";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { CardQuickActions } from "@/components/CardQuickActions";
 import type { CardQuickAction } from "@/components/CardQuickActions";
+import { PortfolioEntityCard } from "@/components/PortfolioEntityCard";
 import { PageHeader } from "@/components/PageHeader";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { cn } from "@/lib/utils";
@@ -290,145 +290,138 @@ export default function Properties() {
         <div className={cardGrid}>
           {filteredProperties.map((property: any) => {
             const propertyBlock = blocks.find((b: any) => b.id === property.blockId);
+            const activeTenants = property.activeTenantCount ?? 0;
+            const pendingInspections = property.pendingInspectionCount ?? 0;
+            const occupied = activeTenants > 0;
+            const deleteBlockedReason = getPropertyDeleteBlockReason(property);
+            const deleteDisabled = !!deleteBlockedReason;
+
             return (
-              <Card key={property.id} className="flex h-full flex-col rounded-lg border-border/80 shadow-sm" data-testid={`card-property-${property.id}`}>
-                <ContextualLink
-                  href={`/properties/${property.id}`}
-                  fromLabel="Properties"
-                  className="flex flex-1 flex-col min-h-0"
-                >
-                  <CardHeader className="cursor-pointer">
-                    <CardTitle className="flex items-center justify-between gap-2">
-                      <div className="flex items-center gap-2 min-w-0">
-                        <Building2 className="w-5 h-5 text-primary shrink-0" />
-                        <span className="truncate">{property.name}</span>
-                      </div>
-                      <div className="flex items-center gap-0.5 shrink-0">
-                        <Link
-                          href={`/properties/${property.id}/edit`}
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <Button
-                            size="icon"
-                            variant="ghost"
-                            className="h-8 w-8"
-                            data-testid={`button-edit-property-${property.id}`}
-                          >
-                            <Pencil className="h-4 w-4" />
-                          </Button>
-                        </Link>
-                        {(() => {
-                          const deleteBlockedReason = getPropertyDeleteBlockReason(property);
-                          const deleteDisabled = !!deleteBlockedReason;
-                          return (
-                            <TooltipProvider delayDuration={200}>
-                              <Tooltip>
-                                <TooltipTrigger asChild>
-                                  <span
-                                    className="inline-flex"
-                                    onClick={(e) => {
-                                      e.preventDefault();
-                                      e.stopPropagation();
-                                    }}
-                                  >
-                                    <Button
-                                      size="icon"
-                                      variant="ghost"
-                                      className="h-8 w-8"
-                                      disabled={deleteDisabled}
-                                      onClick={(e) => {
-                                        e.preventDefault();
-                                        e.stopPropagation();
-                                        if (!deleteDisabled) setPropertyToDelete(property);
-                                      }}
-                                      data-testid={`button-delete-property-${property.id}`}
-                                    >
-                                      <Trash2
-                                        className={`h-4 w-4 ${deleteDisabled ? "text-muted-foreground" : "text-destructive"}`}
-                                      />
-                                    </Button>
-                                  </span>
-                                </TooltipTrigger>
-                                {deleteBlockedReason && (
-                                  <TooltipContent className="max-w-xs">
-                                    <p>{deleteBlockedReason}</p>
-                                  </TooltipContent>
-                                )}
-                              </Tooltip>
-                            </TooltipProvider>
-                          );
-                        })()}
-                      </div>
-                    </CardTitle>
-                  </CardHeader>
-                  <CardContent className="space-y-2 cursor-pointer pb-4 flex-1">
-                    <p className="text-sm text-muted-foreground">{property.address}</p>
-                    {propertyBlock && (
-                      <p className="text-xs text-muted-foreground flex items-center gap-1">
-                        <MapPin className="w-3 h-3" />
-                        {propertyBlock.name}
-                      </p>
-                    )}
-                    {property.tags && property.tags.length > 0 && (
-                      <div className="flex flex-wrap gap-1 pt-1">
-                        {property.tags.map((tag: Tag) => (
+              <PortfolioEntityCard
+                key={property.id}
+                id={property.id}
+                kind="property"
+                title={property.name}
+                subtitle={[property.address, propertyBlock?.name].filter(Boolean).join(" · ")}
+                href={`/properties/${property.id}`}
+                fromLabel="Properties"
+                imageUrl={property.imageUrl}
+                progressPercent={occupied ? 100 : 0}
+                metrics={[
+                  {
+                    label: "Status",
+                    value: occupied ? "Occupied" : "Vacant",
+                  },
+                  {
+                    label: "Tenants",
+                    value: String(activeTenants),
+                  },
+                  {
+                    label: "Pending",
+                    value: String(pendingInspections),
+                    emphasize: pendingInspections > 0,
+                  },
+                ]}
+                tags={property.tags || []}
+                testId={`card-property-${property.id}`}
+                headerActions={
+                  <div className="flex items-center gap-0.5">
+                    <Link
+                      href={`/properties/${property.id}/edit`}
+                      onClick={(e) => e.stopPropagation()}
+                    >
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 bg-white/60 hover:bg-white"
+                        data-testid={`button-edit-property-${property.id}`}
+                      >
+                        <Pencil className="h-4 w-4" />
+                      </Button>
+                    </Link>
+                    <TooltipProvider delayDuration={200}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
                           <span
-                            key={tag.id}
-                            className="inline-flex items-center gap-1 text-xs px-2 py-0.5 rounded-md"
-                            style={{ backgroundColor: tag.color || '#e2e8f0' }}
-                            data-testid={`tag-${property.id}-${tag.id}`}
+                            className="inline-flex"
+                            onClick={(e) => {
+                              e.preventDefault();
+                              e.stopPropagation();
+                            }}
                           >
-                            <TagIcon className="h-3 w-3" />
-                            {tag.name}
+                            <Button
+                              size="icon"
+                              variant="ghost"
+                              className="h-8 w-8 bg-white/60 hover:bg-white"
+                              disabled={deleteDisabled}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                e.stopPropagation();
+                                if (!deleteDisabled) setPropertyToDelete(property);
+                              }}
+                              data-testid={`button-delete-property-${property.id}`}
+                            >
+                              <Trash2
+                                className={`h-4 w-4 ${deleteDisabled ? "text-muted-foreground" : "text-destructive"}`}
+                              />
+                            </Button>
                           </span>
-                        ))}
-                      </div>
-                    )}
-                  </CardContent>
-                </ContextualLink>
-                <CardContent className="pt-0 border-t mt-auto">
+                        </TooltipTrigger>
+                        {deleteBlockedReason ? (
+                          <TooltipContent className="max-w-xs">
+                            <p>{deleteBlockedReason}</p>
+                          </TooltipContent>
+                        ) : null}
+                      </Tooltip>
+                    </TooltipProvider>
+                  </div>
+                }
+                footer={
                   <CardQuickActions
-                    className="pt-4"
-                    actions={([
-                      {
-                        id: "inspect",
-                        label: "Inspect",
-                        icon: ClipboardCheck,
-                        href: `/inspections?propertyId=${property.id}&create=true`,
-                        testId: `button-inspect-${property.id}`,
-                      },
-                      complianceEnabled && {
-                        id: "compliance",
-                        label: "Compliance",
-                        icon: FileText,
-                        href: `/compliance?propertyId=${property.id}`,
-                        testId: `button-compliance-${property.id}`,
-                      },
-                      maintenanceEnabled && {
-                        id: "maintenance",
-                        label: "Maintenance",
-                        icon: Wrench,
-                        href: `/maintenance?propertyId=${property.id}&create=true`,
-                        testId: `button-maintenance-${property.id}`,
-                      },
-                      {
-                        id: "inventory",
-                        label: "Inventory",
-                        icon: Package,
-                        href: `/asset-inventory?propertyId=${property.id}`,
-                        testId: `button-inventory-${property.id}`,
-                      },
-                      rentalsEnabled && {
-                        id: "rent",
-                        label: "Rent",
-                        icon: Banknote,
-                        href: `/properties/${property.id}?tab=rent-collection`,
-                        testId: `button-rent-${property.id}`,
-                      },
-                    ] as (CardQuickAction | false)[]).filter(Boolean) as CardQuickAction[]}
+                    actions={
+                      (
+                        [
+                          {
+                            id: "inspect",
+                            label: "Inspect",
+                            icon: ClipboardCheck,
+                            href: `/inspections?propertyId=${property.id}&create=true`,
+                            testId: `button-inspect-${property.id}`,
+                          },
+                          complianceEnabled && {
+                            id: "compliance",
+                            label: "Compliance",
+                            icon: FileText,
+                            href: `/compliance?propertyId=${property.id}`,
+                            testId: `button-compliance-${property.id}`,
+                          },
+                          maintenanceEnabled && {
+                            id: "maintenance",
+                            label: "Maintenance",
+                            icon: Wrench,
+                            href: `/maintenance?propertyId=${property.id}&create=true`,
+                            testId: `button-maintenance-${property.id}`,
+                          },
+                          {
+                            id: "inventory",
+                            label: "Inventory",
+                            icon: Package,
+                            href: `/asset-inventory?propertyId=${property.id}`,
+                            testId: `button-inventory-${property.id}`,
+                          },
+                          rentalsEnabled && {
+                            id: "rent",
+                            label: "Rent",
+                            icon: Banknote,
+                            href: `/properties/${property.id}?tab=rent-collection`,
+                            testId: `button-rent-${property.id}`,
+                          },
+                        ] as (CardQuickAction | false)[]
+                      ).filter(Boolean) as CardQuickAction[]
+                    }
                   />
-                </CardContent>
-              </Card>
+                }
+              />
             );
           })}
         </div>

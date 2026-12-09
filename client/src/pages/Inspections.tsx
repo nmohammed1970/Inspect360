@@ -1,7 +1,7 @@
 import { useState, useEffect, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -33,7 +33,7 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, ClipboardList, Calendar, MapPin, User, Play, FileText, Filter, Sparkles, Users, Copy, X } from "lucide-react";
+import { Plus, ClipboardList, Play, FileText, Filter, Sparkles, Users, Copy, X } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
@@ -51,10 +51,12 @@ import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { useAuth } from "@/hooks/useAuth";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { PageHeader } from "@/components/PageHeader";
+import { PortfolioEntityCard } from "@/components/PortfolioEntityCard";
 import { cardGrid, pagePad } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
 import {
   formatInspectionStatus,
+  formatInspectionType,
   inspectionStatusBadgeVariant,
 } from "@shared/inspectionLabels";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
@@ -874,157 +876,149 @@ export default function Inspections() {
         </Card>
       ) : (
         <div className={cardGrid}>
-          {filteredInspections.map((inspection: any) => (
-            <Card key={inspection.id} className="flex flex-col rounded-lg border-border/80 shadow-sm" data-testid={`card-inspection-${inspection.id}`}>
-              <CardHeader>
-                <div className="flex justify-between items-start gap-2">
-                  <CardTitle className="text-lg">
-                    {inspection.property?.name || inspection.block?.name || "Unknown Property"}
-                  </CardTitle>
-                  <div className="flex flex-col items-end gap-1">
-                    {getStatusBadge(inspection.status)}
-                    {/* Tenant Approval Status - For Check-In Inspections (tenancies module only) */}
-                    {tenanciesEnabled && inspection.type === "check_in" && (
-                      (() => {
-                        // Check if deadline has passed and status is still pending/null - should show as approved
-                        const deadline = inspection.tenantApprovalDeadline 
-                          ? new Date(inspection.tenantApprovalDeadline)
-                          : null;
-                        const now = new Date();
-                        const isExpired = deadline && deadline < now;
-                        const effectiveStatus = isExpired && 
-                          (!inspection.tenantApprovalStatus || inspection.tenantApprovalStatus === "pending")
-                          ? "approved" 
-                          : inspection.tenantApprovalStatus || "pending";
-                        
-                        return (
-                          <Badge 
-                            variant="outline" 
-                            className={
-                              effectiveStatus === "approved" 
-                                ? "border-[color:var(--brand-success)]/30 text-[color:var(--brand-success)] text-xs"
-                                : "border-[color:var(--brand-warning)]/40 text-[color:var(--brand-slate)] text-xs"
-                            }
-                          >
-                            {effectiveStatus === "approved" && "Tenant Approved"}
-                            {effectiveStatus === "disputed" && "Tenant Disputed"}
-                            {effectiveStatus === "pending" && "Tenant Review Pending"}
-                          </Badge>
-                        );
-                      })()
-                    )}
-                  </div>
-                </div>
-                <CardDescription className="flex items-center gap-1">
-                  <MapPin className="w-3 h-3" />
-                  {inspection.property?.address || inspection.block?.address || "No location"}
-                </CardDescription>
-              </CardHeader>
-              <CardContent className="space-y-4 flex-1 flex flex-col">
-                <div className="space-y-2">
-                  {(() => {
-                    const name = resolveTemplateName(inspection);
-                    return name ? (
-                      <div className="text-sm font-medium text-foreground truncate">
-                        {name}
+          {filteredInspections.map((inspection: any) => {
+            const isBlockScope = !!inspection.blockId && !inspection.propertyId;
+            const title =
+              inspection.property?.name || inspection.block?.name || "Unknown Property";
+            const address =
+              inspection.property?.address || inspection.block?.address || "No location";
+            const templateName = resolveTemplateName(inspection);
+            const typeLabel = templateName || formatInspectionType(inspection.type);
+            const dateLabel = inspection.scheduledDate
+              ? locale.formatDate(new Date(inspection.scheduledDate))
+              : "Not scheduled";
+            const assignee =
+              formatSignerDisplayName(inspection.inspector || inspection.clerk) || "Unassigned";
+
+            let tenantApprovalTag: { id: string; name: string; color?: string } | null = null;
+            if (tenanciesEnabled && inspection.type === "check_in") {
+              const deadline = inspection.tenantApprovalDeadline
+                ? new Date(inspection.tenantApprovalDeadline)
+                : null;
+              const isExpired = deadline && deadline < new Date();
+              const effectiveStatus =
+                isExpired &&
+                (!inspection.tenantApprovalStatus || inspection.tenantApprovalStatus === "pending")
+                  ? "approved"
+                  : inspection.tenantApprovalStatus || "pending";
+              tenantApprovalTag = {
+                id: `tenant-${effectiveStatus}`,
+                name:
+                  effectiveStatus === "approved"
+                    ? "Tenant Approved"
+                    : effectiveStatus === "disputed"
+                      ? "Tenant Disputed"
+                      : "Tenant Review Pending",
+                color:
+                  effectiveStatus === "approved"
+                    ? "#2E8B75"
+                    : effectiveStatus === "disputed"
+                      ? "#D94F4F"
+                      : "#F2B84B",
+              };
+            }
+
+            return (
+              <PortfolioEntityCard
+                key={inspection.id}
+                id={inspection.id}
+                kind="inspection"
+                cover="compact"
+                title={title}
+                subtitle={address}
+                href={`/inspections/${inspection.id}`}
+                fromLabel="Inspections"
+                titleAside={getStatusBadge(inspection.status)}
+                metrics={[
+                  { label: "Type", value: typeLabel },
+                  { label: "Date", value: dateLabel },
+                  { label: "Assigned", value: assignee },
+                ]}
+                rating={isBlockScope ? "Block" : undefined}
+                tags={tenantApprovalTag ? [tenantApprovalTag] : []}
+                testId={`card-inspection-${inspection.id}`}
+                body={
+                  <>
+                    {inspection.type === "check_in" && inspection.tenantComments ? (
+                      <div className="rounded-lg border bg-muted/50 p-3">
+                        <div className="mb-1 text-xs font-medium text-muted-foreground">
+                          Tenant Comments
+                        </div>
+                        <div className="line-clamp-3 whitespace-pre-wrap text-sm">
+                          {inspection.tenantComments}
+                        </div>
                       </div>
-                    ) : null;
-                  })()}
-                  <div className="flex items-center gap-2 text-sm">
-                    <Calendar className="w-4 h-4 text-muted-foreground" />
-                    <span>
-                      {inspection.scheduledDate
-                        ? locale.formatDate(new Date(inspection.scheduledDate))
-                        : "Not scheduled"}
-                    </span>
-                  </div>
-                  {(inspection.clerk || inspection.inspector) && (
-                    <div className="flex items-center gap-2 text-sm">
-                      <User className="w-4 h-4 text-muted-foreground" />
-                      <span className="text-muted-foreground">
-                        {formatSignerDisplayName(inspection.inspector || inspection.clerk) ||
-                          "Unassigned"}
-                      </span>
-                    </div>
-                  )}
-                </div>
-                
-                {/* Tenant Comments - For Check-In Inspections */}
-                {inspection.type === "check_in" && inspection.tenantComments && (
-                  <div className="mt-2 p-3 bg-muted rounded-lg border">
-                    <div className="text-xs font-medium text-muted-foreground mb-1">Tenant Comments:</div>
-                    <div className="text-sm whitespace-pre-wrap line-clamp-3">{inspection.tenantComments}</div>
-                  </div>
-                )}
-                
-                {/* AI Analysis Progress */}
-                <InspectionAIAnalysisProgress inspectionId={inspection.id} />
-                
-                <div className="flex gap-2 flex-wrap mt-auto">
-                  {inspection.templateSnapshotJson && inspection.status !== "completed" && (
+                    ) : null}
+                    <InspectionAIAnalysisProgress inspectionId={inspection.id} />
+                  </>
+                }
+                footer={
+                  <div className="flex flex-wrap gap-2">
+                    {inspection.templateSnapshotJson && inspection.status !== "completed" ? (
+                      <Button
+                        size="sm"
+                        className="min-h-9 flex-1"
+                        onClick={() =>
+                          navigateWithContext(navigate, {
+                            href: `/inspections/${inspection.id}/capture`,
+                            fromPath: location,
+                            fromLabel: "Inspections",
+                          })
+                        }
+                        data-testid={`button-start-capture-${inspection.id}`}
+                      >
+                        <Play className="mr-2 h-4 w-4" />
+                        {inspection.status === "in_progress" ? "Continue" : "Start"}
+                      </Button>
+                    ) : null}
                     <Button
+                      variant="outline"
                       size="sm"
-                      className="flex-1 min-h-9"
+                      className="min-h-9 flex-1"
                       onClick={() =>
                         navigateWithContext(navigate, {
-                          href: `/inspections/${inspection.id}/capture`,
+                          href: `/inspections/${inspection.id}/report`,
                           fromPath: location,
                           fromLabel: "Inspections",
                         })
                       }
-                      data-testid={`button-start-capture-${inspection.id}`}
+                      data-testid={`button-view-report-${inspection.id}`}
                     >
-                      <Play className="w-4 h-4 mr-2" />
-                      {inspection.status === "in_progress" ? "Continue" : "Start"}
+                      <FileText className="mr-2 h-4 w-4" />
+                      View Report
                     </Button>
-                  )}
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1 min-h-9"
-                    onClick={() =>
-                      navigateWithContext(navigate, {
-                        href: `/inspections/${inspection.id}/report`,
-                        fromPath: location,
-                        fromLabel: "Inspections",
-                      })
-                    }
-                    data-testid={`button-view-report-${inspection.id}`}
-                  >
-                    <FileText className="w-4 h-4 mr-2" />
-                    View Report
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="flex-1 min-h-9"
-                    onClick={() =>
-                      navigateWithContext(navigate, {
-                        href: `/inspections/${inspection.id}`,
-                        fromPath: location,
-                        fromLabel: "Inspections",
-                      })
-                    }
-                    data-testid={`button-view-details-${inspection.id}`}
-                  >
-                    View Details
-                  </Button>
-                  {canCreateInspections && (
-                  <Button
-                    variant="outline"
-                    size="icon"
-                    className="h-9 w-9 shrink-0"
-                    onClick={() => handleCopyClick(inspection)}
-                    data-testid={`button-copy-inspection-${inspection.id}`}
-                    title="Copy Inspection"
-                  >
-                    <Copy className="w-4 h-4" />
-                  </Button>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      className="min-h-9 flex-1"
+                      onClick={() =>
+                        navigateWithContext(navigate, {
+                          href: `/inspections/${inspection.id}`,
+                          fromPath: location,
+                          fromLabel: "Inspections",
+                        })
+                      }
+                      data-testid={`button-view-details-${inspection.id}`}
+                    >
+                      View Details
+                    </Button>
+                    {canCreateInspections ? (
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="h-9 w-9 shrink-0"
+                        onClick={() => handleCopyClick(inspection)}
+                        data-testid={`button-copy-inspection-${inspection.id}`}
+                        title="Copy Inspection"
+                      >
+                        <Copy className="h-4 w-4" />
+                      </Button>
+                    ) : null}
+                  </div>
+                }
+              />
+            );
+          })}
         </div>
       )}
 

@@ -25,6 +25,13 @@ import {
   setPartnerStatus,
   updateBankDetails,
 } from "./partnerService";
+import {
+  acceptPartnerApplication,
+  applyToPartnerProgramme,
+  getLatestApplicationForOrg,
+  listPartnerApplications,
+  rejectPartnerApplication,
+} from "./applicationService";
 import { lockAttributionAtRegistration, recordReferralClick } from "./attributionService";
 import {
   approveBatch,
@@ -32,6 +39,7 @@ import {
   createDraftPayoutBatch,
   listBatchItems,
   listBatches,
+  listPaidCommissionPayouts,
   listPendingCommissionPayouts,
   markBatchExported,
   markLedgerEntryPaid,
@@ -132,6 +140,72 @@ export function registerPartnerProgrammeRoutes(app: Express) {
   });
 
   // ---- Admin partners ----
+  /** Backfill commission for a referred org from its paid Stripe invoices (idempotent). */
+  app.post(
+    "/api/admin/partner-programme/reprocess-commissions",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    requireAdminGrant(["partner_ops"]),
+    async (req: any, res) => {
+      try {
+        const customerOrganizationId = String(req.body?.customerOrganizationId || "").trim();
+        if (!customerOrganizationId) {
+          return res.status(400).json({ message: "customerOrganizationId required" });
+        }
+        const { billingSubscriptions } = await import("@shared/billingCatalogSchema");
+        const [sub] = await db
+          .select()
+          .from(billingSubscriptions)
+          .where(eq(billingSubscriptions.organizationId, customerOrganizationId))
+          .limit(1);
+        if (!sub?.stripeSubscriptionId) {
+          return res.status(404).json({
+            message: "No Stripe subscription found for that organisation",
+          });
+        }
+        const { getUncachableStripeClient } = await import("../stripeClient");
+        const stripe = await getUncachableStripeClient();
+        const paidInvoices = await stripe.invoices.list({
+          subscription: sub.stripeSubscriptionId,
+          status: "paid",
+          limit: 20,
+        });
+        const { tryAccruePartnerCommissionForPaidInvoice } = await import("./billingHooks");
+        const results: Array<{ invoiceId: string; posted: number; skipped?: string }> = [];
+        for (const inv of paidInvoices.data || []) {
+          if (Number(inv.amount_paid || 0) <= 0) continue;
+          const r = await tryAccruePartnerCommissionForPaidInvoice({
+            invoice: inv,
+            organizationId: customerOrganizationId,
+            planCode: sub.planCode,
+            cycle: sub.cycle === "monthly" ? "monthly" : "yearly",
+          });
+          results.push({
+            invoiceId: String(inv.id),
+            posted: r.posted,
+            skipped: r.skipped,
+          });
+        }
+        await writePartnerAudit({
+          actorType: "admin",
+          actorId: adminId(req),
+          action: "commission.reprocess",
+          entityType: "organization",
+          entityId: customerOrganizationId,
+          after: { results },
+        });
+        res.json({
+          customerOrganizationId,
+          planCode: sub.planCode,
+          results,
+        });
+      } catch (e: any) {
+        console.error("[partner] reprocess commissions failed:", e);
+        res.status(e.status || 500).json({ message: e.message || "Failed" });
+      }
+    },
+  );
+
   app.get(
     "/api/admin/partner-programme/partners",
     isAdminAuthenticated,
@@ -315,6 +389,20 @@ export function registerPartnerProgrammeRoutes(app: Express) {
     },
   );
 
+  app.get(
+    "/api/admin/partner-programme/paid-payouts",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    async (_req, res) => {
+      try {
+        res.json(await listPaidCommissionPayouts());
+      } catch (e) {
+        console.error("[partner] paid payouts failed:", e);
+        res.status(500).json({ message: "Failed" });
+      }
+    },
+  );
+
   app.post(
     "/api/admin/partner-programme/ledger/:id/mark-paid",
     isAdminAuthenticated,
@@ -476,6 +564,60 @@ export function registerPartnerProgrammeRoutes(app: Express) {
     },
   );
 
+  // ---- Partner applications (admin) ----
+  app.get(
+    "/api/admin/partner-programme/applications",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    requireAdminGrant(["partner_ops"]),
+    async (req, res) => {
+      try {
+        const status = typeof req.query.status === "string" ? req.query.status : undefined;
+        res.json(await listPartnerApplications(status));
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/partner-programme/applications/:id/accept",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    requireAdminGrant(["partner_ops"]),
+    async (req: any, res) => {
+      try {
+        const result = await acceptPartnerApplication(
+          String(req.params.id),
+          adminId(req),
+          req.body?.reviewNote,
+        );
+        res.json(result);
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/admin/partner-programme/applications/:id/reject",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    requireAdminGrant(["partner_ops"]),
+    async (req: any, res) => {
+      try {
+        const application = await rejectPartnerApplication(
+          String(req.params.id),
+          adminId(req),
+          req.body?.reviewNote,
+        );
+        res.json({ application });
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Failed" });
+      }
+    },
+  );
+
   // ---- Partner portal (org user) ----
   app.get(
     "/api/partner-programme/me",
@@ -484,10 +626,41 @@ export function registerPartnerProgrammeRoutes(app: Express) {
     async (req: any, res) => {
       try {
         const partner = await loadPartnerForUser(req);
-        if (!partner) return res.status(404).json({ message: "Not a partner organisation" });
-        res.json(await getPartnerOverview(partner.id));
+        if (!partner) {
+          const application = await getLatestApplicationForOrg(req.user.organizationId);
+          return res.json({
+            partner: null,
+            application,
+            enrolled: false,
+          });
+        }
+        const overview = await getPartnerOverview(partner.id);
+        res.json({ ...overview, enrolled: true, application: null });
       } catch (e) {
         res.status(500).json({ message: "Failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/partner-programme/me/apply",
+    isAuthenticated,
+    requirePartnerEnabled,
+    async (req: any, res) => {
+      try {
+        const application = await applyToPartnerProgramme({
+          organizationId: req.user.organizationId,
+          userId: req.user.id,
+          legalName: req.body?.legalName,
+          contactEmail: req.body?.contactEmail,
+          message: req.body?.message,
+        });
+        res.status(201).json({ application });
+      } catch (e: any) {
+        res.status(e.status || 500).json({
+          message: e.message || "Failed",
+          application: e.application || undefined,
+        });
       }
     },
   );

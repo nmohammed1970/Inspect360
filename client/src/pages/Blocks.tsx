@@ -2,24 +2,22 @@ import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
-import { Plus, Building, Pencil, Trash2, Users, CheckCircle2, Calendar, AlertTriangle, Search, Package, ClipboardCheck, FileText, Home, Wrench, Filter, X } from "lucide-react";
+import { Plus, Building, Pencil, Trash2, Search, Package, ClipboardCheck, FileText, Home, Wrench, Filter, X } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { QuickAddMaintenanceSheet } from "@/components/QuickAddMaintenanceSheet";
-import { Badge } from "@/components/ui/badge";
 import { Link } from "wouter";
-import { ContextualLink } from "@/navigation";
 import { TagFilter } from "@/components/TagFilter";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { CardQuickActions } from "@/components/CardQuickActions";
 import type { CardQuickAction } from "@/components/CardQuickActions";
+import { PortfolioEntityCard } from "@/components/PortfolioEntityCard";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import type { Tag } from "@shared/schema";
-import { Tag as TagIcon } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { pagePad, cardGridComfortable } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
@@ -68,6 +66,7 @@ interface Block {
   organizationId: string;
   name: string;
   address: string;
+  imageUrl?: string | null;
   notes?: string | null;
   createdAt: string | null;
   updatedAt: string | null;
@@ -304,247 +303,155 @@ export default function Blocks() {
         </Card>
       ) : (
         <div className={cardGridComfortable}>
-          {filteredBlocks.map((block) => (
-            <Card key={block.id} data-testid={`card-block-${block.id}`} className="overflow-hidden flex h-full flex-col rounded-lg border-border/80 shadow-sm">
-              <CardHeader className="pb-4">
-                <div className="flex items-start justify-between gap-2">
-                  <ContextualLink
-                    href={`/blocks/${block.id}`}
-                    fromLabel="Blocks"
-                    className="flex-1 min-w-0"
-                  >
-                    <div className="flex items-center gap-3 cursor-pointer group">
-                      <div className="w-10 h-10 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0 group-hover:bg-primary/20 transition-smooth">
-                        <Building className="h-5 w-5 text-primary" />
-                      </div>
-                      <CardTitle className="text-xl font-bold truncate">{block.name}</CardTitle>
-                    </div>
-                    <CardDescription className="line-clamp-2 min-h-[2.75rem] cursor-pointer mt-3 text-base">{block.address}</CardDescription>
-                  </ContextualLink>
-                  <div className="flex gap-1 flex-shrink-0">
-                    {maintenanceEnabled && (
-                    <Button
-                      variant="ghost"
-                      size="icon"
-                      onClick={(e) => {
-                        e.preventDefault();
-                        setMaintenanceBlockId(block.id);
-                      }}
-                      className="transition-smooth"
-                      data-testid={`button-maintenance-block-${block.id}`}
-                      title="Log Maintenance"
-                    >
-                      <Wrench className="h-4 w-4" />
-                    </Button>
-                    )}
+          {filteredBlocks.map((block) => {
+            const occupied = block.stats?.occupiedUnits || 0;
+            const total = block.stats?.totalUnits || 0;
+            const due = block.stats?.inspectionsDue || 0;
+            const overdue = block.stats?.overdueInspections || 0;
+            const compliance = block.stats?.complianceRate ?? 0;
+            const occupancyLabel =
+              block.stats?.occupancyStatus ??
+              (total > 0 && occupied === total ? "Occupied" : occupied > 0 ? "Partial" : "Vacant");
+            const occupancyPct = total > 0 ? Math.round((occupied / total) * 100) : 0;
+            const ringPct = complianceEnabled ? compliance : occupancyPct;
+            const deleteBlockedReason = getBlockDeleteReason(block);
+            const deleteDisabled = !!deleteBlockedReason;
+
+            return (
+              <PortfolioEntityCard
+                key={block.id}
+                id={block.id}
+                kind="block"
+                title={block.name}
+                subtitle={block.address}
+                href={`/blocks/${block.id}`}
+                fromLabel="Blocks"
+                imageUrl={block.imageUrl}
+                progressPercent={ringPct}
+                rating={occupancyLabel}
+                metrics={[
+                  {
+                    label: "Due",
+                    value: String(due),
+                    emphasize: due > 0,
+                  },
+                  {
+                    label: "Units",
+                    value: `${occupied}/${total}`,
+                  },
+                  {
+                    label: "Overdue",
+                    value: String(overdue),
+                    emphasize: overdue > 0,
+                  },
+                ]}
+                tags={block.tags || []}
+                testId={`card-block-${block.id}`}
+                headerActions={
+                  <div className="flex gap-0.5">
+                    {maintenanceEnabled ? (
+                      <Button
+                        variant="ghost"
+                        size="icon"
+                        onClick={(e) => {
+                          e.preventDefault();
+                          setMaintenanceBlockId(block.id);
+                        }}
+                        className="h-8 w-8 bg-white/60 hover:bg-white"
+                        data-testid={`button-maintenance-block-${block.id}`}
+                        title="Log Maintenance"
+                      >
+                        <Wrench className="h-4 w-4" />
+                      </Button>
+                    ) : null}
                     <Link href={`/blocks/${block.id}/edit`} onClick={(e) => e.stopPropagation()}>
                       <Button
                         variant="ghost"
                         size="icon"
-                        className="transition-smooth"
+                        className="h-8 w-8 bg-white/60 hover:bg-white"
                         data-testid={`button-edit-block-${block.id}`}
                       >
                         <Pencil className="h-4 w-4" />
                       </Button>
                     </Link>
-                    {(() => {
-                      const deleteBlockedReason = getBlockDeleteReason(block);
-                      const deleteDisabled = !!deleteBlockedReason;
-                      return (
-                        <TooltipProvider delayDuration={200}>
-                          <Tooltip>
-                            <TooltipTrigger asChild>
-                              <span className="inline-flex">
-                                <Button
-                                  variant="ghost"
-                                  size="icon"
-                                  disabled={deleteDisabled}
-                                  onClick={(e) => {
-                                    e.preventDefault();
-                                    if (!deleteDisabled) handleDelete(block);
-                                  }}
-                                  className="transition-smooth"
-                                  data-testid={`button-delete-block-${block.id}`}
-                                >
-                                  <Trash2
-                                    className={`h-4 w-4 ${deleteDisabled ? "text-muted-foreground" : "text-destructive"}`}
-                                  />
-                                </Button>
-                              </span>
-                            </TooltipTrigger>
-                            {deleteBlockedReason && (
-                              <TooltipContent className="max-w-xs">
-                                <p>{deleteBlockedReason}</p>
-                              </TooltipContent>
-                            )}
-                          </Tooltip>
-                        </TooltipProvider>
-                      );
-                    })()}
+                    <TooltipProvider delayDuration={200}>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <span className="inline-flex">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              disabled={deleteDisabled}
+                              onClick={(e) => {
+                                e.preventDefault();
+                                if (!deleteDisabled) handleDelete(block);
+                              }}
+                              className="h-8 w-8 bg-white/60 hover:bg-white"
+                              data-testid={`button-delete-block-${block.id}`}
+                            >
+                              <Trash2
+                                className={`h-4 w-4 ${deleteDisabled ? "text-muted-foreground" : "text-destructive"}`}
+                              />
+                            </Button>
+                          </span>
+                        </TooltipTrigger>
+                        {deleteBlockedReason ? (
+                          <TooltipContent className="max-w-xs">
+                            <p>{deleteBlockedReason}</p>
+                          </TooltipContent>
+                        ) : null}
+                      </Tooltip>
+                    </TooltipProvider>
                   </div>
-                </div>
-              </CardHeader>
-              <CardContent className="flex flex-1 flex-col space-y-5 pt-0">
-                {/* Divider */}
-                <div className="h-px bg-border/30" />
-
-                {/* Stats Grid */}
-                <div className="grid grid-cols-2 gap-5">
-                  {/* Occupancy */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-chart-3/10 flex items-center justify-center">
-                        <Users className="h-4 w-4 text-chart-3" />
-                      </div>
-                      <span className="text-xs font-medium text-muted-foreground">Occupancy</span>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-2xl font-bold" data-testid={`badge-occupancy-${block.id}`}>
-                        {block.stats?.occupancyStatus ??
-                          ((block.stats?.totalUnits || 0) > 0 &&
-                          (block.stats?.occupiedUnits || 0) === (block.stats?.totalUnits || 0)
-                            ? "Occupied"
-                            : "Vacant")}
-                      </span>
-                      <span className="text-xs text-muted-foreground">
-                        {block.stats?.occupiedUnits || 0}/{block.stats?.totalUnits || 0}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Compliance */}
-                  {complianceEnabled && (
-                    <div className="space-y-2">
-                      <div className="flex items-center gap-2">
-                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${(block.stats?.complianceRate || 0) >= 80 ? 'bg-accent/10' : 'bg-destructive/10'}`}>
-                          <CheckCircle2 className={`h-4 w-4 ${(block.stats?.complianceRate || 0) >= 80 ? 'text-accent' : 'text-destructive'}`} />
-                        </div>
-                        <span className="text-xs font-medium text-muted-foreground">Compliance</span>
-                      </div>
-                      <div className="flex items-baseline gap-2">
-                        <span className={`text-2xl font-bold ${(block.stats?.complianceRate || 0) >= 80 ? 'text-accent' : 'text-destructive'}`} data-testid={`badge-compliance-${block.id}`}>
-                          {block.stats?.complianceRate || 0}%
-                        </span>
-                      </div>
-                    </div>
-                  )}
-
-                  {/* Due Soon */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <div className="w-8 h-8 rounded-lg bg-primary/10 flex items-center justify-center">
-                        <Calendar className="h-4 w-4 text-primary" />
-                      </div>
-                      <span className="text-xs font-medium text-muted-foreground">Due Soon</span>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className="text-2xl font-bold" data-testid={`badge-due-${block.id}`}>
-                        {block.stats?.inspectionsDue || 0}
-                      </span>
-                    </div>
-                  </div>
-
-                  {/* Overdue */}
-                  <div className="space-y-2">
-                    <div className="flex items-center gap-2">
-                      <div className={`w-8 h-8 rounded-lg flex items-center justify-center ${(block.stats?.overdueInspections || 0) > 0 ? 'bg-destructive/10' : 'bg-muted'}`}>
-                        <AlertTriangle className={`h-4 w-4 ${(block.stats?.overdueInspections || 0) > 0 ? 'text-destructive' : 'text-muted-foreground'}`} />
-                      </div>
-                      <span className="text-xs font-medium text-muted-foreground">Overdue</span>
-                    </div>
-                    <div className="flex items-baseline gap-2">
-                      <span className={`text-2xl font-bold ${(block.stats?.overdueInspections || 0) > 0 ? 'text-destructive' : ''}`} data-testid={`badge-overdue-${block.id}`}>
-                        {block.stats?.overdueInspections || 0}
-                      </span>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Notes — reserve space when empty; heading only when content exists */}
-                {block.notes?.trim() ? (
-                  <>
-                    <div className="h-px bg-border/30" />
-                    <div className="space-y-1 min-h-[3.25rem]">
-                      <span className="text-xs font-medium text-muted-foreground">Notes</span>
-                      <p className="text-sm text-foreground line-clamp-2">{block.notes}</p>
-                    </div>
-                  </>
-                ) : (
-                  <div className="min-h-[3.25rem]" aria-hidden />
-                )}
-
-                {/* Tags — reserve space when empty; heading only when content exists */}
-                {block.tags && block.tags.length > 0 ? (
-                  <>
-                    <div className="h-px bg-border/30" />
-                    <div className="space-y-2 min-h-[2.75rem]">
-                      <span className="text-xs font-medium text-muted-foreground">Tags</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        {block.tags.map(tag => (
-                          <Badge
-                            key={tag.id}
-                            variant="secondary"
-                            className="gap-1 text-xs"
-                            style={{ backgroundColor: tag.color || undefined }}
-                            data-testid={`tag-${block.id}-${tag.id}`}
-                          >
-                            <TagIcon className="h-3 w-3" />
-                            {tag.name}
-                          </Badge>
-                        ))}
-                      </div>
-                    </div>
-                  </>
-                ) : (
-                  <div className="min-h-[2.75rem]" aria-hidden />
-                )}
-                
-                {/* Quick Actions */}
-                <div className="mt-auto space-y-5">
-                  <div className="h-px bg-border/30" />
+                }
+                footer={
                   <CardQuickActions
-                    actions={([
-                      {
-                        id: "properties",
-                        label: "Properties",
-                        icon: Home,
-                        href: `/properties?blockId=${block.id}`,
-                        testId: `button-properties-${block.id}`,
-                      },
-                      {
-                        id: "inspect",
-                        label: "Inspect",
-                        icon: ClipboardCheck,
-                        href: `/inspections?blockId=${block.id}&create=true`,
-                        testId: `button-inspect-${block.id}`,
-                      },
-                      complianceEnabled && {
-                        id: "compliance",
-                        label: "Compliance",
-                        icon: FileText,
-                        href: `/compliance?blockId=${block.id}`,
-                        testId: `button-compliance-${block.id}`,
-                      },
-                      maintenanceEnabled && {
-                        id: "maintenance",
-                        label: "Maintenance",
-                        icon: Wrench,
-                        onClick: () => setMaintenanceBlockId(block.id),
-                        testId: `button-maintenance-${block.id}`,
-                      },
-                      {
-                        id: "inventory",
-                        label: "Inventory",
-                        icon: Package,
-                        href: `/asset-inventory?blockId=${block.id}`,
-                        testId: `button-inventory-${block.id}`,
-                      },
-                    ] as (CardQuickAction | false)[]).filter(Boolean) as CardQuickAction[]}
+                    actions={
+                      (
+                        [
+                          {
+                            id: "properties",
+                            label: "Properties",
+                            icon: Home,
+                            href: `/properties?blockId=${block.id}`,
+                            testId: `button-properties-${block.id}`,
+                          },
+                          {
+                            id: "inspect",
+                            label: "Inspect",
+                            icon: ClipboardCheck,
+                            href: `/inspections?blockId=${block.id}&create=true`,
+                            testId: `button-inspect-${block.id}`,
+                          },
+                          complianceEnabled && {
+                            id: "compliance",
+                            label: "Compliance",
+                            icon: FileText,
+                            href: `/compliance?blockId=${block.id}`,
+                            testId: `button-compliance-${block.id}`,
+                          },
+                          maintenanceEnabled && {
+                            id: "maintenance",
+                            label: "Maintenance",
+                            icon: Wrench,
+                            onClick: () => setMaintenanceBlockId(block.id),
+                            testId: `button-maintenance-${block.id}`,
+                          },
+                          {
+                            id: "inventory",
+                            label: "Inventory",
+                            icon: Package,
+                            href: `/asset-inventory?blockId=${block.id}`,
+                            testId: `button-inventory-${block.id}`,
+                          },
+                        ] as (CardQuickAction | false)[]
+                      ).filter(Boolean) as CardQuickAction[]
+                    }
                   />
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+                }
+              />
+            );
+          })}
         </div>
       )}
 
