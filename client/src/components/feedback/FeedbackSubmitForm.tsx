@@ -181,9 +181,8 @@ export function FeedbackSubmitForm({ onCancel, className }: Props) {
                 type="button"
                 onClick={() => setType(opt.value)}
                 className={cn(
-                  "group relative text-left rounded-2xl border bg-card p-4 min-h-[132px] transition-all duration-200",
-                  "hover:-translate-y-0.5 hover:shadow-md motion-reduce:hover:translate-y-0",
-                  selected ? opt.selected : "border-border/80 hover:border-primary/40",
+                  "group relative text-left surface-glass p-4 min-h-[132px] surface-glass-hover surface-glass-hover-entity",
+                  selected ? opt.selected : "hover:border-primary/40",
                 )}
                 aria-pressed={selected}
               >
@@ -203,7 +202,7 @@ export function FeedbackSubmitForm({ onCancel, className }: Props) {
         </div>
       </section>
 
-      <section className="space-y-5 rounded-2xl border bg-muted/20 p-4 sm:p-5">
+      <section className="space-y-5 surface-glass-panel p-4 sm:p-5">
         <div>
           <p className="text-xs font-semibold uppercase tracking-wider text-primary/80">Step 2</p>
           <p className="text-base font-semibold">Tell us more</p>

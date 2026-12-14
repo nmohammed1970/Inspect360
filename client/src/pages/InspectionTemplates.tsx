@@ -455,7 +455,7 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
             return (
               <Card
                 key={template.id}
-                className="shadow-sm rounded-xl hover-elevate transition-all"
+                className="shadow-sm rounded-xl surface-glass-row transition-all"
                 data-testid={`card-template-${template.id}`}
               >
                 <CardHeader>

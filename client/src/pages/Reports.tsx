@@ -4,6 +4,7 @@ import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { pagePad, cardGridComfortable } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import {
   FileText,
   Building2,
@@ -14,12 +15,22 @@ import {
   FileBarChart,
   History,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 
 export default function Reports() {
   const { tenanciesEnabled, complianceEnabled } = useCompanyModules();
   const reportCards = [
+    {
+      title: "IVY ROI Report",
+      description: "Eligible cases, admin time released, SLA, quality — documented numerators and exclusions",
+      icon: Sparkles,
+      link: "/ivy/reports",
+      color: "text-primary",
+      bgColor: "bg-primary/10",
+      available: true,
+    },
     {
       title: "Portfolio Report",
       description: "Full portfolio export as PDF or Excel — blocks, properties, inspections, and more",
@@ -112,13 +123,18 @@ export default function Reports() {
           .map((report) => {
           const Icon = report.icon;
           const cardContent = (
+            <MotionLift intensity="entity" className="h-full" enabled={report.available}>
             <Card
-              className={`rounded-lg border-border/80 shadow-sm transition-all h-full ${report.available ? "cursor-pointer hover:border-primary/30" : "opacity-60"}`}
+              className={cn(
+                "h-full",
+                surfaceClass.entity,
+                report.available ? "cursor-pointer hover:border-primary/30" : "opacity-60",
+              )}
               data-testid={`card-report-${report.title.toLowerCase().replace(/\s+/g, "-")}`}
             >
               <CardHeader className="p-4 md:p-6">
                 <div className="flex items-start justify-between gap-3 md:gap-4">
-                  <div className={`w-10 h-10 md:w-12 md:h-12 rounded-xl ${report.bgColor} flex items-center justify-center flex-shrink-0`}>
+                  <div className={`w-10 h-10 md:w-12 md:h-12 rounded-xl ${report.bgColor} flex items-center justify-center flex-shrink-0 backdrop-blur-sm ring-1 ring-border/40`}>
                     <Icon className={`h-5 w-5 md:h-6 md:w-6 ${report.color}`} />
                   </div>
                   {report.available ? (
@@ -143,14 +159,15 @@ export default function Reports() {
                 </div>
               </CardContent>
             </Card>
+            </MotionLift>
           );
 
           return report.available ? (
-            <Link key={report.title} href={report.link}>
+            <Link key={report.title} href={report.link} className="block h-full min-w-0">
               {cardContent}
             </Link>
           ) : (
-            <div key={report.title}>{cardContent}</div>
+            <div key={report.title} className="h-full min-w-0">{cardContent}</div>
           );
         })}
       </div>

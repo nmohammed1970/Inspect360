@@ -19,6 +19,7 @@ import {
   Inbox,
   PoundSterling,
   Landmark,
+  Sparkles,
 } from "lucide-react";
 import {
   Sidebar,
@@ -109,6 +110,18 @@ export function AppSidebar() {
       url: "/dashboard",
       icon: LayoutDashboard,
       roles: ["owner", "compliance", "tenant", "maintenance_admin"],
+    },
+    {
+      title: "IVY",
+      url: "/ivy",
+      icon: Sparkles,
+      roles: ["owner", "clerk", "compliance", "maintenance_admin"],
+    },
+    {
+      title: "Portfolio Watch",
+      url: "/ivy/watch",
+      icon: Sparkles,
+      roles: ["owner", "clerk", "compliance", "maintenance_admin"],
     },
     {
       title: "Blocks",

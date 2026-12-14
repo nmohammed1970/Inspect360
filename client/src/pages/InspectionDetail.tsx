@@ -41,6 +41,8 @@ import {
   repeatableCountsFromEntries,
 } from "@shared/inspectionProgress";
 import { repeatableCountsFromPropertyLayout } from "@shared/propertyLayout";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 export default function InspectionDetail() {
   const { id } = useParams<{ id: string }>();
@@ -368,6 +370,13 @@ export default function InspectionDetail() {
           </Button>
         </div>
       </div>
+
+      {id ? (
+        <div className="space-y-3 surface-glass-panel p-3">
+          <IvyCueStrip contextType="inspection" contextId={id} />
+          <IvyEntityLiveFlow inspectionId={id} />
+        </div>
+      ) : null}
 
       {id ? <LinkedCasesPanel entityType="inspection" entityId={id} /> : null}
 

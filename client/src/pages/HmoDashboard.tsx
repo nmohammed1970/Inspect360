@@ -602,7 +602,7 @@ export default function HmoDashboard() {
             </DialogDescription>
           </DialogHeader>
 
-          <div className="flex flex-col gap-2 rounded-lg border bg-muted/40 p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
+          <div className="flex flex-col gap-2 surface-glass-row p-3 sm:flex-row sm:flex-wrap sm:items-center sm:gap-3">
             <label className="flex min-w-0 flex-col gap-1.5 text-sm font-medium sm:flex-row sm:items-center sm:gap-2">
               Portfolio scope
               <Select
@@ -623,7 +623,7 @@ export default function HmoDashboard() {
             </span>
                     </div>
 
-          <div className="min-w-0 rounded-lg border border-border/80 bg-card p-3 sm:p-5">
+          <div className="min-w-0 surface-glass-panel p-3 sm:p-5">
             <div className="mb-4 flex items-start justify-between gap-3 border-b border-border pb-3">
               <div className="min-w-0">
                 <p className="text-xs font-semibold tracking-wide text-primary">

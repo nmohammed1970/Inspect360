@@ -340,7 +340,7 @@ export function PropertyRoomsEditor({
             return (
               <div
                 key={room.clientKey}
-                className="rounded-lg border bg-card p-3 sm:p-4 space-y-3"
+                className="surface-glass-panel p-3 sm:p-4 space-y-3"
                 data-testid={`room-card-${room.clientKey}`}
               >
                 <div className="flex items-start justify-between gap-2">

@@ -438,7 +438,7 @@ export default function TenantHome() {
       />
 
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 min-w-0">
-        <Card className="min-w-0">
+        <Card className="min-w-0 surface-glass-panel surface-glass-hover">
           <CardHeader className="pb-3">
             <div className="flex items-center gap-3 min-w-0">
               <div className="p-2 bg-primary/10 rounded-lg shrink-0">
@@ -481,7 +481,7 @@ export default function TenantHome() {
         </Card>
 
         {block ? (
-          <Card className="min-w-0">
+          <Card className="min-w-0 surface-glass-panel surface-glass-hover">
             <CardHeader className="pb-3">
               <div className="flex items-center gap-3 min-w-0">
                 <div className="p-2 bg-primary/10 rounded-lg shrink-0">
@@ -516,7 +516,7 @@ export default function TenantHome() {
           </Card>
         ) : null}
 
-        <Card className={cn("min-w-0", block ? "md:col-span-2" : "")}>
+        <Card className={cn("min-w-0 surface-glass-panel surface-glass-hover", block ? "md:col-span-2" : "")}>
           <CardHeader className="pb-3">
             <div className="flex items-center justify-between gap-3 min-w-0">
               <div className="flex items-center gap-3 min-w-0">

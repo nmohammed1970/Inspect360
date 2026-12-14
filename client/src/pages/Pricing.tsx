@@ -325,8 +325,8 @@ export default function Pricing() {
               <Card
                 key={plan.code}
                 className={cn(
-                  "flex flex-col",
-                  plan.popular && "border-primary border-2 shadow-sm",
+                  "flex flex-col surface-glass surface-glass-hover",
+                  plan.popular && "border-primary border-2 shadow-card",
                   isSamePlan && "ring-2 ring-primary/40",
                 )}
               >

@@ -1011,7 +1011,7 @@ export function TemplateBuilder({
               </div>
 
               {structure.sections.length === 0 ? (
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardContent className="py-12 text-center text-muted-foreground">
                     No sections defined yet. Switch to Edit mode to add sections and fields.
                   </CardContent>
@@ -1051,7 +1051,7 @@ export function TemplateBuilder({
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Template Metadata */}
               <div className="lg:col-span-1 space-y-6">
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader>
                     <CardTitle className="text-lg">Template Settings</CardTitle>
                   </CardHeader>
@@ -1218,7 +1218,7 @@ export function TemplateBuilder({
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader>
                     <CardTitle className="text-lg">AI Analysis Settings</CardTitle>
                   </CardHeader>
@@ -1316,7 +1316,7 @@ export function TemplateBuilder({
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader>
                     <CardTitle className="text-lg">Report Configuration</CardTitle>
                   </CardHeader>
@@ -1404,7 +1404,7 @@ export function TemplateBuilder({
                   </CardContent>
                 </Card>
 
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader>
                     <CardTitle className="text-lg">Report Content Customization</CardTitle>
                   </CardHeader>
@@ -1414,7 +1414,7 @@ export function TemplateBuilder({
                     </p>
                     <Form {...form}>
                       <Collapsible className="border rounded-md">
-                        <CollapsibleTrigger className="flex items-center justify-between w-full p-3 hover-elevate">
+                        <CollapsibleTrigger className="flex items-center justify-between w-full p-3 surface-glass-row">
                           <span className="font-medium text-sm">Cover Page Content</span>
                           <ChevronDown className="w-4 h-4 text-muted-foreground" />
                         </CollapsibleTrigger>
@@ -1502,7 +1502,7 @@ export function TemplateBuilder({
                     </div>
 
                 {structure.sections.length === 0 ? (
-                  <Card className="shadow-sm">
+                  <Card className="surface-glass-panel shadow-card">
                     <CardContent className="text-center py-12">
                       <p className="text-muted-foreground mb-4">No sections yet</p>
                       <Button onClick={addSection} data-testid="button-add-first-section">
@@ -1956,7 +1956,7 @@ export function TemplateBuilder({
                         </p>
                       </div>
                       {customInspectionPoints.length === 0 ? (
-                        <Card className="shadow-sm">
+                        <Card className="surface-glass-panel shadow-card">
                           <CardContent className="text-center py-8">
                             <p className="text-muted-foreground text-sm mb-4">No custom inspection points yet</p>
                             <Button
@@ -2385,7 +2385,7 @@ export function TemplateBuilder({
                     
                     <Form {...form}>
                       <div className="space-y-6">
-                        <Card className="shadow-sm">
+                        <Card className="surface-glass-panel shadow-card">
                           <CardHeader className="pb-3">
                             <CardTitle className="text-base">Terms and Conditions</CardTitle>
                           </CardHeader>
@@ -2413,7 +2413,7 @@ export function TemplateBuilder({
                           </CardContent>
                         </Card>
 
-                        <Card className="shadow-sm">
+                        <Card className="surface-glass-panel shadow-card">
                           <CardHeader className="pb-3">
                             <CardTitle className="text-base">Closing Section</CardTitle>
                           </CardHeader>
@@ -2460,7 +2460,7 @@ export function TemplateBuilder({
                         </Card>
 
                         {/* Custom Sections */}
-                        <Card className="shadow-sm">
+                        <Card className="surface-glass-panel shadow-card">
                           <CardHeader className="pb-3">
                             <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-2">
                               <div className="min-w-0">
@@ -2495,7 +2495,7 @@ export function TemplateBuilder({
                                   <Collapsible defaultOpen={true}>
                                     <CardHeader className="p-3 pb-0">
                                       <div className="flex flex-wrap items-center justify-between gap-2 min-w-0">
-                                        <CollapsibleTrigger className="flex items-center gap-2 flex-1 min-w-0 hover-elevate rounded p-1 -m-1">
+                                        <CollapsibleTrigger className="flex items-center gap-2 flex-1 min-w-0 surface-glass-row rounded p-1 -m-1">
                                           <GripVertical className="w-4 h-4 text-muted-foreground shrink-0" />
                                           <span className="font-medium text-sm break-words min-w-0">
                                             {form.watch(`reportConfig.customSections.${index}.title` as any) || `Section ${index + 1}`}

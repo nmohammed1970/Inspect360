@@ -266,7 +266,7 @@ export default function MaintenanceFinance() {
         </TabsContent>
 
         <TabsContent value="price-book" className="mt-0">
-          <div className="overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm">
+          <div className="overflow-hidden surface-glass-panel shadow-card">
             <div className="border-b border-border/80 px-4 py-3 sm:px-5">
               <h2 className="text-base font-semibold tracking-tight">Price book</h2>
               <p className="mt-0.5 text-sm text-muted-foreground">

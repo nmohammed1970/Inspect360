@@ -416,6 +416,14 @@ app.use((req, res, next) => {
       console.error("❌ Failed to schedule team document expiry emails:", error);
     }
 
+    try {
+      const { startIvyWorkers } = await import("./ivy/jobWorker");
+      startIvyWorkers();
+      console.log("✅ IVY workers started");
+    } catch (error) {
+      console.error("❌ Failed to start IVY workers:", error);
+    }
+
     // Use traditional listen format for better Windows compatibility
     // Windows doesn't support reusePort option
     const totalStartupTime = Date.now() - startTime;

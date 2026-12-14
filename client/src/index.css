@@ -122,6 +122,18 @@
   --shadow-brand-cta-hover: none;
   --shadow-brand-cta-active: none;
 
+  /* Soft-glass surfaces (PortfolioEntityCard language) */
+  --surface-glass: hsl(0 0% 100% / 0.82);
+  --surface-glass-strong: hsl(0 0% 100% / 0.92);
+  --surface-glass-border: hsl(190 18% 88% / 0.70);
+  --surface-glass-blur: 12px;
+  --surface-glass-wash: hsl(190 27% 96% / 0.55);
+  --motion-lift-entity: -4px;
+  --motion-lift-panel: -2px;
+  --motion-lift-row: -1px;
+  --motion-duration: 200ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
+
   --tracking-normal: 0em;
   --spacing: 0.25rem;
 
@@ -223,6 +235,21 @@
   --shadow-lg: 0 8px 20px -4px rgb(0 0 0 / 0.65), 0 4px 8px -4px rgb(0 0 0 / 0.50);
   --shadow-xl: 0 12px 28px -6px rgb(0 0 0 / 0.70), 0 6px 12px -6px rgb(0 0 0 / 0.55);
   --shadow-2xl: 0 20px 40px -8px rgb(0 0 0 / 0.75), 0 8px 16px -8px rgb(0 0 0 / 0.60);
+  --shadow-card: 0 2px 8px 0 rgb(0 0 0 / 0.35);
+  --shadow-card-hover: 0 8px 20px -4px rgb(0 0 0 / 0.50);
+  --shadow-dialog: 0 16px 40px -8px rgb(0 0 0 / 0.55);
+
+  /* Soft-glass surfaces — dark */
+  --surface-glass: hsl(207 70% 11% / 0.78);
+  --surface-glass-strong: hsl(207 70% 12% / 0.90);
+  --surface-glass-border: hsl(207 40% 18% / 0.75);
+  --surface-glass-blur: 14px;
+  --surface-glass-wash: hsl(207 50% 16% / 0.55);
+  --motion-lift-entity: -4px;
+  --motion-lift-panel: -2px;
+  --motion-lift-row: -1px;
+  --motion-duration: 200ms;
+  --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
 
   /* Automatically computed borders */
   --sidebar-primary-border: hsl(var(--sidebar-primary));
@@ -353,35 +380,375 @@
     inset: -1px;
   }
 
-  /* Clean Card System (replaces glassmorphic) */
-  .clean-card {
-    @apply bg-card border border-card-border rounded-xl;
+  /* Soft-glass surface system (PortfolioEntityCard language) */
+  .surface-glass {
+    background-color: var(--surface-glass) !important;
+    border-color: var(--surface-glass-border) !important;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 1rem; /* rounded-2xl */
     box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
+  }
+
+  .surface-glass-strong {
+    background-color: var(--surface-glass-strong) !important;
+    border-color: var(--surface-glass-border) !important;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 1rem;
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
+  }
+
+  .surface-glass-panel {
+    background-color: var(--surface-glass) !important;
+    border-color: var(--surface-glass-border) !important;
+    border-width: 1px;
+    border-style: solid;
+    border-radius: 0.75rem; /* rounded-xl */
+    box-shadow: var(--shadow-card);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
+  }
+
+  .surface-glass-row {
+    background-color: var(--surface-glass-wash);
+    border: 1px solid var(--surface-glass-border);
+    border-radius: 0.75rem;
+    transition:
+      background-color var(--motion-duration) var(--motion-ease),
+      border-color var(--motion-duration) var(--motion-ease),
+      box-shadow var(--motion-duration) var(--motion-ease),
+      transform var(--motion-duration) var(--motion-ease);
+  }
+
+  .surface-glass-row:hover {
+    background-color: var(--surface-glass);
+    border-color: hsl(var(--primary) / 0.28);
+    box-shadow: var(--shadow-card);
+    transform: translateY(var(--motion-lift-row));
+  }
+
+  .surface-glass-hover {
+    transition:
+      box-shadow var(--motion-duration) var(--motion-ease),
+      transform var(--motion-duration) var(--motion-ease),
+      border-color var(--motion-duration) var(--motion-ease);
+  }
+
+  .surface-glass-hover:hover {
+    box-shadow: var(--shadow-card-hover);
+    transform: translateY(var(--motion-lift-panel));
+  }
+
+  .surface-glass-hover-entity:hover {
+    box-shadow: var(--shadow-card-hover);
+    transform: translateY(var(--motion-lift-entity));
+  }
+
+  .surface-media-zoom {
+    transition: transform 300ms var(--motion-ease);
+  }
+
+  .group:hover .surface-media-zoom,
+  .group:focus-within .surface-media-zoom {
+    transform: scale(1.03);
+  }
+
+  .surface-chrome-blur {
+    background-color: hsl(var(--card) / 0.95);
+    backdrop-filter: blur(var(--surface-glass-blur));
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur));
+  }
+
+  /* Clean Card System — now soft-glass aligned */
+  .clean-card {
+    @apply surface-glass-panel;
   }
 
   .clean-card-hover {
-    @apply clean-card transition-all duration-200 ease-out;
+    @apply surface-glass-panel surface-glass-hover;
   }
 
   .clean-card-hover:hover {
     box-shadow: var(--shadow-card-hover);
-    transform: translateY(-2px);
+    transform: translateY(var(--motion-lift-panel));
   }
 
-  /* Legacy aliases — pages still reference glass-card / card-hover-lift */
-  .glass-card,
+  /* Legacy aliases — soft-glass (PortfolioEntityCard language) */
+  .glass-card {
+    @apply surface-glass;
+  }
+
   .glass-card-strong {
-    @apply clean-card;
+    @apply surface-glass-strong;
   }
 
   .card-hover-lift {
     @apply clean-card-hover;
   }
 
+  /* ---- IVY character (spec SVG + motion-preview breathe/blink) ---- */
+  @keyframes ivy-breathe {
+    0%,
+    100% {
+      transform: translateY(0);
+    }
+    50% {
+      transform: translateY(-4%);
+    }
+  }
+
+  @keyframes ivy-blink {
+    0%,
+    45%,
+    49%,
+    100% {
+      transform: scaleY(1);
+    }
+    47% {
+      transform: scaleY(0.15);
+    }
+  }
+
+  @keyframes ivy-listen-tilt {
+    0%,
+    100% {
+      transform: translateY(0) rotate(0deg);
+    }
+    50% {
+      transform: translateY(-3%) rotate(-3deg);
+    }
+  }
+
+  @keyframes ivy-work-bounce {
+    0%,
+    100% {
+      transform: translateY(0) scale(1);
+    }
+    40% {
+      transform: translateY(-6%) scale(1.03);
+    }
+    70% {
+      transform: translateY(-2%) scale(0.99);
+    }
+  }
+
+  @keyframes ivy-arm-wave-left {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(-18deg);
+    }
+  }
+
+  @keyframes ivy-arm-wave-right {
+    0%,
+    100% {
+      transform: rotate(0deg);
+    }
+    50% {
+      transform: rotate(18deg);
+    }
+  }
+
+  @keyframes ivy-complete-pop {
+    0% {
+      transform: translateY(0) scale(1);
+    }
+    35% {
+      transform: translateY(-8%) scale(1.08);
+    }
+    100% {
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes ivy-glow-urgent {
+    0%,
+    100% {
+      filter: drop-shadow(0 0 0 rgba(220, 38, 38, 0));
+    }
+    50% {
+      filter: drop-shadow(0 0 6px rgba(220, 38, 38, 0.55));
+    }
+  }
+
+  @keyframes ivy-decision-pulse {
+    0%,
+    100% {
+      filter: drop-shadow(0 0 0 hsl(var(--primary) / 0));
+    }
+    50% {
+      filter: drop-shadow(0 0 5px hsl(var(--primary) / 0.55));
+    }
+  }
+
+  .ivy-char {
+    transform-origin: center bottom;
+  }
+
+  .ivy-char-svg {
+    overflow: visible;
+    display: block;
+  }
+
+  .ivy-char-body {
+    transform-origin: 50px 78px;
+    transform-box: fill-box;
+  }
+
+  .ivy-char-eye {
+    transform-box: fill-box;
+    transform-origin: center;
+    animation: ivy-blink 5s infinite;
+  }
+
+  .ivy-char-arm {
+    transform-box: fill-box;
+    transform-origin: center;
+  }
+
+  .ivy-char-arm--left {
+    transform-origin: 34px 83px;
+  }
+
+  .ivy-char-arm--right {
+    transform-origin: 66px 83px;
+  }
+
+  /* Idle — ready / breathe (matches ivy-motion-preview) */
+  .ivy-char--idle .ivy-char-body {
+    animation: ivy-breathe 3s ease-in-out infinite;
+  }
+
+  /* Listening — attentive tilt + blink */
+  .ivy-char--listening .ivy-char-body {
+    animation: ivy-listen-tilt 2.2s ease-in-out infinite;
+  }
+
+  .ivy-char--listening .ivy-char-eye {
+    animation: ivy-blink 3.2s infinite;
+  }
+
+  /* Working — faster bounce + arm motion */
+  .ivy-char--working .ivy-char-body {
+    animation: ivy-work-bounce 1.15s ease-in-out infinite;
+  }
+
+  .ivy-char--working .ivy-char-arm--left {
+    animation: ivy-arm-wave-left 0.9s ease-in-out infinite;
+  }
+
+  .ivy-char--working .ivy-char-arm--right {
+    animation: ivy-arm-wave-right 0.9s ease-in-out infinite reverse;
+  }
+
+  .ivy-char--working .ivy-char-eye {
+    animation: ivy-blink 2.4s infinite;
+  }
+
+  /* Completed — saturate + single pop, then soft breathe */
+  .ivy-char--completed {
+    filter: saturate(1.2);
+  }
+
+  .ivy-char--completed .ivy-char-body {
+    animation: ivy-complete-pop 0.7s ease-out 1, ivy-breathe 3s ease-in-out 0.7s infinite;
+  }
+
+  .ivy-char--completed .ivy-char-mouth {
+    stroke: #007e86;
+  }
+
+  /* Needs decision — glow ring via filter */
+  .ivy-char--decision {
+    animation: ivy-decision-pulse 1.8s ease-in-out infinite;
+  }
+
+  .ivy-char--decision .ivy-char-body {
+    animation: ivy-breathe 2.4s ease-in-out infinite;
+  }
+
+  /* Urgent — red glow + quick bounce */
+  .ivy-char--urgent {
+    animation: ivy-glow-urgent 1.2s ease-out infinite;
+  }
+
+  .ivy-char--urgent .ivy-char-body {
+    animation: ivy-work-bounce 0.85s ease-in-out infinite;
+  }
+
+  .ivy-char--urgent .ivy-char-eye {
+    animation: ivy-blink 2s infinite;
+  }
+
+  /* Paused — grayscale, no motion */
+  .ivy-char--paused {
+    filter: grayscale(0.6);
+    opacity: 0.78;
+  }
+
+  .ivy-char--paused .ivy-char-body,
+  .ivy-char--paused .ivy-char-eye,
+  .ivy-char--paused .ivy-char-arm--left,
+  .ivy-char--paused .ivy-char-arm--right {
+    animation: none !important;
+  }
+
+  /* Offscreen / reduced-motion pause without losing state chrome */
+  .ivy-char--motion-paused .ivy-char-body,
+  .ivy-char--motion-paused .ivy-char-eye,
+  .ivy-char--motion-paused .ivy-char-arm--left,
+  .ivy-char--motion-paused .ivy-char-arm--right {
+    animation-play-state: paused !important;
+  }
+
+  .ivy-char--motion-paused.ivy-char--urgent,
+  .ivy-char--motion-paused.ivy-char--decision {
+    animation-play-state: paused !important;
+  }
+
   @media (prefers-reduced-motion: reduce) {
     .clean-card-hover:hover,
-    .card-hover-lift:hover {
+    .card-hover-lift:hover,
+    .surface-glass-hover:hover,
+    .surface-glass-hover-entity:hover,
+    .surface-glass-row:hover {
       transform: none;
+    }
+
+    .group:hover .surface-media-zoom,
+    .group:focus-within .surface-media-zoom {
+      transform: none;
+    }
+
+    .surface-glass,
+    .surface-glass-strong,
+    .surface-glass-panel,
+    .surface-glass-hover,
+    .surface-glass-row,
+    .surface-media-zoom {
+      transition: none !important;
+    }
+
+    .ivy-char--idle .ivy-char-body,
+    .ivy-char--listening .ivy-char-body,
+    .ivy-char--working .ivy-char-body,
+    .ivy-char--working .ivy-char-arm--left,
+    .ivy-char--working .ivy-char-arm--right,
+    .ivy-char--completed .ivy-char-body,
+    .ivy-char--decision .ivy-char-body,
+    .ivy-char--urgent .ivy-char-body,
+    .ivy-char-eye,
+    .ivy-char--urgent,
+    .ivy-char--decision {
+      animation: none !important;
     }
   }
 

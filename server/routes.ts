@@ -20552,6 +20552,10 @@ ${optionalNotes || "No details provided."}`;
   // ==================== DASHBOARD STATS ROUTES ====================
 
   // Get comprehensive dashboard statistics for BTR operators
+  // Short-TTL in-memory cache for dashboard stats (org + filter key, ~30s)
+  const dashboardStatsCache = (globalThis as any).__ivyDashboardStatsCache || new Map();
+  (globalThis as any).__ivyDashboardStatsCache = dashboardStatsCache;
+
   app.get("/api/dashboard/stats", isAuthenticated, async (req: any, res) => {
     try {
       const userId = req.user.id;
@@ -20561,6 +20565,17 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const orgId = user.organizationId;
+      const cacheKey = `${orgId}|${req.query.blockId || ""}|${req.query.propertyId || ""}`;
+      const cached = dashboardStatsCache.get(cacheKey) as
+        | { at: number; payload: unknown; hits?: number }
+        | undefined;
+      if (cached && Date.now() - cached.at < 30_000) {
+        cached.hits = (cached.hits || 0) + 1;
+        res.setHeader("X-Dashboard-Cache", "HIT");
+        res.setHeader("X-Dashboard-Cache-Age-Ms", String(Date.now() - cached.at));
+        res.setHeader("X-Dashboard-Cache-Hits", String(cached.hits));
+        return res.json(cached.payload);
+      }
       const organization = await storage.getOrganization(orgId);
       const complianceModuleOn = isCompanyModuleEnabled(organization, "compliance");
       const rentalsModuleOn = isCompanyModuleEnabled(organization, "rentals");
@@ -20699,7 +20714,7 @@ ${optionalNotes || "No details provided."}`;
         return new Date(m.completedAt) >= days90Ago;
       });
 
-      let avgResolutionDays = 0;
+      let avgResolutionDays: number | null = null;
       if (completedMaintenance.length > 0) {
         const totalDays = completedMaintenance.reduce((sum, m) => {
           if (!m.createdAt || !m.completedAt) return sum;
@@ -20709,6 +20724,10 @@ ${optionalNotes || "No details provided."}`;
         }, 0);
         avgResolutionDays = Math.round(totalDays / completedMaintenance.length * 10) / 10;
       }
+
+      const unassignedMaintenanceCount = openMaintenance.filter(
+        (m) => !(m as any).assignedTo,
+      ).length;
 
       // Calculate occupancy rate - count properties with active tenant assignments
       // Tenant assignments use isActive boolean field (mapped from is_active in DB)
@@ -20836,7 +20855,7 @@ ${optionalNotes || "No details provided."}`;
         ? await listOverdueRentPeriodsForOrganization(orgId, overdueRentPropertyIds)
         : [];
 
-      res.json({
+      const statsPayload = {
         // Summary counts
         totals: {
           properties: properties.length,
@@ -20924,6 +20943,7 @@ ${optionalNotes || "No details provided."}`;
           avgMaintenanceResolutionDays: avgResolutionDays,
           openMaintenanceCount: openMaintenance.length,
           inProgressMaintenanceCount: inProgressMaintenance.length,
+          unassignedMaintenanceCount,
         },
 
         // Risk summary
@@ -20939,7 +20959,12 @@ ${optionalNotes || "No details provided."}`;
           inspections: inspectionTrendData,
           maintenance: maintenanceTrendData,
         }
-      });
+      };
+
+      dashboardStatsCache.set(cacheKey, { at: Date.now(), payload: statsPayload, hits: 0 });
+      res.setHeader("X-Dashboard-Cache", "MISS");
+      res.setHeader("X-Dashboard-Cache-Age-Ms", "0");
+      res.json(statsPayload);
     } catch (error) {
       console.error("Error fetching dashboard stats:", error);
       res.status(500).json({ message: "Failed to fetch dashboard stats" });
@@ -23052,6 +23077,8 @@ ${optionalNotes || "No details provided."}`;
   registerBillingCatalogRoutes(app);
   const { registerPartnerProgrammeRoutes } = await import("./partnerProgramme/routes");
   registerPartnerProgrammeRoutes(app);
+  const { registerIvyRoutes } = await import("./ivy/routes");
+  registerIvyRoutes(app);
   const { registerAdminInspectionTemplateRoutes } = await import("./adminInspectionTemplateRoutes");
   registerAdminInspectionTemplateRoutes(app, isAdminAuthenticated);
   const { registerMaintenanceQuoteRoutes } = await import("./maintenance/quoteRoutes");
@@ -33457,187 +33484,7 @@ ${optionalNotes || "No details provided."}`;
     }
   });
 
-  // ==================== IVY CHATBOT ROUTES ====================
-
-  // Ivy - BTR Operations AI Assistant
-  app.post("/api/ivy/chat", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
-    try {
-      const user = await storage.getUser(req.user.id);
-      if (!user?.organizationId) {
-        return res.status(400).json({ message: "User must belong to an organization" });
-      }
-
-      const { message, history = [] } = req.body;
-
-      if (!message || message.trim().length === 0) {
-        return res.status(400).json({ message: "Message is required" });
-      }
-
-      // Gather organization data for context
-      const [
-        properties,
-        inspections,
-        complianceDocuments,
-        maintenanceRequests,
-        workOrders,
-        tenantAssignments,
-        blocks,
-        teams,
-        contacts,
-        inventories,
-        communityGroups,
-      ] = await Promise.all([
-        storage.getPropertiesByOrganization(user.organizationId),
-        storage.getInspectionsByOrganization(user.organizationId),
-        storage.getComplianceDocuments(user.organizationId),
-        storage.getMaintenanceByOrganization(user.organizationId),
-        storage.getWorkOrdersByOrganization(user.organizationId),
-        storage.getTenantAssignmentsByOrganization(user.organizationId),
-        storage.getBlocksByOrganization(user.organizationId),
-        storage.getTeamsByOrganization(user.organizationId),
-        storage.getContactsByOrganization(user.organizationId),
-        storage.getInventoriesByOrganization(user.organizationId),
-        storage.getCommunityGroupsByOrganization(user.organizationId),
-      ]);
-
-      const now = new Date();
-
-      // Calculate statistics
-      const overdueInspections = inspections.filter(i =>
-        i.status !== "completed" && i.scheduledDate && new Date(i.scheduledDate) < now
-      );
-      const upcomingInspections = inspections.filter(i =>
-        i.status !== "completed" && i.scheduledDate && new Date(i.scheduledDate) >= now
-      );
-      const draftInspections = inspections.filter(i => i.status === "draft");
-      const inProgressInspections = inspections.filter(i => i.status === "in_progress");
-      const completedInspections = inspections.filter(i => i.status === "completed");
-
-      const expiredCompliance = complianceDocuments.filter(d =>
-        d.expiryDate && new Date(d.expiryDate) < now
-      );
-      const expiringCompliance = complianceDocuments.filter(d => {
-        if (!d.expiryDate) return false;
-        const expiry = new Date(d.expiryDate);
-        const thirtyDaysFromNow = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
-        return expiry >= now && expiry <= thirtyDaysFromNow;
-      });
-
-      const openMaintenanceRequests = maintenanceRequests.filter(m =>
-        m.status === "pending" || m.status === "in_progress"
-      );
-      const urgentMaintenance = maintenanceRequests.filter(m =>
-        m.priority === "urgent" && m.status !== "resolved"
-      );
-
-      const openWorkOrders = workOrders.filter(w =>
-        w.status === "pending" || w.status === "in_progress"
-      );
-
-      const activeTenants = tenantAssignments.filter(t => t.assignment?.isActive);
-
-      // Build context for AI
-      const contextData = {
-        summary: {
-          totalProperties: properties.length,
-          totalBlocks: blocks.length,
-          totalInspections: inspections.length,
-          overdueInspections: overdueInspections.length,
-          upcomingInspections: upcomingInspections.length,
-          draftInspections: draftInspections.length,
-          inProgressInspections: inProgressInspections.length,
-          completedInspections: completedInspections.length,
-          totalComplianceDocuments: complianceDocuments.length,
-          expiredCompliance: expiredCompliance.length,
-          expiringCompliance: expiringCompliance.length,
-          totalMaintenanceRequests: maintenanceRequests.length,
-          openMaintenanceRequests: openMaintenanceRequests.length,
-          urgentMaintenance: urgentMaintenance.length,
-          totalWorkOrders: workOrders.length,
-          openWorkOrders: openWorkOrders.length,
-          activeTenants: activeTenants.length,
-          totalTeams: teams.length,
-          totalContacts: contacts.length,
-          totalInventories: inventories.length,
-          totalCommunityGroups: communityGroups.length,
-        },
-        overdueInspectionsList: overdueInspections.slice(0, 10).map(i => ({
-          property: properties.find(p => p.id === i.propertyId)?.name || "Unknown",
-          type: i.type,
-          scheduledDate: i.scheduledDate,
-          status: i.status,
-        })),
-        expiredComplianceList: expiredCompliance.slice(0, 10).map(d => ({
-          property: properties.find(p => p.id === d.propertyId)?.name || "Unknown",
-          documentType: d.documentType,
-          expiryDate: d.expiryDate,
-        })),
-        expiringComplianceList: expiringCompliance.slice(0, 10).map(d => ({
-          property: properties.find(p => p.id === d.propertyId)?.name || "Unknown",
-          documentType: d.documentType,
-          expiryDate: d.expiryDate,
-        })),
-        urgentMaintenanceList: urgentMaintenance.slice(0, 10).map(m => ({
-          property: properties.find(p => p.id === m.propertyId)?.name || "Unknown",
-          title: m.title,
-          status: m.status,
-          createdAt: m.createdAt,
-        })),
-        propertiesList: properties.slice(0, 20).map(p => ({
-          name: p.name,
-          address: p.address,
-          status: (p as any).status,
-        })),
-      };
-
-      const systemPrompt = `You are Ivy, a friendly and knowledgeable AI assistant for BTR (Build-to-Rent) property operations on the Inspect360 platform. You have access to real-time data about the organization's properties, inspections, compliance, maintenance, tenants, teams, contacts, work orders, inventory, and community.
-
-CURRENT DATA SUMMARY:
-${JSON.stringify(contextData.summary, null, 2)}
-
-${overdueInspections.length > 0 ? `OVERDUE INSPECTIONS (${overdueInspections.length} total, showing up to 10):\n${JSON.stringify(contextData.overdueInspectionsList, null, 2)}` : ''}
-
-${expiredCompliance.length > 0 ? `EXPIRED COMPLIANCE DOCUMENTS (${expiredCompliance.length} total, showing up to 10):\n${JSON.stringify(contextData.expiredComplianceList, null, 2)}` : ''}
-
-${expiringCompliance.length > 0 ? `COMPLIANCE EXPIRING WITHIN 30 DAYS (${expiringCompliance.length} total, showing up to 10):\n${JSON.stringify(contextData.expiringComplianceList, null, 2)}` : ''}
-
-${urgentMaintenance.length > 0 ? `URGENT MAINTENANCE REQUESTS (${urgentMaintenance.length} total, showing up to 10):\n${JSON.stringify(contextData.urgentMaintenanceList, null, 2)}` : ''}
-
-PROPERTIES LIST (showing up to 20):
-${JSON.stringify(contextData.propertiesList, null, 2)}
-
-Your personality:
-- Friendly, professional, and helpful
-- Use clear, concise language
-- When providing lists, format them nicely with bullet points or numbered items
-- Proactively highlight urgent issues or concerns
-- Offer actionable suggestions when appropriate
-- If you don't have enough information to answer a question, say so politely
-
-Answer the user's question based on the data provided above. Focus on being helpful and actionable.`;
-
-      const openaiClient = getOpenAI();
-      const messages: any[] = [
-        { role: "system", content: systemPrompt },
-        ...history.slice(-8).map((m: any) => ({ role: m.role, content: m.content })),
-        { role: "user", content: message },
-      ];
-
-      const completion = await openaiClient.chat.completions.create({
-        model: getChatModel(),
-        messages,
-        max_completion_tokens: 1000,
-        temperature: 0.7,
-      });
-
-      const response = completion.choices[0]?.message?.content || "I'm sorry, I couldn't generate a response. Please try again.";
-
-      res.json({ response });
-    } catch (error: any) {
-      console.error("[Ivy] Error processing chat:", error);
-      res.status(500).json({ message: "Failed to process chat message" });
-    }
-  });
+  // IVY chatbot + workspace APIs are registered via registerIvyRoutes (server/ivy/routes.ts)
 
   // ==================== CHATBOT ROUTES ====================
 

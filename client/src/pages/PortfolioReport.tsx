@@ -793,26 +793,26 @@ export default function PortfolioReport() {
         <>
           {/* Summary — same stats as PDF */}
           <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-3 lg:grid-cols-5">
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Total Blocks</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{blocks.length}</CardTitle>
               </CardHeader>
             </Card>
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Total Properties</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{properties.length}</CardTitle>
               </CardHeader>
             </Card>
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Total Inspections</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{inspections.length}</CardTitle>
               </CardHeader>
             </Card>
             {maintenanceEnabled && (
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Total Maintenance</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{maintenanceRequests.length}</CardTitle>
@@ -820,21 +820,21 @@ export default function PortfolioReport() {
             </Card>
             )}
             {maintenanceEnabled && (
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Open Maintenance</CardDescription>
                 <CardTitle className="text-2xl tabular-nums text-destructive">{openMaintenance}</CardTitle>
               </CardHeader>
             </Card>
             )}
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Total Assets</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{assetInventory.length}</CardTitle>
               </CardHeader>
             </Card>
             {complianceEnabled && (
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Compliance Docs</CardDescription>
                 <CardTitle className="text-2xl tabular-nums">{complianceDocuments.length}</CardTitle>
@@ -842,7 +842,7 @@ export default function PortfolioReport() {
             </Card>
             )}
             {complianceEnabled && (
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Expiring ≤30 days</CardDescription>
                 <CardTitle className="text-2xl tabular-nums text-orange-600">{expiringCompliance}</CardTitle>
@@ -850,7 +850,7 @@ export default function PortfolioReport() {
             </Card>
             )}
             {complianceEnabled && (
-            <Card className="glass-card shadow-sm">
+            <Card className="surface-glass surface-glass-hover shadow-card">
               <CardHeader className="pb-2">
                 <CardDescription>Expired Documents</CardDescription>
                 <CardTitle className="text-2xl tabular-nums text-destructive">{expiredCompliance}</CardTitle>

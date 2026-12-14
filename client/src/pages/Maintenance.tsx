@@ -2069,7 +2069,7 @@ export default function Maintenance() {
                   key={request.id}
                   data-testid={`card-request-${request.id}`}
                   className={cn(
-                    "overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm border-l-4",
+                    "overflow-hidden surface-glass-panel shadow-card border-l-4",
                     priorityAccentClass(request.priority),
                   )}
                 >

@@ -17,12 +17,13 @@ function readModel(envName: string, fallback: string): string {
 
 /** Vision / inspection write-up / photo analyse. Override with AI_INSPECTION_MODEL. */
 export function getInspectionModel(): string {
-  return readModel("AI_INSPECTION_MODEL", "gpt-5-mini");
+  // gpt-5-mini shuts down 11 Dec 2026 → gpt-6.1-terra
+  return readModel("AI_INSPECTION_MODEL", "gpt-6.1-terra");
 }
 
 /**
  * Floor-plan room/dimension vision. Defaults to gpt-4o (reads printed labels well).
- * Override with AI_FLOOR_PLAN_MODEL. Avoid gpt-5-mini here unless you omit temperature.
+ * Override with AI_FLOOR_PLAN_MODEL. Avoid gpt-6.1-terra / gpt-5* here unless you omit temperature.
  */
 export function getFloorPlanModel(): string {
   return readModel("AI_FLOOR_PLAN_MODEL", "gpt-4o");

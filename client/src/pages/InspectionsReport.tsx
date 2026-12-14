@@ -463,7 +463,7 @@ export default function InspectionsReport() {
       </div>
 
       {/* Inspections Table */}
-      <Card className="clean-card overflow-hidden shadow-card">
+      <Card className="surface-glass-panel overflow-hidden shadow-card">
         <CardHeader>
           <CardTitle>Inspection Records</CardTitle>
           <CardDescription>

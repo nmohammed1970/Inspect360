@@ -161,7 +161,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={block.id}
                             onClick={() => handleNavigate(`/blocks`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-block-${block.id}`}
                           >
                             <div>
@@ -186,7 +186,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={property.id}
                             onClick={() => handleNavigate(`/properties`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-property-${property.id}`}
                           >
                             <div>
@@ -211,7 +211,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={user.id}
                             onClick={() => handleNavigate(`/team`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-user-${user.id}`}
                           >
                             <div>
@@ -236,7 +236,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={doc.id}
                             onClick={() => handleNavigate(`/compliance`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-compliance-${doc.id}`}
                           >
                             <div>
@@ -263,7 +263,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={asset.id}
                             onClick={() => handleNavigate(`/inventory`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-asset-${asset.id}`}
                           >
                             <div>
@@ -288,7 +288,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={request.id}
                             onClick={() => handleNavigate(`/maintenance`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-maintenance-${request.id}`}
                           >
                             <div>

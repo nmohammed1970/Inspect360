@@ -75,8 +75,8 @@ export function BmListCard({
   const body = (
     <Card
       className={cn(
-        "rounded-lg border-border/80 shadow-sm transition-colors",
-        (href || onClick) && "hover:border-primary/40 hover:bg-muted/20 cursor-pointer",
+        "surface-glass-row shadow-sm",
+        (href || onClick) && "cursor-pointer hover:border-primary/40",
         className,
       )}
     >
@@ -175,7 +175,7 @@ export function BmEmptyState({
   action?: ReactNode;
 }) {
   return (
-    <Card className="rounded-lg border-border/80 shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardContent className="flex flex-col items-center justify-center py-14 md:py-16 px-6 text-center">
         <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
           <Icon className="h-8 w-8 text-primary" aria-hidden />
@@ -206,7 +206,7 @@ export function BmPanel({
   headerEnd?: ReactNode;
 }) {
   return (
-    <Card className={cn("rounded-lg border-border/80 shadow-sm overflow-hidden", className)}>
+    <Card className={cn("surface-glass-panel shadow-card overflow-hidden", className)}>
       <div className="flex flex-col gap-1 border-b border-border/70 bg-muted/20 px-4 py-3.5 sm:flex-row sm:items-start sm:justify-between sm:px-5">
         <div className="min-w-0">
           <h2 className="text-sm font-semibold tracking-tight text-foreground md:text-base">

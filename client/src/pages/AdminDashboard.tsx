@@ -724,7 +724,7 @@ export default function AdminDashboard() {
         }
       />
 
-      <Card className="border-border/60 shadow-sm">
+      <Card className="surface-glass surface-glass-hover shadow-card">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Default trial length</CardTitle>
           <CardDescription>
@@ -764,7 +764,7 @@ export default function AdminDashboard() {
         </CardContent>
       </Card>
 
-      <Card className="border-border/60 shadow-sm">
+      <Card className="surface-glass surface-glass-hover shadow-card">
         <CardHeader className="pb-3">
           <CardTitle className="text-base">Find an organization</CardTitle>
           <CardDescription>Search by company name, owner name, or email</CardDescription>
@@ -783,7 +783,7 @@ export default function AdminDashboard() {
           </CardContent>
         </Card>
 
-      <Card className="border-border/60 shadow-sm overflow-hidden">
+      <Card className="surface-glass-panel shadow-card overflow-hidden">
           <CardContent className="p-0">
           {filteredInstances.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground space-y-2">

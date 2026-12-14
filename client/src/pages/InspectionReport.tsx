@@ -2099,7 +2099,7 @@ export default function InspectionReport() {
                                       {/* Main Row */}
                                       {field.type === "signature" ? (
                                         <div
-                                          className="flex flex-col gap-2 rounded-lg border bg-card p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-3 md:py-3 md:items-start text-sm md:px-2 hover:bg-muted/30"
+                                          className="flex flex-col gap-2 surface-glass-panel p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-3 md:py-3 md:items-start text-sm md:px-2 hover:bg-muted/30"
                                           data-testid={`field-${field.id || field.key}`}
                                         >
                                           <div className={cn("font-medium text-primary md:col-span-3 md:pt-2", textBreak)}>
@@ -2112,7 +2112,7 @@ export default function InspectionReport() {
                                         </div>
                                       ) : (
                                       <div
-                                        className="flex flex-col gap-2 rounded-lg border bg-card p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-2 md:py-2.5 md:items-center text-sm md:px-2 hover:bg-muted/30"
+                                        className="flex flex-col gap-2 surface-glass-panel p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-2 md:py-2.5 md:items-center text-sm md:px-2 hover:bg-muted/30"
                                         data-testid={`field-${field.id || field.key}`}
                                       >
                                         <div className={cn("font-medium text-primary md:col-span-3", textBreak)}>
@@ -2303,7 +2303,7 @@ export default function InspectionReport() {
                               {/* Main Row */}
                               {field.type === "signature" ? (
                                 <div
-                                  className="flex flex-col gap-2 rounded-lg border bg-card p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-3 md:py-3 md:items-start text-sm md:px-2 hover:bg-muted/30"
+                                  className="flex flex-col gap-2 surface-glass-panel p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-3 md:py-3 md:items-start text-sm md:px-2 hover:bg-muted/30"
                                   data-testid={`field-${field.id || field.key}`}
                                 >
                                   <div className={cn("font-medium text-primary md:col-span-3 md:pt-2", textBreak)}>
@@ -2316,7 +2316,7 @@ export default function InspectionReport() {
                                 </div>
                               ) : (
                               <div
-                                className="flex flex-col gap-2 rounded-lg border bg-card p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-2 md:py-2.5 md:items-center text-sm md:px-2 hover:bg-muted/30"
+                                className="flex flex-col gap-2 surface-glass-panel p-3 mb-2 md:mb-0 md:rounded-none md:border-0 md:border-b md:bg-transparent md:p-0 md:grid md:grid-cols-12 md:gap-2 md:py-2.5 md:items-center text-sm md:px-2 hover:bg-muted/30"
                                 data-testid={`field-${field.id || field.key}`}
                               >
                                 <div className={cn("font-medium text-primary md:col-span-3 hover:underline cursor-pointer", textBreak)} onClick={() => photoCount > 0 && togglePhotoExpansion(photoKey)}>

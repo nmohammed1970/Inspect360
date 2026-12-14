@@ -485,7 +485,7 @@ export default function TenantCommunity() {
             {threads.map((thread) => (
               <Card
                 key={thread.id}
-                className="hover-elevate cursor-pointer"
+                className="surface-glass-row cursor-pointer"
                 onClick={() => setSelectedThread(thread.id)}
                 data-testid={`card-thread-${thread.id}`}
               >

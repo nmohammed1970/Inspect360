@@ -250,7 +250,7 @@ export default function MaintenanceBoardPage() {
         ].map((kpi) => (
           <div
             key={kpi.label}
-            className="rounded-lg border border-border/80 bg-card px-4 py-3 shadow-sm"
+            className="surface-glass-row px-4 py-3"
           >
             <div className="text-xs uppercase tracking-wide text-muted-foreground">{kpi.label}</div>
             <div className="mt-1 text-2xl font-semibold tabular-nums">{kpi.value}</div>

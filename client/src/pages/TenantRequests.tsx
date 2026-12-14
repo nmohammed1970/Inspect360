@@ -253,7 +253,7 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
       ) : !communicationsEnabled ? (
         <div className="space-y-4">
           {requests.map((request) => (
-            <Card key={request.id} data-testid={`request-${request.id}`}>
+            <Card key={request.id} className="surface-glass surface-glass-hover" data-testid={`request-${request.id}`}>
               <CardHeader>
                 <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
                   <div className={cn("flex-1 min-w-0", textBreak)}>

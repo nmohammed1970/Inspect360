@@ -189,7 +189,7 @@ The application will be available at `http://localhost:5000` (or your configured
 | `STRIPE_WEBHOOK_SECRET` | ❌ No | Stripe webhook secret |
 | `AI_INTEGRATIONS_OPENAI_BASE_URL` | ❌ No | OpenAI API base URL |
 | `AI_INTEGRATIONS_OPENAI_API_KEY` | ❌ No | OpenAI API key |
-| `AI_INSPECTION_MODEL` | ❌ No | Vision/write-up model (default `gpt-5`) |
+| `AI_INSPECTION_MODEL` | ❌ No | Vision/write-up model (default `gpt-6.1-terra`) |
 | `AI_CHAT_MODEL` | ❌ No | Chat/maintenance model (default `gpt-4o`) |
 | `AI_CHAT_MINI_MODEL` | ❌ No | Lightweight chat titles (default `gpt-4o-mini`) |
 | `AI_WHISPER_MODEL` | ❌ No | Transcription model (default `whisper-1`) |

@@ -910,7 +910,7 @@ export default function Team() {
               <Card
                 key={member.id}
                 className={cn(
-                  "rounded-lg border-border/80 shadow-sm cursor-pointer transition-colors hover:border-primary/40",
+                  "surface-glass-panel shadow-card cursor-pointer transition-colors hover:border-primary/40",
                   isSelected && "border-primary ring-1 ring-primary/30",
                 )}
                 data-testid={`card-team-member-${member.id}`}

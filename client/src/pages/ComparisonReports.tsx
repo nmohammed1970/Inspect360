@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
-import { motion } from "framer-motion";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
@@ -381,13 +381,12 @@ export default function ComparisonReports() {
             const accent = STATUS_ACCENT[report.status] || "bg-primary";
 
             return (
-              <motion.div
-                key={report.id}
-                whileHover={{ y: -3 }}
-                transition={{ type: "spring", stiffness: 380, damping: 28 }}
-              >
+              <MotionLift key={report.id} intensity="entity">
                 <Card
-                  className="relative overflow-hidden rounded-2xl border-border/70 shadow-card transition-shadow duration-200 hover:shadow-card-hover"
+                  className={cn(
+                    "relative overflow-hidden",
+                    surfaceClass.entity,
+                  )}
                   data-testid={`card-report-${report.id}`}
                 >
                   <div className={cn("absolute inset-y-0 left-0 w-1", accent)} aria-hidden />
@@ -510,7 +509,7 @@ export default function ComparisonReports() {
                     </div>
                   </CardContent>
                 </Card>
-              </motion.div>
+              </MotionLift>
             );
           })}
         </div>

@@ -940,7 +940,7 @@ export default function EditTenantDialog({
                     <Badge
                       key={tag.id}
                       variant={selectedTags.includes(tag.id) ? "default" : "outline"}
-                      className="cursor-pointer hover-elevate"
+                      className="cursor-pointer surface-glass-row"
                       onClick={() => handleToggleTag(tag.id)}
                       style={
                         selectedTags.includes(tag.id) && tag.color

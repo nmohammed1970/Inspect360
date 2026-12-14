@@ -51,7 +51,7 @@ export function FiltersSection({
         <div className="h-px flex-1 bg-border" />
         {headingEnd}
       </div>
-      <div className={cn("rounded-lg border bg-card px-3 py-3 shadow-sm", contentClassName)}>
+      <div className={cn("surface-glass-panel px-3 py-3", contentClassName)}>
         {children}
       </div>
     </section>

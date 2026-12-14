@@ -262,6 +262,8 @@ export const organizations = pgTable("organizations", {
   communicationsEnabled: boolean("communications_enabled").notNull().default(true),
   communicationsEmergencyGuidance: text("communications_emergency_guidance"),
   communicationsDefaultLanding: boolean("communications_default_landing").notNull().default(false),
+  /** IVY AI operations employee — on by default; owners can disable. */
+  ivyEnabled: boolean("ivy_enabled").notNull().default(true),
   /** Block Management V2 — opt-in portfolio / workspace (default OFF). */
   blockManagementEnabled: boolean("block_management_enabled").notNull().default(false),
   /** BM sub-surfaces (default OFF; require block_management). */
@@ -4495,4 +4497,5 @@ export * from "./whatsappSchema";
 /** Nov 2026 self-serve billing catalog + subscriptions */
 export * from "./billingCatalogSchema";
 export * from "./partnerProgrammeSchema";
+export * from "./ivySchema";
 

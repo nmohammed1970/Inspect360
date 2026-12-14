@@ -271,7 +271,7 @@ export default function Blocks() {
           </div>
         </div>
       ) : blockTotal === 0 && !hasBlockFilters ? (
-        <Card className="clean-card">
+        <Card className="surface-glass-panel">
           <CardContent className="flex flex-col items-center justify-center py-16 md:py-24">
             <div className="w-20 h-20 rounded-full bg-primary/10 flex items-center justify-center mb-6">
               <Building className="h-10 w-10 text-primary" />
@@ -287,7 +287,7 @@ export default function Blocks() {
           </CardContent>
         </Card>
       ) : filteredBlocks.length === 0 ? (
-        <Card className="clean-card">
+        <Card className="surface-glass-panel">
           <CardContent className="flex flex-col items-center justify-center py-16">
             <div className="w-16 h-16 rounded-full bg-muted flex items-center justify-center mb-4">
               <Search className="h-8 w-8 text-muted-foreground" />

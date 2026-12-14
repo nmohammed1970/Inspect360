@@ -234,7 +234,7 @@ export default function Auth() {
             <img src={BRAND_LOGO_MASTER} alt="Inspect360" className="h-12 sm:h-14 w-auto object-contain" />
           </div>
           
-          <Card className="border-border/60 shadow-sm">
+          <Card className="surface-glass surface-glass-hover shadow-card">
             <CardHeader className="space-y-2 pb-6">
               <CardTitle className="text-2xl font-bold text-center tracking-tight">
                 {isLogin ? "Welcome back" : "Create account"}

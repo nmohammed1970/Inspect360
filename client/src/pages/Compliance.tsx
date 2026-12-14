@@ -24,6 +24,7 @@ import { FiltersSection } from "@/components/FiltersSection";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 
 export default function Compliance() {
   const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
@@ -323,6 +324,13 @@ export default function Compliance() {
         </>
         }
       />
+
+      <div className="surface-glass-panel p-3">
+        <IvyCueStrip
+          contextType={selectedDoc || documentIdFromUrl ? "compliance" : "dashboard"}
+          contextId={selectedDoc || documentIdFromUrl || undefined}
+        />
+                </div>
 
       <FiltersSection headingId="compliance-filters-heading">
       {/* Filter and Sort Controls - Desktop */}

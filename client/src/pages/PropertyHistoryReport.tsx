@@ -444,7 +444,7 @@ export default function PropertyHistoryReport() {
         </PdfActionButton>
       </div>
 
-      <Card className="glass-card shadow-sm">
+      <Card className="surface-glass surface-glass-hover shadow-card">
         <CardHeader className="py-4">
           <CardTitle className="text-base">Property</CardTitle>
           <CardDescription>Choose a property to preview and export its history.</CardDescription>
@@ -467,7 +467,7 @@ export default function PropertyHistoryReport() {
       </Card>
 
       {!propertyId ? (
-        <Card className="glass-card shadow-sm">
+        <Card className="surface-glass surface-glass-hover shadow-card">
           <CardContent className="py-16 text-center text-muted-foreground">
             Select a property to load its inspection, tenant, compliance, maintenance, dispute, and asset history.
           </CardContent>
@@ -498,7 +498,7 @@ export default function PropertyHistoryReport() {
                 className="text-left"
                 onClick={() => document.getElementById(card.target)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               >
-                <Card className="glass-card shadow-sm h-full transition-shadow hover:shadow-md cursor-pointer">
+                <Card className="surface-glass surface-glass-hover shadow-card h-full cursor-pointer">
                   <CardHeader className="pb-2">
                     <CardDescription>{card.label}</CardDescription>
                     <CardTitle className="text-2xl tabular-nums">{card.value}</CardTitle>

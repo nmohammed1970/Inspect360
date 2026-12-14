@@ -722,7 +722,7 @@ export default function CommunityModeration() {
             {threads.map((thread) => (
               <Card 
                 key={thread.id} 
-                className="cursor-pointer rounded-lg border-border/80 shadow-sm"
+                className="cursor-pointer surface-glass-panel shadow-card"
                 onClick={() => handleViewThread(thread.id)}
                 data-testid={`card-thread-${thread.id}`}
               >
@@ -995,7 +995,7 @@ export default function CommunityModeration() {
                     {approvedGroups.map((group) => (
                       <Card 
                         key={group.id} 
-                        className="cursor-pointer rounded-lg border-border/80 shadow-sm overflow-hidden"
+                        className="cursor-pointer surface-glass-panel shadow-card overflow-hidden"
                         onClick={() => handleViewGroup(group.id)}
                         data-testid={`card-approved-group-${group.id}`}
                       >

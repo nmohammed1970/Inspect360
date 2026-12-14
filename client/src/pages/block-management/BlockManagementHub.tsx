@@ -19,6 +19,7 @@ import {
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import { pagePad, cardGridComfortable } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
@@ -155,9 +156,9 @@ export default function BlockManagementHub() {
       />
 
       {!blockManagementEnabled ? (
-        <Card className="rounded-lg border-border/80 shadow-sm">
+        <Card className={cn(surfaceClass.panel)}>
           <CardContent className="flex flex-col items-center justify-center py-16 px-6 text-center">
-            <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10">
+            <div className="mb-5 flex h-16 w-16 items-center justify-center rounded-full bg-primary/10 backdrop-blur-sm">
               <Building2 className="h-8 w-8 text-primary" />
             </div>
             <h3 className="text-xl font-semibold">Block Management is off</h3>
@@ -188,9 +189,10 @@ export default function BlockManagementHub() {
                 trail={[{ href: "/block-management", label: "Block Management" }]}
                 className="group block h-full min-w-0"
               >
-                <Card className="h-full rounded-lg border-border/80 shadow-sm transition-colors hover:border-primary/40 hover:bg-muted/20">
+                <MotionLift intensity="entity" className="h-full">
+                <Card className={cn("h-full", surfaceClass.entity, "hover:border-primary/40")}>
                   <CardContent className="flex h-full items-start gap-3 p-4 sm:p-5">
-                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary transition-colors group-hover:bg-primary/15">
+                    <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-white/70 dark:bg-white/10 text-primary ring-1 ring-primary/20 backdrop-blur-sm transition-colors group-hover:bg-primary/15">
                       <Icon className="h-5 w-5" aria-hidden />
                     </div>
                     <div className="min-w-0 flex-1">
@@ -206,6 +208,7 @@ export default function BlockManagementHub() {
                     </div>
                   </CardContent>
                 </Card>
+                </MotionLift>
               </ContextualLink>
             );
           })}

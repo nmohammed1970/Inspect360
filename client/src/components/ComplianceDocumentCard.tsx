@@ -12,7 +12,8 @@ import {
   Pencil,
   Wrench,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SurfaceCard } from "@/components/surface";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -126,7 +127,7 @@ export function ComplianceDocumentCard({
   const availableTags = allTags.filter((tag) => !docTags.some((dt) => dt.id === tag.id));
 
   return (
-    <Card className="rounded-lg border-border/80 shadow-sm" data-testid={`card-document-${doc.id}`}>
+    <SurfaceCard intensity="panel" lift data-testid={`card-document-${doc.id}`}>
       <CardHeader className="p-4 md:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-2">
@@ -308,6 +309,6 @@ export function ComplianceDocumentCard({
           </p>
         </CardContent>
       ) : null}
-    </Card>
+    </SurfaceCard>
   );
 }

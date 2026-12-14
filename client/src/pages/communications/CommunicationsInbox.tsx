@@ -57,14 +57,13 @@ const QUEUES: Array<{
   metricKey?: keyof Metrics;
   tone: SemanticTone;
 }> = [
-  { id: "all", label: "All open", metricKey: "openCount", tone: "info" },
-  { id: "my_cases", label: "My cases", metricKey: "myCases", tone: "primary" },
-  { id: "unassigned", label: "Unassigned", metricKey: "unassigned", tone: "muted" },
+  { id: "needs_review", label: "Needs review", metricKey: "unassigned", tone: "warning" },
+  { id: "ivy_handling", label: "IVY handling", metricKey: "awaitingApproval", tone: "info" },
+  { id: "my_cases", label: "Assigned to me", metricKey: "myCases", tone: "primary" },
+  { id: "all", label: "All cases", metricKey: "openCount", tone: "muted" },
+  { id: "closed", label: "Closed", tone: "success" },
   { id: "urgent", label: "Urgent", metricKey: "urgent", tone: "urgent" },
   { id: "overdue", label: "Overdue", metricKey: "overdue", tone: "critical" },
-  { id: "awaiting_approval", label: "Awaiting approval", metricKey: "awaitingApproval", tone: "warning" },
-  { id: "awaiting_tenant", label: "Awaiting tenant", metricKey: "awaitingTenant", tone: "action" },
-  { id: "closed", label: "Closed", tone: "success" },
 ];
 
 const QUEUE_CHIP: Record<
@@ -341,8 +340,10 @@ export default function CommunicationsInbox() {
                     onClick={() => setSelectedId(c.id)}
                     onDoubleClick={() => setLocation(`/communications/cases/${c.id}`)}
                     className={cn(
-                      "group relative w-full text-left pl-3 pr-3 py-3 border-b border-border/40 transition-colors",
-                      active ? "bg-primary/10" : "hover:bg-card/80 bg-transparent",
+                      "group relative w-full text-left pl-3 pr-3 py-3 border-b border-border/40 transition-all duration-200",
+                      active
+                        ? "bg-primary/10 backdrop-blur-sm"
+                        : "bg-transparent hover:bg-[var(--surface-glass-wash)]",
                     )}
                     data-testid={`case-row-${c.id}`}
                   >

@@ -374,7 +374,7 @@ export default function BlockTenants() {
                       {/* Property Info */}
                       <div className="border-t md:border-t-0 md:border-l pt-4 md:pt-0 md:pl-6 flex-1">
                         <Link href={`/properties/${tenant.property.id}`}>
-                          <div className="flex items-start gap-3 hover-elevate p-2 -m-2 rounded-md cursor-pointer">
+                          <div className="flex items-start gap-3 surface-glass-row p-2 -m-2 rounded-md cursor-pointer">
                             <Building2 className="h-5 w-5 text-primary shrink-0 mt-0.5" />
                             <div className="flex-1 min-w-0">
                               <h4 className="font-semibold text-primary">{tenant.property.name}</h4>

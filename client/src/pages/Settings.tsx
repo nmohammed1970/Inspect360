@@ -665,7 +665,7 @@ export default function Settings() {
         <div className="flex-1 min-w-0">
           {activeSection === 'branding' && (
             <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader>
                   <CardTitle className="text-2xl">Company Branding</CardTitle>
                   <CardDescription className="mt-2">
@@ -1196,7 +1196,7 @@ export default function Settings() {
 
           {activeSection === 'internal-modules' && (
             <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader>
                   <CardTitle className="text-2xl">Internal Modules</CardTitle>
                   <CardDescription className="mt-2">
@@ -1224,7 +1224,7 @@ export default function Settings() {
 
           {activeSection === 'categories' && (
             <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader>
                   <div className="flex items-center justify-between">
                     <div>
@@ -1555,7 +1555,7 @@ function TenantPortalConfiguration({
 
   return (
     <div className="space-y-6">
-      <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+      <Card className="surface-glass-panel shadow-card">
         <CardHeader>
           <CardTitle className="text-2xl">Tenant Portal Configuration</CardTitle>
           <CardDescription className="mt-2">
@@ -1894,7 +1894,7 @@ function ComplianceDocumentsPanel() {
 
   return (
     <>
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
@@ -2221,7 +2221,7 @@ function LateRentNotificationSettings() {
   }
 
   return (
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <CardTitle className="text-2xl">Late Rent Notification</CardTitle>
         <CardDescription className="mt-2">
@@ -2414,7 +2414,7 @@ function TenantSmsNotificationSettings() {
   }
 
   return (
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <CardTitle className="text-2xl">Tenant SMS Notifications</CardTitle>
         <CardDescription className="mt-2">

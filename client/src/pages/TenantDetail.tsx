@@ -353,7 +353,7 @@ export default function TenantDetail() {
                 <p className="text-sm font-medium mb-2">Current Tenancies</p>
                 {activeTenancies.map(tenancy => (
                   <Link key={tenancy.id} href={`/properties/${tenancy.propertyId}`}>
-                    <div className="p-2 rounded-md hover-elevate cursor-pointer">
+                    <div className="p-2 rounded-md surface-glass-row cursor-pointer">
                       <div className="flex items-center gap-2 text-sm">
                         <Home className="w-4 h-4 text-primary" />
                         <span>{tenancy.propertyName}</span>
@@ -609,7 +609,7 @@ export default function TenantDetail() {
                             });
                           }}
                         >
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-blue-500/10">
                                 <ClipboardCheck className="w-5 h-5 text-blue-500" />
@@ -672,7 +672,7 @@ export default function TenantDetail() {
                     <div className="space-y-3">
                       {maintenanceRequests.map(request => (
                         <Link key={request.id} href={`/maintenance?requestId=${request.id}`}>
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-orange-500/10">
                                 <Wrench className="w-5 h-5 text-orange-500" />
@@ -721,7 +721,7 @@ export default function TenantDetail() {
                     <div className="space-y-3">
                       {disputes.map(dispute => (
                         <Link key={dispute.id} href={`/comparison-reports/${dispute.reportId}`}>
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-red-500/10">
                                 <AlertTriangle className="w-5 h-5 text-red-500" />

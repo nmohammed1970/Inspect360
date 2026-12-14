@@ -738,7 +738,7 @@ export default function AdminPartnerProgramme() {
               programme feature flag.
             </p>
           </div>
-          <div className="flex items-center gap-3 rounded-xl border bg-background/90 px-4 py-3 shadow-sm">
+          <div className="flex items-center gap-3 surface-glass-row px-4 py-3">
             <div>
               <p className="text-xs text-muted-foreground">Programme</p>
               <p className="text-sm font-semibold">{status?.enabled ? "Enabled" : "Disabled"}</p>
@@ -805,7 +805,7 @@ export default function AdminPartnerProgramme() {
             </div>
 
             <div className="grid gap-5 xl:grid-cols-[minmax(0,22rem)_1fr]">
-              <Card className="h-fit shadow-sm">
+              <Card className="h-fit surface-glass-panel shadow-card">
                 <CardHeader className="pb-3">
                   <CardTitle className="flex items-center gap-2 text-lg">
                     <Plus className="h-4 w-4 text-teal-700" />
@@ -858,7 +858,7 @@ export default function AdminPartnerProgramme() {
                 </CardContent>
               </Card>
 
-              <Card className="shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader className="pb-3">
                   <div className="flex flex-wrap items-center justify-between gap-3">
                     <div>
@@ -974,7 +974,7 @@ export default function AdminPartnerProgramme() {
           </TabsContent>
 
           <TabsContent value="requests" className="space-y-4">
-            <Card className="shadow-sm">
+            <Card className="surface-glass-panel shadow-card">
               <CardHeader className="pb-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div>
@@ -1171,7 +1171,7 @@ export default function AdminPartnerProgramme() {
               </div>
             </div>
 
-            <Card className="shadow-sm">
+            <Card className="surface-glass-panel shadow-card">
               <CardHeader className="space-y-3 pb-3">
                 <div className="flex flex-wrap gap-3">
                   <div className="w-full sm:w-64 space-y-1">
@@ -1343,7 +1343,7 @@ export default function AdminPartnerProgramme() {
               </TabsList>
 
               <TabsContent value="pending" className="mt-0 space-y-4">
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-lg">Awaiting payout</CardTitle>
                     <CardDescription>
@@ -1454,7 +1454,7 @@ export default function AdminPartnerProgramme() {
               </TabsContent>
 
               <TabsContent value="done" className="mt-0 space-y-4">
-                <Card className="shadow-sm">
+                <Card className="surface-glass-panel shadow-card">
                   <CardHeader className="pb-3">
                     <CardTitle className="text-lg">Paid commissions</CardTitle>
                     <CardDescription>
@@ -1568,7 +1568,7 @@ export default function AdminPartnerProgramme() {
               </div>
             </div>
 
-            <Card className="shadow-sm">
+            <Card className="surface-glass-panel shadow-card">
               <CardHeader className="space-y-3 pb-3">
                 <div className="flex flex-wrap items-end justify-between gap-3">
                   <div>

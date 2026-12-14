@@ -1,5 +1,6 @@
 /**
  * Ivy-assisted triage — suggestions only; never auto-apply or auto-send.
+ * Safety keywords escalate immediately (deterministic, independent of LLM).
  */
 
 export type AiTriageSuggestion = {
@@ -15,6 +16,9 @@ export type AiTriageSuggestion = {
   multiIntentSuggestSecondCase: boolean;
   model: string;
   generatedAt: string;
+  /** When true, operator must take over — do not wait on AI. */
+  forceHumanEscalate?: boolean;
+  escalateReason?: string | null;
 };
 
 const SAFETY_KEYWORDS = [
@@ -125,20 +129,122 @@ export function ruleBasedTriage(input: {
     multiIntentSuggestSecondCase: multiIntent,
     model: "rules-v1",
     generatedAt: new Date().toISOString(),
+    forceHumanEscalate: safety.length > 0,
+    escalateReason: safety.length ? `Safety keywords: ${safety.join(", ")}` : null,
   };
 }
 
-/** Generate triage suggestion (rules now; swap for Ivy model later). */
+async function llmTriageSuggestion(input: {
+  subject: string;
+  body: string;
+  shortcut?: string | null;
+}): Promise<AiTriageSuggestion | null> {
+  const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
+  if (!apiKey) return null;
+
+  try {
+    const OpenAI = (await import("openai")).default;
+    const { getChatModel } = await import("../aiModels");
+    const client = new OpenAI({
+      apiKey,
+      baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || undefined,
+    });
+
+    const completion = await client.chat.completions.create({
+      model: getChatModel(),
+      messages: [
+        {
+          role: "system",
+          content:
+            "You triage property-management inbox messages. Return ONLY compact JSON with keys: categoryKey, priority (low|medium|high|urgent), summary, intents (string[]), suggestedTeamKey, suggestedActions (string[]), draftReply, confidence (0-1), riskFlags (string[]). Never invent property IDs. Prefer maintenance|rent_payments|tenancy|complaints|access|health_safety|inspections|move_in|move_out.",
+        },
+        {
+          role: "user",
+          content: JSON.stringify({
+            subject: input.subject,
+            body: (input.body || "").slice(0, 4000),
+            shortcut: input.shortcut || null,
+          }),
+        },
+      ],
+      max_completion_tokens: 500,
+      temperature: 0.2,
+    });
+
+    const raw = completion.choices[0]?.message?.content || "";
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return null;
+    const parsed = JSON.parse(match[0]);
+    return {
+      categoryKey: parsed.categoryKey ?? null,
+      priority: ["low", "medium", "high", "urgent"].includes(parsed.priority)
+        ? parsed.priority
+        : "medium",
+      summary: String(parsed.summary || input.subject || "").slice(0, 200),
+      intents: Array.isArray(parsed.intents) ? parsed.intents.map(String) : ["general_enquiry"],
+      suggestedTeamKey: parsed.suggestedTeamKey ?? null,
+      suggestedActions: Array.isArray(parsed.suggestedActions)
+        ? parsed.suggestedActions.map(String)
+        : ["Acknowledge tenant"],
+      draftReply:
+        String(parsed.draftReply || "").trim() ||
+        "Thank you for your message. A member of the team will review it shortly.",
+      confidence: Math.max(0, Math.min(1, Number(parsed.confidence) || 0.5)),
+      riskFlags: Array.isArray(parsed.riskFlags) ? parsed.riskFlags.map(String) : [],
+      multiIntentSuggestSecondCase: false,
+      model: "ivy-llm-triage-v1",
+      generatedAt: new Date().toISOString(),
+      forceHumanEscalate: false,
+      escalateReason: null,
+    };
+  } catch (e) {
+    console.warn("[comms/ai] LLM triage failed, using rules:", (e as Error)?.message);
+    return null;
+  }
+}
+
+/**
+ * Full triage: safety keywords first (never wait on AI), then LLM, then rules fallback.
+ * Suggestions only — callers must not auto-apply.
+ */
 export async function generateTriageSuggestion(input: {
   subject: string;
   body: string;
   shortcut?: string | null;
 }): Promise<AiTriageSuggestion> {
-  // Safety keywords always run independently of any model.
+  const text = `${input.subject}\n${input.body}`;
+  const safety = detectSafetyKeywords(text);
+  if (safety.length) {
+    const base = ruleBasedTriage(input);
+    return {
+      ...base,
+      forceHumanEscalate: true,
+      escalateReason: `Immediate human escalate — safety keywords: ${safety.join(", ")}`,
+      riskFlags: [...new Set([...base.riskFlags, ...safety.map((s) => `safety:${s}`), "requires_human_triage"])],
+      priority: "urgent",
+      categoryKey: "health_safety",
+      model: "safety-deterministic-v1",
+    };
+  }
+
+  const llm = await llmTriageSuggestion(input);
+  if (llm) {
+    if (shouldForceHumanTriage(llm)) {
+      return {
+        ...llm,
+        forceHumanEscalate: true,
+        escalateReason: llm.escalateReason || "Policy requires human triage",
+        riskFlags: [...llm.riskFlags, "requires_human_triage"],
+      };
+    }
+    return llm;
+  }
+
   return ruleBasedTriage(input);
 }
 
 export function shouldForceHumanTriage(suggestion: AiTriageSuggestion): boolean {
+  if (suggestion.forceHumanEscalate) return true;
   if (suggestion.confidence < 0.6) return true;
   if (suggestion.riskFlags.some((f) => f.startsWith("safety:"))) return true;
   if (["rent_payments", "tenancy", "health_safety"].includes(suggestion.categoryKey || "")) {

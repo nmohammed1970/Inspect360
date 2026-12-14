@@ -62,7 +62,7 @@ export default function AdminLogin() {
 
   return (
     <div className="min-h-dvh flex items-start sm:items-center justify-center overflow-y-auto bg-gradient-to-br from-[hsl(190,27%,96%)] via-background to-[hsl(207,40%,92%)] dark:from-gray-900 dark:to-gray-800 p-4 py-8">
-      <Card className="w-full max-w-md min-w-0">
+      <Card className="w-full max-w-md min-w-0 surface-glass shadow-card">
         <CardHeader className="space-y-1 text-center">
           <div className="flex justify-center mb-4">
             <img src={BRAND_LOGO_MASTER} alt="Inspect360" className="h-14 sm:h-16 w-auto object-contain" />

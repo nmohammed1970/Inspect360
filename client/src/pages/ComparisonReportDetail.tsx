@@ -707,7 +707,7 @@ export default function ComparisonReportDetail() {
                       {rows.map((row) => (
                         <div
                           key={`${row.sectionLabel}-${row.itemLabel}`}
-                          className="rounded-lg border border-border/70 bg-background/80 p-3 shadow-sm"
+                          className="surface-glass-row p-3"
                         >
                           <p className="text-sm font-medium text-foreground leading-snug">
                             {row.itemLabel}

@@ -233,7 +233,7 @@ export default function BlocksReport() {
       </div>
 
       {/* Blocks Table */}
-      <Card className="clean-card overflow-hidden shadow-card">
+      <Card className="surface-glass-panel overflow-hidden shadow-card">
         <CardHeader>
           <CardTitle>Block Details</CardTitle>
           <CardDescription>

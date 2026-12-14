@@ -902,6 +902,96 @@ export function registerCommunicationsRoutes(app: Express) {
     },
   );
 
+  /** Operator override / reject of IVY suggestion — requires audit reason. */
+  app.post(
+    "/api/communications/cases/:id/ai/override",
+    ...staffGate,
+    async (req: any, res) => {
+      try {
+        const user = await loadStaffUser(req, res);
+        if (!user) return;
+        const reason = String(req.body?.reason || "").trim();
+        if (!reason) {
+          return res.status(400).json({ message: "reason is required for override" });
+        }
+        const version = Number(req.body?.version);
+        if (!Number.isFinite(version)) {
+          return res.status(400).json({ message: "version required" });
+        }
+        const decision = String(req.body?.decision || "rejected");
+        if (!["rejected", "overridden", "escalated"].includes(decision)) {
+          return res.status(400).json({ message: "decision must be rejected|overridden|escalated" });
+        }
+
+        const detail = await getCaseDetail(user.organizationId!, req.params.id);
+        if (!detail?.case) return res.status(404).json({ message: "Case not found" });
+        const storedSuggestion =
+          (detail.case as any).aiSuggestionJson &&
+          typeof (detail.case as any).aiSuggestionJson === "object"
+            ? (detail.case as any).aiSuggestionJson
+            : {};
+        const existingSuggestion = {
+          ...storedSuggestion,
+          ...(req.body?.suggestion && typeof req.body.suggestion === "object"
+            ? req.body.suggestion
+            : {}),
+        };
+        const patch: Record<string, unknown> = {
+          aiSuggestionJson: {
+            ...existingSuggestion,
+            humanDecision: decision,
+            overrideReason: reason,
+            decidedBy: user.id,
+            decidedAt: new Date().toISOString(),
+          },
+        };
+        if (req.body?.applyCategoryId) patch.categoryId = req.body.applyCategoryId;
+        if (req.body?.applyPriority) patch.priority = req.body.applyPriority;
+        if (req.body?.applySummary) patch.summary = req.body.applySummary;
+
+        const updated = await patchCase({
+          organizationId: user.organizationId!,
+          caseId: req.params.id,
+          version,
+          actorUserId: user.id,
+          patch: patch as any,
+          reason: `ai_suggestion_${decision}:${reason}`,
+        });
+        if (!updated) return res.status(404).json({ message: "Case not found" });
+
+        await writeCommunicationAudit({
+          organizationId: user.organizationId!,
+          caseId: req.params.id,
+          eventType: "ai_suggestion_override",
+          after: { decision, reason },
+          actor: { actorType: "user", actorId: user.id },
+        });
+
+        // Optional: escalate safety into IVY operational case (Assistant propose only)
+        if (decision === "escalated" || existingSuggestion?.forceHumanEscalate) {
+          try {
+            const { createOperationalCase } = await import("../ivy/workflowService");
+            await createOperationalCase({
+              organizationId: user.organizationId!,
+              userId: user.id,
+              caseType: "communications",
+              title: `Escalated inbox case ${req.params.id}`,
+              summary: reason,
+              severity: "urgent",
+              linkedCommunicationCaseId: req.params.id,
+            });
+          } catch (e: any) {
+            console.warn("[comms] IVY case link skipped:", e?.message);
+          }
+        }
+
+        res.json(updated);
+      } catch (error) {
+        handleErr(res, error, "Failed to override AI suggestion");
+      }
+    },
+  );
+
   // ---- Activity timelines ----
   app.get(
     "/api/communications/tenants/:id/activity",
@@ -1018,8 +1108,27 @@ export function registerCommunicationsRoutes(app: Express) {
           );
         }
 
-        await markChannelEventProcessed(event.id, "processed");
-        res.status(202).json({ ok: true, eventId: event.id });
+        let pipeline: any = null;
+        if (organizationId && !req.body?.deliveryStatus) {
+          const { runInboundTriagePipeline } = await import("./triagePipeline");
+          pipeline = await runInboundTriagePipeline({
+            organizationId: String(organizationId),
+            eventId: event.id,
+            subject: req.body?.subject,
+            body: req.body?.body || req.body?.text,
+            fromAddress: req.body?.fromAddress || req.body?.from,
+            tenantId: req.body?.tenantId || null,
+            propertyId: req.body?.propertyId || null,
+            channel: provider,
+          });
+          // Identity-pending events stay unprocessed for the review queue
+          if (pipeline.status !== "pending_identity") {
+            // pipeline marks processed when case created/updated
+          }
+        } else {
+          await markChannelEventProcessed(event.id, "processed");
+        }
+        res.status(202).json({ ok: true, eventId: event.id, pipeline });
       } catch (error) {
         handleErr(res, error, "Webhook processing failed");
       }

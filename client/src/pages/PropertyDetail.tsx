@@ -91,6 +91,8 @@ import {
   floorAreaM2,
 } from "@shared/propertyRooms";
 import { PropertyOverviewFacts } from "@/components/property/PropertyOverviewFacts";
+import { PropertyPulsePanel } from "@/components/ivy/PropertyPulsePanel";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { PropertyFloorPlanPanel } from "@/components/property/PropertyFloorPlanPanel";
 import {
   PropertyRoomsAreas,
@@ -922,6 +924,10 @@ export default function PropertyDetail() {
 
         {/* Overview Tab */}
         <TabsContent value="overview" className="space-y-6" data-testid="tab-content-overview">
+          <div className="surface-glass-panel p-3">
+            <IvyCueStrip contextType="property" contextId={property.id} />
+          </div>
+          <PropertyPulsePanel propertyId={property.id} />
           <div className="grid items-stretch gap-4 lg:grid-cols-5">
             <PropertyOverviewFacts
               className="lg:col-span-3"
@@ -1029,7 +1035,7 @@ export default function PropertyDetail() {
             <div className="space-y-4">
               {inspections.map((inspection) => (
                 <Link key={inspection.id} href={`/inspections/${inspection.id}/capture`}>
-                  <Card className="rounded-lg border-border/80 shadow-sm cursor-pointer" data-testid={`card-inspection-${inspection.id}`}>
+                  <Card className="surface-glass-panel shadow-card cursor-pointer" data-testid={`card-inspection-${inspection.id}`}>
                     <CardHeader>
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-2 flex-1">
@@ -1100,7 +1106,7 @@ export default function PropertyDetail() {
                 <Link key={tenant.id} href={`/tenants/${tenant.id}`}>
                   <Card 
                     data-testid={`card-tenant-${tenant.id}`} 
-                    className="rounded-lg border-border/80 shadow-sm cursor-pointer"
+                    className="surface-glass-panel shadow-card cursor-pointer"
                   >
                     <CardHeader>
                       <div className="flex items-start gap-3">
@@ -1155,7 +1161,7 @@ export default function PropertyDetail() {
                 <Card 
                   key={item.id} 
                   data-testid={`card-inventory-${item.id}`}
-                  className="rounded-lg border-border/80 shadow-sm cursor-pointer"
+                  className="surface-glass-panel shadow-card cursor-pointer"
                   onClick={() => {
                     const fullAsset = fullAssetInventory.find(asset => asset.id === item.id);
                     if (fullAsset) {
@@ -1321,7 +1327,7 @@ export default function PropertyDetail() {
             <div className="space-y-3">
               {maintenance.map((request) => (
                 <Link key={request.id} href={`/maintenance/${request.id}`}>
-                  <Card className="rounded-lg border-border/80 shadow-sm cursor-pointer" data-testid={`card-maintenance-${request.id}`}>
+                  <Card className="surface-glass-panel shadow-card cursor-pointer" data-testid={`card-maintenance-${request.id}`}>
                     <CardHeader>
                       <div className="flex items-start justify-between gap-4">
                         <div className="space-y-2 flex-1">

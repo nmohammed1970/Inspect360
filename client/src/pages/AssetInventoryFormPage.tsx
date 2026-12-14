@@ -321,10 +321,10 @@ export default function AssetInventoryFormPage() {
           description: result.serialWarning.message,
         });
       } else {
-        toast({
-          title: "Success",
+      toast({
+        title: "Success",
           description: assetId ? "Asset updated successfully" : "Asset created successfully",
-        });
+      });
       }
       setBaseline(currentSnapshot);
       navigate(backHref);
@@ -456,8 +456,8 @@ export default function AssetInventoryFormPage() {
           }
           photoUrl = extractFileUrlFromUploadResponse(
             {
-              response: {
-                body: responseBody,
+            response: {
+              body: responseBody,
                 url: uploadResponse.headers.get("Location") || undefined,
               },
               meta: { originalUploadURL: uploadURL },
@@ -475,8 +475,8 @@ export default function AssetInventoryFormPage() {
           const normalizedPhotoUrl = normalizePhotoUrl(photoUrl) || photoUrl;
           try {
             const absolute = normalizedPhotoUrl.startsWith("http")
-              ? normalizedPhotoUrl
-              : `${window.location.origin}${normalizedPhotoUrl.startsWith("/") ? "" : "/"}${normalizedPhotoUrl}`;
+                ? normalizedPhotoUrl
+                : `${window.location.origin}${normalizedPhotoUrl.startsWith("/") ? "" : "/"}${normalizedPhotoUrl}`;
             await fetch("/api/objects/set-acl", {
               method: "PUT",
               credentials: "include",
@@ -642,16 +642,16 @@ export default function AssetInventoryFormPage() {
     <>
       <form onSubmit={handleSubmit}>
         <FormPageLayout
-          icon={Package}
+        icon={Package}
           title={assetId ? "Asset detail" : "Add New Asset"}
-          description={
+        description={
             assetId
               ? "Profile, service history, evidence, work orders, documents and lifecycle"
               : "Register plant / equipment with location, risk and service regime"
           }
           backHref={backHref}
           backLabel="Back to Asset Inventory"
-          actions={
+        actions={
             <>
               <Button type="button" variant="outline" onClick={() => requestLeave(backHref)}>
                 Cancel
@@ -711,8 +711,8 @@ export default function AssetInventoryFormPage() {
                         required={!assetId}
                         data-testid="input-asset-ref"
                       />
-                      <Button
-                        type="button"
+                            <Button
+                              type="button"
                         variant="outline"
                         onClick={() =>
                           setFormData({
@@ -726,8 +726,8 @@ export default function AssetInventoryFormPage() {
                         }
                       >
                         Suggest
-                      </Button>
-                    </div>
+                            </Button>
+                          </div>
                   </div>
                   <div>
                     <Label>Status</Label>
@@ -746,7 +746,7 @@ export default function AssetInventoryFormPage() {
                         ))}
                       </SelectContent>
                     </Select>
-                  </div>
+                      </div>
                   {(formData.assetStatus as string) === "retired" ? (
                     <div className="col-span-2">
                       <Label required>Retirement reason</Label>
@@ -756,7 +756,7 @@ export default function AssetInventoryFormPage() {
                         rows={2}
                         data-testid="textarea-retirement-reason"
                       />
-                    </div>
+                      </div>
                   ) : null}
                   <div>
                     <Label htmlFor="category">Asset type / Category</Label>
@@ -850,7 +850,7 @@ export default function AssetInventoryFormPage() {
                       </SelectContent>
                     </Select>
                   </div>
-                  <div>
+                <div>
                     <Label>Owner / dutyholder</Label>
                     <Input
                       value={formData.assetOwner || ""}
@@ -859,17 +859,17 @@ export default function AssetInventoryFormPage() {
                     />
                   </div>
                   <div className="col-span-2">
-                    <Label htmlFor="description">Description</Label>
-                    <Textarea
-                      id="description"
-                      value={formData.description || ""}
-                      onChange={(e) => setFormData({ ...formData, description: e.target.value })}
-                      placeholder="Detailed description of the asset..."
-                      rows={3}
-                      data-testid="textarea-description"
-                    />
-                  </div>
+                  <Label htmlFor="description">Description</Label>
+                  <Textarea
+                    id="description"
+                    value={formData.description || ""}
+                    onChange={(e) => setFormData({ ...formData, description: e.target.value })}
+                    placeholder="Detailed description of the asset..."
+                    rows={3}
+                    data-testid="textarea-description"
+                  />
                 </div>
+              </div>
               </FormSection>
 
               <FormSection
@@ -987,7 +987,7 @@ export default function AssetInventoryFormPage() {
                             <Plus className="mr-1 h-3.5 w-3.5" />
                             Create location
                           </Button>
-                        </div>
+                </div>
                         <SearchableSelect
                           options={locationOptions}
                           value={formData.locationId || ""}
@@ -1010,7 +1010,7 @@ export default function AssetInventoryFormPage() {
                           emptyText="No locations for this block yet."
                           data-testid="select-block-location"
                         />
-                      </div>
+              </div>
                       {assetId ? (
                         <div className="col-span-2 flex flex-wrap items-center gap-2">
                           <Button
@@ -1257,7 +1257,7 @@ export default function AssetInventoryFormPage() {
                               {locale.formatDate(new Date(row.at), "PP")}
                             </span>
                           ) : null}
-                        </div>
+        </div>
                         <p className="mt-1 font-medium">{row.title}</p>
                         {row.detail ? <p className="text-muted-foreground">{row.detail}</p> : null}
                       </li>
@@ -1370,10 +1370,10 @@ export default function AssetInventoryFormPage() {
                       }
                       data-testid="input-replacement-year"
                     />
-                  </div>
+      </div>
                   <div>
                     <Label>Estimate ({formData.replacementCurrency || "GBP"})</Label>
-                    <Input
+          <Input
                       type="number"
                       step="0.01"
                       value={formData.replacementEstimate?.toString() || ""}
@@ -1381,8 +1381,8 @@ export default function AssetInventoryFormPage() {
                         setFormData({ ...formData, replacementEstimate: e.target.value as any })
                       }
                       data-testid="input-replacement-estimate"
-                    />
-                  </div>
+          />
+        </div>
                   <div>
                     <Label>Currency</Label>
                     <Input
@@ -1390,7 +1390,7 @@ export default function AssetInventoryFormPage() {
                       onChange={(e) => setFormData({ ...formData, replacementCurrency: e.target.value })}
                       data-testid="input-replacement-currency"
                     />
-                  </div>
+              </div>
                   <div>
                     <Label>Estimate date</Label>
                     <LocaleDateInput
@@ -1405,7 +1405,7 @@ export default function AssetInventoryFormPage() {
                         })
                       }
                     />
-                  </div>
+              </div>
                   <div className="col-span-2">
                     <Label>Estimate source</Label>
                     <Input
@@ -1426,16 +1426,16 @@ export default function AssetInventoryFormPage() {
                     >
                       <SelectTrigger data-testid="select-replacement-confidence">
                         <SelectValue placeholder="Select confidence" />
-                      </SelectTrigger>
-                      <SelectContent>
+                  </SelectTrigger>
+                  <SelectContent>
                         {ASSET_REPLACEMENT_CONFIDENCE.map((c) => (
                           <SelectItem key={c} value={c}>
                             {ASSET_REPLACEMENT_CONFIDENCE_LABELS[c]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
                   <div>
                     <Label>Funding proposal</Label>
                     <Select
@@ -1446,16 +1446,16 @@ export default function AssetInventoryFormPage() {
                     >
                       <SelectTrigger data-testid="select-funding-proposal">
                         <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
+                  </SelectTrigger>
+                  <SelectContent>
                         {ASSET_FUNDING_PROPOSAL_STATUSES.map((s) => (
                           <SelectItem key={s} value={s}>
                             {ASSET_FUNDING_PROPOSAL_LABELS[s]}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
-                  </div>
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
                   <div className="col-span-2">
                     <Label>Condition basis</Label>
                     <Textarea
@@ -1465,7 +1465,7 @@ export default function AssetInventoryFormPage() {
                       }
                       rows={2}
                     />
-                  </div>
+            </div>
                   <div className="col-span-2">
                     <Label>Funding proposal notes</Label>
                     <Textarea
@@ -1475,10 +1475,10 @@ export default function AssetInventoryFormPage() {
                       }
                       rows={3}
                     />
-                  </div>
+      </div>
                   {blockManagementEnabled && assetId ? (
                     <div className="col-span-2 flex flex-wrap items-center gap-2">
-                      <Button
+                    <Button
                         type="button"
                         disabled={
                           convertCapexMutation.isPending ||
@@ -1491,7 +1491,7 @@ export default function AssetInventoryFormPage() {
                         {convertCapexMutation.isPending
                           ? "Converting…"
                           : "Convert approved proposal to CAPEX"}
-                      </Button>
+                    </Button>
                       {formData.capexProjectId ? (
                         <Link
                           href="/block-management/projects"
@@ -1502,11 +1502,11 @@ export default function AssetInventoryFormPage() {
                       ) : (
                         <span className="text-xs text-muted-foreground">
                           Requires funding status Approved and BM S20 enabled.
-                        </span>
-                      )}
+                      </span>
+                  )}
                     </div>
                   ) : null}
-                </div>
+                    </div>
               </FormSection>
             </TabsContent>
           </Tabs>
@@ -1527,7 +1527,7 @@ export default function AssetInventoryFormPage() {
                 placeholder="e.g. B1 plant room"
                 data-testid="input-new-location-name"
               />
-            </div>
+                    </div>
             <div>
               <Label>Type</Label>
               <Select
@@ -1545,8 +1545,8 @@ export default function AssetInventoryFormPage() {
                   ))}
                 </SelectContent>
               </Select>
-            </div>
-          </div>
+                    </div>
+                    </div>
           <DialogFooter>
             <Button type="button" variant="outline" onClick={() => setLocationDialogOpen(false)}>
               Cancel

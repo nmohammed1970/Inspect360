@@ -217,7 +217,7 @@ export default function TenantMaintenance() {
             {chats.map((chat) => (
               <Card
                 key={chat.id}
-                className={`cursor-pointer hover-elevate min-w-0 ${
+                className={`cursor-pointer surface-glass-row min-w-0 ${
                   selectedChatId === chat.id ? "border-primary bg-primary/5" : ""
                 }`}
                 onClick={() => setSelectedChatId(chat.id)}

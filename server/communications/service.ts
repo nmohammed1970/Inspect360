@@ -182,6 +182,21 @@ export async function createCase(input: CreateCaseInput) {
     // Soft flag — actual approval row created when operator requests decision.
   }
 
+  try {
+    const { emitIvyDomainEvent, IvyDomainEvents } = await import("../ivy/eventEmission");
+    await emitIvyDomainEvent({
+      organizationId: input.organizationId,
+      eventType: IvyDomainEvents.inboxCaseOpened,
+      source: "communications",
+      sourceRecordId: caseRow.id,
+      actorId: input.createdByUserId || null,
+      payload: { reference, subject: caseRow.subject, priority },
+      idempotencyParts: ["inbox.open", input.organizationId, caseRow.id],
+    });
+  } catch {
+    /* optional */
+  }
+
   await writeCommunicationAudit({
     organizationId: input.organizationId,
     caseId: caseRow.id,
@@ -269,8 +284,12 @@ export async function listCases(filters: ListCasesFilters) {
   const view = filters.view || "all";
   if (view === "my_cases" && filters.ownerUserId) {
     conditions.push(eq(communicationCases.ownerUserId, filters.ownerUserId));
-  } else if (view === "unassigned") {
+  } else if (view === "needs_review" || view === "unassigned") {
     conditions.push(sql`${communicationCases.ownerUserId} IS NULL`);
+    conditions.push(inArray(communicationCases.status, OPEN_STATUSES));
+  } else if (view === "ivy_handling") {
+    conditions.push(sql`${communicationCases.aiSuggestionJson} IS NOT NULL`);
+    conditions.push(inArray(communicationCases.status, OPEN_STATUSES));
   } else if (view === "urgent") {
     conditions.push(eq(communicationCases.priority, "urgent"));
   } else if (view === "overdue") {
@@ -1064,6 +1083,27 @@ export async function resolveCase(params: {
       kind: "resolved",
     });
   }
+
+  try {
+    const { emitIvyDomainEvent, IvyDomainEvents } = await import("../ivy/eventEmission");
+    await emitIvyDomainEvent({
+      organizationId: params.organizationId,
+      eventType: IvyDomainEvents.inboxCaseResolved,
+      source: "communications",
+      sourceRecordId: finalRow?.id || params.caseId,
+      actorId: params.actorUserId,
+      payload: { reference: finalRow?.reference, close: !!params.close },
+      idempotencyParts: [
+        "inbox.resolve",
+        params.organizationId,
+        params.caseId,
+        String(params.version),
+      ],
+    });
+  } catch {
+    /* optional */
+  }
+
   return finalRow;
 }
 

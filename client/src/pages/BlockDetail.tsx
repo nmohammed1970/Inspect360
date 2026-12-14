@@ -927,7 +927,7 @@ export default function BlockDetail() {
               {blockInspections.map((inspection) => (
                 <Link key={inspection.id} href={`/inspections/${inspection.id}/capture`}>
                   <Card
-                    className="rounded-lg border-border/80 shadow-sm cursor-pointer"
+                    className="surface-glass-panel shadow-card cursor-pointer"
                     data-testid={`card-block-inspection-${inspection.id}`}
                   >
                     <CardHeader>

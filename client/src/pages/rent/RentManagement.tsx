@@ -422,7 +422,7 @@ export default function RentManagement() {
           ],
           ["Total arrears", money(kpis.totalArrearsMinor), "Includes prior periods"],
         ].map(([label, value, meta], i) => (
-          <Card key={label as string} className="shadow-sm">
+          <Card key={label as string} className="surface-glass-panel surface-glass-hover shadow-card">
             <CardContent className="pt-4 pb-3 px-4">
               <div className="text-xs font-semibold text-muted-foreground flex justify-between">
                 {label}

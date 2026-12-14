@@ -209,7 +209,7 @@ function ImportTab({ entity }: { entity: EntityType }) {
             <div className="flex-1 w-full min-w-0">
               <label 
                 htmlFor={`file-${entity}`}
-                className="flex items-center justify-center gap-2 p-4 border-2 border-dashed rounded-lg cursor-pointer hover-elevate transition-colors min-h-11 min-w-0"
+                className="flex items-center justify-center gap-2 p-4 border-2 border-dashed rounded-lg cursor-pointer surface-glass-row transition-colors min-h-11 min-w-0"
               >
                 <FileSpreadsheet className="h-5 w-5 text-muted-foreground shrink-0" />
                 <span className={`text-sm text-muted-foreground ${textTruncate}`}>

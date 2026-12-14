@@ -237,7 +237,7 @@ export default function BlockManagementOverview() {
         }
       />
 
-      <Card className="rounded-lg border-border/80 shadow-sm">
+      <Card className="surface-glass-panel shadow-card">
         <CardContent className="p-4 sm:p-5">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
             <BmBlockSelect
@@ -407,7 +407,7 @@ export default function BlockManagementOverview() {
 
           <Card
             id="bm-portfolio-blocks"
-            className="rounded-lg border-border/80 shadow-sm overflow-hidden scroll-mt-20"
+            className="surface-glass-panel shadow-card overflow-hidden scroll-mt-20"
           >
             <CardHeader className="border-b border-border/70 bg-muted/20">
               <CardTitle className="text-base">Blocks in portfolio</CardTitle>

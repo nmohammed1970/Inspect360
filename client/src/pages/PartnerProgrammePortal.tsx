@@ -214,7 +214,7 @@ export default function PartnerProgrammePortal() {
             {BENEFITS.map((b) => {
               const Icon = b.icon;
               return (
-                <Card key={b.title} className="shadow-sm">
+                <Card key={b.title} className="surface-glass-panel surface-glass-hover shadow-card">
                   <CardHeader className="pb-2">
                     <div className="mb-2 inline-flex h-9 w-9 items-center justify-center rounded-lg bg-teal-600/10 text-teal-800">
                       <Icon className="h-4 w-4" />

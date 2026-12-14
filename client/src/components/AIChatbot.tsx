@@ -173,7 +173,7 @@ export function AIChatbot() {
                   conversations.map((conv) => (
                     <Card
                       key={conv.id}
-                      className="p-3 hover-elevate cursor-pointer"
+                      className="p-3 surface-glass-row cursor-pointer"
                       onClick={() => handleSelectConversation(conv.id)}
                       data-testid={`conversation-${conv.id}`}
                     >

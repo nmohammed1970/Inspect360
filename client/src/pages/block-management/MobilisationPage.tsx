@@ -256,7 +256,7 @@ function ItemEditor({
   });
 
   return (
-    <Card className="rounded-lg border-border/80 shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardContent className="space-y-4 py-3.5 px-4">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
           <div className="min-w-0">
@@ -590,7 +590,7 @@ function MobilisationDetail({ planId }: { planId: string }) {
       }
     >
       {isLoading || !plan ? (
-        <Card className="rounded-lg border-border/80 shadow-sm">
+        <Card className="surface-glass-panel shadow-card">
           <CardContent className="py-10 text-sm text-muted-foreground text-center">
             Loading plan…
           </CardContent>

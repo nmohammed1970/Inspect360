@@ -1,7 +1,7 @@
-import { motion } from "framer-motion";
 import { Building2, Building, ClipboardList, Star, Tag as TagIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { ContextualLink } from "@/navigation";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import { cn } from "@/lib/utils";
 
 export type PortfolioCardMetric = {
@@ -168,14 +168,18 @@ export function PortfolioEntityCard({
     !Number.isNaN(Number(progressPercent));
 
   return (
-    <motion.div
+    <MotionLift
       layout
-      whileHover={{ y: -4 }}
-      transition={{ type: "spring", stiffness: 380, damping: 28 }}
+      intensity="entity"
       className={cn("h-full", className)}
       data-testid={testId}
     >
-      <div className="group relative flex h-full flex-col overflow-hidden rounded-2xl border border-border/70 bg-card shadow-card transition-shadow duration-200 hover:shadow-card-hover">
+      <div
+        className={cn(
+          "group relative flex h-full flex-col",
+          surfaceClass.entity,
+        )}
+      >
         {coverMode === "compact" ? (
           <div className={cn("absolute inset-y-0 left-0 w-1", theme.accent)} aria-hidden />
         ) : null}
@@ -195,7 +199,7 @@ export function PortfolioEntityCard({
                 <img
                   src={resolvedImage}
                   alt={title}
-                  className="h-full w-full object-cover transition-transform duration-300 group-hover:scale-[1.03]"
+                  className={cn("h-full w-full object-cover", surfaceClass.mediaZoom)}
                   loading="lazy"
                   onError={() => setImageFailed(true)}
                   data-testid={`card-image-${id}`}
@@ -321,6 +325,6 @@ export function PortfolioEntityCard({
           {footer ? <div className="mt-auto border-t border-border/50 pt-3">{footer}</div> : null}
         </div>
       </div>
-    </motion.div>
+    </MotionLift>
   );
 }

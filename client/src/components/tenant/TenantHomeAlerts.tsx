@@ -66,7 +66,7 @@ function AlertRows({
       {items.map((item) => (
         <ContextualLink key={item.id} href={item.href} fromLabel="Home">
           <div
-            className="flex items-center justify-between gap-3 p-3 rounded-lg border hover-elevate cursor-pointer min-h-[4.75rem] min-w-0"
+            className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem] min-w-0"
             data-testid={`alert-${testIdPrefix}-${item.id}`}
           >
             <div className="flex items-center gap-3 min-w-0">

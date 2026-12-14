@@ -432,14 +432,14 @@ export default function AssetInventory() {
             { label: "High risk", value: summary.highRisk },
             { label: "QR tagged", value: summary.qrTagged },
           ].map((kpi) => (
-            <Card key={kpi.label} className="shadow-sm">
+            <Card key={kpi.label} className="surface-glass-panel surface-glass-hover shadow-card">
               <CardContent className="p-4">
                 <p className="text-xs text-muted-foreground">{kpi.label}</p>
                 <p className="text-2xl font-semibold tabular-nums">{kpi.value}</p>
               </CardContent>
             </Card>
           ))}
-        </div>
+                  </div>
       ) : null}
 
       <FiltersSection headingId="asset-inventory-filters-heading">
@@ -655,7 +655,7 @@ export default function AssetInventory() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {pageAssets.map((asset) => (
-            <Card key={asset.id} className="rounded-lg border-border/80 shadow-sm" data-testid={`card-asset-${asset.id}`}>
+            <Card key={asset.id} className="surface-glass-panel shadow-card" data-testid={`card-asset-${asset.id}`}>
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">

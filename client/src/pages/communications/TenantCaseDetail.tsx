@@ -107,6 +107,9 @@ export default function TenantCaseDetail() {
         <StatusBadge tone={publicCaseStatusTone(c.publicStatus)}>{c.publicStatus}</StatusBadge>
         <StatusBadge tone={priorityTone(c.priority)}>{c.priority}</StatusBadge>
       </div>
+      <p className="text-xs text-muted-foreground rounded-md border border-border/60 bg-muted/30 px-3 py-2">
+        Responses may be assisted by IVY AI. A human reviews before anything is sent as a final decision.
+      </p>
       <div className="rounded-lg border border-border/80 bg-card p-3 space-y-3 max-h-[24rem] overflow-y-auto">
         {(c.messages || []).map((m) => (
           <div

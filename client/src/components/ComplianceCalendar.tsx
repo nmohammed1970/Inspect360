@@ -140,7 +140,7 @@ function StatusCell({ data, isPending, isClickable, isDisabled, onClick, onNavig
 
   return (
     <div 
-      className={`flex items-center justify-center p-2 rounded-md border ${getStatusColor()} hover-elevate transition-all ${canClick ? 'cursor-pointer' : ''} ${isDisabled ? 'opacity-50' : ''}`}
+      className={`flex items-center justify-center p-2 rounded-md border ${getStatusColor()} surface-glass-row transition-all ${canClick ? 'cursor-pointer' : ''} ${isDisabled ? 'opacity-50' : ''}`}
       title={statusLabel}
       aria-label={statusLabel}
       role={canClick ? "button" : "status"}

@@ -1,0 +1,374 @@
+import { and, eq, lte, or, isNull, inArray } from "drizzle-orm";
+import { db } from "../db";
+import { ivyActionProposals, ivyJobs } from "@shared/ivySchema";
+import { markProposalExecuted, markProposalFailed } from "./proposalService";
+import { generateBriefing } from "./briefingService";
+import { runMonitorScan } from "./monitorService";
+import {
+  getCurrentPolicy,
+  isActionPermitted,
+  isIvyEnabledForOrg,
+} from "./policyService";
+import { organizations } from "@shared/schema";
+import { executeRegisteredAction } from "./actions/registry";
+import { writeIvyAudit } from "./audit";
+import { enqueueIvyEvent, outboxIdempotency, tickIvyOutbox } from "./outboxService";
+import { tickIvyMonitor } from "./monitorService";
+
+let started = false;
+const MAX_JOB_ATTEMPTS = 5;
+
+async function processActJob(job: typeof ivyJobs.$inferSelect) {
+  if (!job.proposalId) {
+    throw new Error("Act job missing proposalId");
+  }
+
+  const [proposal] = await db
+    .select()
+    .from(ivyActionProposals)
+    .where(
+      and(
+        eq(ivyActionProposals.id, job.proposalId),
+        eq(ivyActionProposals.organizationId, job.organizationId),
+      ),
+    )
+    .limit(1);
+
+  if (!proposal) {
+    throw new Error("Proposal not found for Act job");
+  }
+
+  if (proposal.status === "executed") {
+    await db
+      .update(ivyJobs)
+      .set({
+        status: "completed",
+        completedAt: new Date(),
+        resultJson: { ok: true, deduped: true },
+        updatedAt: new Date(),
+      })
+      .where(eq(ivyJobs.id, job.id));
+    return;
+  }
+
+  // Only run when approved (employee low-risk sets approved on confirm; Decision Centre sets approved)
+  if (proposal.status !== "approved") {
+    await db
+      .update(ivyJobs)
+      .set({
+        status: "waiting_approval",
+        errorMessage: `Proposal status is ${proposal.status}`,
+        updatedAt: new Date(),
+      })
+      .where(eq(ivyJobs.id, job.id));
+    return;
+  }
+
+  const policy = await getCurrentPolicy(job.organizationId);
+  if (policy.pauseAutomation) {
+    await db
+      .update(ivyJobs)
+      .set({ status: "blocked", errorMessage: "Automation paused", updatedAt: new Date() })
+      .where(eq(ivyJobs.id, job.id));
+    return;
+  }
+
+  if (!isActionPermitted(policy, proposal.actionType)) {
+    throw new Error(`Action ${proposal.actionType} not permitted`);
+  }
+
+  const userId = job.createdByUserId || proposal.createdByUserId || "system";
+  const result = await executeRegisteredAction(proposal.actionType, {
+    organizationId: job.organizationId,
+    userId,
+    proposalId: proposal.id,
+    params: (proposal.paramsJson as Record<string, unknown>) || {},
+  });
+
+  if (!result.ok) {
+    throw new Error(result.message || "Adapter returned not ok");
+  }
+
+  await markProposalExecuted(proposal.id, job.organizationId, {
+    completedBy: "ivy_worker",
+    actionType: proposal.actionType,
+    message: result.message,
+    domainRefs: result.domainRefs || [],
+    data: result.data || {},
+  });
+
+  await writeIvyAudit({
+    organizationId: job.organizationId,
+    actorType: "ivy",
+    actorId: userId,
+    action: "ivy.act.executed",
+    entityType: "ivy_action_proposal",
+    entityId: proposal.id,
+    policyVersionId: policy.id,
+    after: {
+      actionType: proposal.actionType,
+      message: result.message,
+      domainRefs: result.domainRefs,
+    },
+  });
+
+  await db
+    .update(ivyJobs)
+    .set({
+      status: "completed",
+      completedAt: new Date(),
+      resultJson: {
+        ok: true,
+        message: result.message,
+        domainRefs: result.domainRefs || [],
+        data: result.data || {},
+      },
+      updatedAt: new Date(),
+    })
+    .where(eq(ivyJobs.id, job.id));
+
+  await enqueueIvyEvent({
+    organizationId: job.organizationId,
+    eventType: "ivy.job.completed",
+    source: "ivy_worker",
+    sourceRecordId: job.id,
+    actorType: "ivy",
+    actorId: userId,
+    idempotencyKey: outboxIdempotency(["job.completed", job.id]),
+    payload: {
+      jobId: job.id,
+      proposalId: proposal.id,
+      actionType: proposal.actionType,
+      message: result.message,
+    },
+  });
+}
+
+async function processJob(job: typeof ivyJobs.$inferSelect) {
+  await db
+    .update(ivyJobs)
+    .set({
+      status: "running",
+      startedAt: new Date(),
+      attemptCount: (job.attemptCount || 0) + 1,
+      updatedAt: new Date(),
+    })
+    .where(eq(ivyJobs.id, job.id));
+
+  try {
+    if (job.jobType === "act" && job.proposalId) {
+      await processActJob(job);
+      return;
+    }
+
+    if (job.jobType === "briefing") {
+      const briefing = await generateBriefing({ organizationId: job.organizationId, openai: null });
+      await db
+        .update(ivyJobs)
+        .set({
+          status: "completed",
+          completedAt: new Date(),
+          resultJson: { briefingId: briefing.id },
+          updatedAt: new Date(),
+        })
+        .where(eq(ivyJobs.id, job.id));
+      return;
+    }
+
+    if (job.jobType === "monitor") {
+      const result = await runMonitorScan(job.organizationId);
+      await db
+        .update(ivyJobs)
+        .set({
+          status: "completed",
+          completedAt: new Date(),
+          resultJson: { alertCount: result.alerts.length },
+          updatedAt: new Date(),
+        })
+        .where(eq(ivyJobs.id, job.id));
+      return;
+    }
+
+    await db
+      .update(ivyJobs)
+      .set({
+        status: "completed",
+        completedAt: new Date(),
+        resultJson: { ok: true },
+        updatedAt: new Date(),
+      })
+      .where(eq(ivyJobs.id, job.id));
+  } catch (e: any) {
+    if (job.proposalId) {
+      try {
+        await markProposalFailed(job.proposalId, job.organizationId, e?.message || "Job failed");
+      } catch {
+        /* ignore */
+      }
+    }
+    const attempts = (job.attemptCount || 0) + 1;
+    const dead = attempts >= MAX_JOB_ATTEMPTS;
+    await db
+      .update(ivyJobs)
+      .set({
+        status: dead ? "dead_letter" : "failed",
+        errorMessage: e?.message || "Job failed",
+        updatedAt: new Date(),
+        nextRunAt: dead ? null : new Date(Date.now() + 5 * 60 * 1000),
+      })
+      .where(eq(ivyJobs.id, job.id));
+  }
+}
+
+export async function retryIvyJob(input: {
+  organizationId: string;
+  jobId: string;
+  userId: string;
+}) {
+  const [job] = await db.select().from(ivyJobs).where(eq(ivyJobs.id, input.jobId)).limit(1);
+  if (!job || job.organizationId !== input.organizationId) {
+    const err: any = new Error("Job not found");
+    err.status = 404;
+    throw err;
+  }
+  if (!["failed", "blocked", "dead_letter"].includes(job.status)) {
+    const err: any = new Error(`Cannot retry job in status ${job.status}`);
+    err.status = 409;
+    throw err;
+  }
+  const [updated] = await db
+    .update(ivyJobs)
+    .set({
+      status: "queued",
+      errorMessage: null,
+      nextRunAt: new Date(),
+      updatedAt: new Date(),
+    })
+    .where(eq(ivyJobs.id, job.id))
+    .returning();
+  await writeIvyAudit({
+    organizationId: input.organizationId,
+    actorType: "user",
+    actorId: input.userId,
+    action: "ivy.job.retry",
+    entityType: "ivy_job",
+    entityId: job.id,
+    after: { status: "queued" },
+  });
+  return updated;
+}
+
+export async function tickIvyJobs() {
+  const dueQueued = await db
+    .select()
+    .from(ivyJobs)
+    .where(
+      and(
+        eq(ivyJobs.status, "queued"),
+        or(isNull(ivyJobs.nextRunAt), lte(ivyJobs.nextRunAt, new Date())),
+      ),
+    )
+    .limit(10);
+
+  const dueFailed = await db
+    .select()
+    .from(ivyJobs)
+    .where(
+      and(
+        eq(ivyJobs.status, "failed"),
+        or(isNull(ivyJobs.nextRunAt), lte(ivyJobs.nextRunAt, new Date())),
+      ),
+    )
+    .limit(5);
+
+  const due = [...dueQueued, ...dueFailed];
+
+  for (const job of due) {
+    const enabled = await isIvyEnabledForOrg(job.organizationId);
+    if (!enabled) continue;
+    const policy = await getCurrentPolicy(job.organizationId);
+    if (policy.pauseAutomation && job.jobType === "act") {
+      await db
+        .update(ivyJobs)
+        .set({ status: "blocked", errorMessage: "Automation paused", updatedAt: new Date() })
+        .where(eq(ivyJobs.id, job.id));
+      continue;
+    }
+    if (job.status === "failed") {
+      await db
+        .update(ivyJobs)
+        .set({ status: "queued", updatedAt: new Date() })
+        .where(eq(ivyJobs.id, job.id));
+    }
+    await processJob(job);
+  }
+}
+
+/** Schedule morning briefings for ivy-enabled orgs at configured local hour (best-effort UTC+0/London). */
+export async function tickIvyBriefings() {
+  const orgs = await db
+    .select({ id: organizations.id, ivyEnabled: organizations.ivyEnabled })
+    .from(organizations)
+    .where(eq(organizations.ivyEnabled, true));
+
+  const now = new Date();
+  for (const org of orgs) {
+    const policy = await getCurrentPolicy(org.id);
+    const localHour = Number(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: policy.briefingTimezone || "Europe/London",
+        hour: "numeric",
+        hour12: false,
+      }).format(now),
+    );
+    const localMinute = Number(
+      new Intl.DateTimeFormat("en-GB", {
+        timeZone: policy.briefingTimezone || "Europe/London",
+        minute: "numeric",
+      }).format(now),
+    );
+    // Only within [briefingMinute, briefingMinute+4] — do not enqueue early in the hour
+    if (
+      localHour !== policy.briefingHour ||
+      localMinute < policy.briefingMinute ||
+      localMinute > policy.briefingMinute + 4
+    ) {
+      continue;
+    }
+
+    const dayKey = now.toISOString().slice(0, 10);
+    const recent = await db
+      .select()
+      .from(ivyJobs)
+      .where(and(eq(ivyJobs.organizationId, org.id), eq(ivyJobs.jobType, "briefing")))
+      .limit(20);
+    if (recent.some((j) => j.payloadJson && (j.payloadJson as any).dayKey === dayKey)) continue;
+
+    await db.insert(ivyJobs).values({
+      organizationId: org.id,
+      jobType: "briefing",
+      title: `Morning briefing ${dayKey}`,
+      status: "queued",
+      payloadJson: { dayKey },
+      nextRunAt: new Date(),
+    });
+  }
+}
+
+export function startIvyWorkers() {
+  if (started) return;
+  started = true;
+  setInterval(() => {
+    tickIvyJobs().catch((e) => console.error("[ivy] job tick failed", e));
+  }, 15_000);
+  setInterval(() => {
+    tickIvyBriefings().catch((e) => console.error("[ivy] briefing tick failed", e));
+  }, 60_000);
+  setInterval(() => {
+    tickIvyOutbox().catch((e) => console.error("[ivy] outbox tick failed", e));
+  }, 20_000);
+  setInterval(() => {
+    tickIvyMonitor().catch((e) => console.error("[ivy] monitor tick failed", e));
+  }, 5 * 60_000);
+  console.log("✅ IVY workers initialized (jobs 15s, briefing 60s, outbox 20s, monitor 5m)");
+}

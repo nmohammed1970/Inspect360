@@ -142,7 +142,7 @@ function KpiCard({
   hint?: string;
 }) {
   return (
-    <Card className="rounded-lg border-border/80 shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardContent className="p-4 sm:p-5">
         <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
         <p className="mt-2 text-lg font-semibold tracking-tight tabular-nums">{value}</p>
@@ -673,7 +673,7 @@ export default function FinancePage() {
       testId="page-bm-finance"
     >
       {!canViewFinance ? (
-        <Card className="rounded-lg border-border/80 shadow-sm border-amber-500/40 bg-amber-500/5">
+        <Card className="surface-glass-panel shadow-card border-amber-500/40 bg-amber-500/5">
           <CardContent className="p-4 sm:p-5">
             <p className="text-sm font-medium">Finance figures masked</p>
             <p className="mt-1 text-xs text-muted-foreground">
@@ -742,7 +742,7 @@ export default function FinancePage() {
       </div>
 
       {lastBatchId ? (
-        <Card className="rounded-lg border-border/80 shadow-sm">
+        <Card className="surface-glass-panel shadow-card">
           <CardContent className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">

@@ -114,7 +114,7 @@ export default function TenantComparisonReports() {
             return (
               <Card 
                 key={report.id} 
-                className="hover-elevate cursor-pointer"
+                className="surface-glass-row cursor-pointer"
                 onClick={() =>
                   navigateWithContext(navigate, {
                     href: `/tenant/comparison-reports/${report.id}`,

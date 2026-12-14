@@ -17,6 +17,8 @@
     "test:billing:all": "node server/billing/runAllBillingTests.mjs",
     "test:whatsapp": "tsx server/whatsapp/webhook.test.ts",
     "test:partner": "tsx server/partnerProgramme/partnerProgramme.test.ts",
+    "test:ivy": "tsx server/ivy/ivyFoundation.test.ts && tsx server/ivy/ivyUiParity.test.ts && tsx server/ivy/ivyActions.test.ts && tsx server/ivy/ivySecurity.test.ts && tsx server/ivy/ivyAcceptance.test.ts",
+    "check:ivy": "node ./server/scripts/checkIvyTsc.mjs",
     "seed:billing": "tsx server/billing/seedCatalog.ts",
     "seed:demo": "tsx server/scripts/seedInspect360Demo.ts"
   },

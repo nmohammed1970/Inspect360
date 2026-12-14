@@ -186,7 +186,7 @@ export default function PropertyTenants() {
       : null;
 
     return (
-      <Card className="hover-elevate" data-testid={`card-tenant-${tenant.id}`}>
+      <Card className="surface-glass surface-glass-hover" data-testid={`card-tenant-${tenant.id}`}>
         <CardHeader>
           <div className="flex items-start justify-between">
             <div className="flex items-start gap-3 flex-1">

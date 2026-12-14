@@ -152,6 +152,11 @@ import { MessagingDockHost } from "@/features/messaging/MessagingDockHost";
 import { TenantProfileMenu } from "@/components/TenantProfileMenu";
 import { AIChatbot } from "@/components/AIChatbot";
 import { IvyChatbot } from "@/components/IvyChatbot";
+import IvyWorkspace from "@/pages/ivy/IvyWorkspace";
+import IvyDecisions from "@/pages/ivy/IvyDecisions";
+import IvySettings from "@/pages/ivy/IvySettings";
+import IvyReports from "@/pages/ivy/IvyReports";
+import IvyWatch from "@/pages/ivy/IvyWatch";
 import { LocaleProvider } from "@/contexts/LocaleContext";
 import { Onboarding } from "@/components/Onboarding";
 import { useState, useEffect, useLayoutEffect } from "react";
@@ -738,7 +743,7 @@ function AppContent() {
         <div className="flex h-screen w-full min-w-0">
           <AppSidebar />
           <div className="flex flex-col flex-1 min-w-0">
-            <header className="flex items-center gap-2 px-3 py-2.5 sm:px-4 sm:py-3 border-b bg-card/95 backdrop-blur-sm shrink-0 min-w-0 z-10">
+            <header className="flex items-center gap-2 px-3 py-2.5 sm:px-4 sm:py-3 border-b surface-chrome-blur shrink-0 min-w-0 z-10">
               <SidebarTrigger data-testid="button-sidebar-toggle" className="shrink-0" />
               <AppBreadcrumbs />
               <div className="flex-1 min-w-0" />
@@ -759,6 +764,11 @@ function AppContent() {
             </header>
             <main className="flex-1 overflow-auto bg-mist/40 dark:bg-background min-w-0">
               <Switch>
+                <Route path="/ivy/decisions" component={IvyDecisions} />
+                <Route path="/ivy/settings" component={IvySettings} />
+                <Route path="/ivy/reports" component={IvyReports} />
+                <Route path="/ivy/watch" component={IvyWatch} />
+                <Route path="/ivy" component={IvyWorkspace} />
                 {isMaintenanceAdminRole(user?.role) ? (
                   <>
                     <Route path="/" component={Dashboard} />
@@ -1302,11 +1312,11 @@ function AppContent() {
             </main>
           </div>
         </div>
+        {/* Inside SidebarProvider so expand can leave the side menu uncovered */}
+        <IvyChatbot />
       </SidebarProvider>
       <NotificationSystem />
       <MessagingDockHost />
-      {/* Show Ivy chatbot for all authenticated operators (non-tenants) */}
-      <IvyChatbot />
       <Toaster />
     </TooltipProvider>
   );

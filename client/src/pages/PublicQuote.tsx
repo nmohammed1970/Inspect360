@@ -221,7 +221,7 @@ export default function PublicQuote() {
             </CardContent>
           </Card>
         ) : (
-          <Card className="shadow-sm">
+          <Card className="surface-glass-panel shadow-card">
             <CardContent className="py-4 text-sm text-muted-foreground">
               This quotation is no longer awaiting a response (
               {MAINTENANCE_QUOTE_STATUS_LABELS[data.status] ||

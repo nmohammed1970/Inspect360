@@ -38,6 +38,8 @@ import { extractFileUrlFromUploadResponse } from "@/lib/utils";
 import { useBackHref } from "@/navigation/useBackHref";
 import { insertMaintenanceRequestSchema } from "@shared/schema";
 import type { MaintenanceRequest, Property, Block } from "@shared/schema";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 const createMaintenanceSchema = insertMaintenanceRequestSchema
   .omit({ organizationId: true })
@@ -266,6 +268,13 @@ export default function MaintenanceFormPage() {
           </>
         }
       >
+        {requestId ? (
+          <div className="mb-4 space-y-3 surface-glass-panel p-3">
+            <IvyCueStrip contextType="maintenance" contextId={requestId} />
+            <IvyEntityLiveFlow maintenanceId={requestId} />
+          </div>
+        ) : null}
+
         <Form {...form}>
           <form
             id="maintenance-form"

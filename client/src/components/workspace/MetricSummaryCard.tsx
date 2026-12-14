@@ -1,4 +1,5 @@
 import type { ComponentType, ReactNode, SVGProps } from "react";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import { cn } from "@/lib/utils";
 
 export type MetricDotTone =
@@ -107,13 +108,14 @@ export function MetricSummaryCard({
   const styles = toneStyles[resolvedTone];
   const Comp = onClick ? "button" : "div";
 
-  return (
+  const inner = (
     <Comp
       type={onClick ? "button" : undefined}
       onClick={onClick}
       data-testid={testId}
       className={cn(
-        "relative flex min-w-0 flex-col rounded-lg border border-border/80 border-t-4 bg-card p-4 text-left shadow-sm transition-colors",
+        "relative flex min-w-0 flex-col border-t-4 p-4 text-left",
+        surfaceClass.panel,
         styles.border,
         onClick && "cursor-pointer hover:bg-muted/30",
         active && "ring-1 ring-primary/25 bg-primary/[0.03]",
@@ -134,7 +136,7 @@ export function MetricSummaryCard({
           </p>
         </div>
         {Icon ? (
-          <div className={cn("rounded-lg p-2 shrink-0", styles.iconWrap)}>
+          <div className={cn("rounded-lg p-2 shrink-0 backdrop-blur-sm", styles.iconWrap)}>
             <Icon className={cn("h-4 w-4", styles.icon)} aria-hidden />
           </div>
         ) : null}
@@ -143,5 +145,13 @@ export function MetricSummaryCard({
         <p className="mt-2 text-[11px] text-muted-foreground leading-snug">{subLabel}</p>
       ) : null}
     </Comp>
+  );
+
+  if (!onClick) return inner;
+
+  return (
+    <MotionLift intensity="panel" className="min-w-0">
+      {inner}
+    </MotionLift>
   );
 }

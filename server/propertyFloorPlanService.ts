@@ -30,8 +30,10 @@ import {
   type AiProposedRoom,
 } from "@shared/propertyRooms";
 
-function isGpt5Family(model: string): boolean {
-  return /^gpt-5/i.test(model.trim());
+/** Models that only accept the default temperature (omit custom temperature). */
+function usesFixedDefaultTemperature(model: string): boolean {
+  // Legacy gpt-5* (shutdown 11 Dec 2026) and gpt-6 successors (terra/sol/luna)
+  return /^(gpt-5|gpt-6(\.|-|$))/i.test(model.trim());
 }
 
 const FLOOR_PLAN_SYSTEM_PROMPT = `You are an expert residential floor-plan reader (estate-agent / surveyor grade).
@@ -308,8 +310,8 @@ async function createFloorPlanCompletion(
     response_format: { type: "json_object" },
     messages,
   };
-  // gpt-5* only allows default temperature (1); older models use 0 for stable JSON
-  if (!isGpt5Family(model)) {
+  // gpt-5* / gpt-6* only allow default temperature (1); older models use 0 for stable JSON
+  if (!usesFixedDefaultTemperature(model)) {
     params.temperature = 0;
   }
   const response = await Promise.race([

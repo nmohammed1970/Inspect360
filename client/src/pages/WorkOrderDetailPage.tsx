@@ -26,6 +26,7 @@ import {
 import { createSignatureValue, parseSignatureValue } from "@shared/signature";
 import { PageHeader } from "@/components/PageHeader";
 import { LinkedCasesPanel } from "@/components/communications/LinkedCasesPanel";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { WorkOrderCertificatePanel } from "@/components/WorkOrderCertificatePanel";
 import {
   WorkOrderCompletionChecklistPanel,
@@ -594,6 +595,12 @@ const WorkOrderDetailPage = () => {
           ) : null
         }
       />
+
+      {workOrderId ? (
+        <div className="surface-glass-panel p-3">
+          <IvyCueStrip contextType="work_order" contextId={workOrderId} />
+        </div>
+      ) : null}
 
       {workOrderId ? (
         <LinkedCasesPanel entityType="work_order" entityId={workOrderId} />

@@ -127,7 +127,7 @@ export function TagInput({ selectedTags, onTagsChange, placeholder = "Add tags..
                       setNewTagName(searchQuery);
                       handleCreateTag();
                     }}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 text-sm hover-elevate rounded-md"
+                    className="w-full flex items-center gap-2 px-2 py-1.5 text-sm surface-glass-row rounded-md"
                     data-testid="button-create-tag"
                   >
                     <Plus className="h-4 w-4" />
@@ -140,7 +140,7 @@ export function TagInput({ selectedTags, onTagsChange, placeholder = "Add tags..
                     key={tag.id}
                     type="button"
                     onClick={() => handleAddTag(tag)}
-                    className="w-full flex items-center gap-2 px-2 py-1.5 text-sm hover-elevate rounded-md"
+                    className="w-full flex items-center gap-2 px-2 py-1.5 text-sm surface-glass-row rounded-md"
                     data-testid={`button-select-tag-${tag.id}`}
                   >
                     <div

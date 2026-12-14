@@ -101,7 +101,7 @@ export function TagFilter({ selectedTags, onTagsChange, placeholder = "Filter by
                   <button
                     key={tag.id}
                     onClick={() => handleAddTag(tag)}
-                    className="w-full text-left px-2 py-1.5 text-sm rounded hover-elevate flex items-center gap-2"
+                    className="w-full text-left px-2 py-1.5 text-sm rounded surface-glass-row flex items-center gap-2"
                     data-testid={`button-select-tag-${tag.id}`}
                   >
                     <TagIcon className="h-3 w-3" style={{ color: tag.color || undefined }} />

@@ -29,6 +29,8 @@ import {
   communicationCaseStatusTone,
   priorityTone,
 } from "@shared/statusPriorityStyles";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 type CaseDetail = {
   case: {
@@ -432,6 +434,14 @@ export default function CaseWorkspace() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-5 md:space-y-6", pagePad)}>
+      <div className="space-y-3 surface-glass-panel p-3">
+        <IvyCueStrip
+          contextType="communications"
+          contextId={c.id}
+          paramOverlay={{ version: c.version, ownerUserId: user?.id }}
+        />
+        <IvyEntityLiveFlow communicationCaseId={c.id} />
+      </div>
       <PageHeader
         icon={MessageSquare}
         title={c.subject}
@@ -689,12 +699,30 @@ export default function CaseWorkspace() {
             <div className="rounded-xl border border-teal-200 bg-teal-50/40 shadow-sm p-3.5 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Sparkles className="w-4 h-4 text-teal-700" />
-                AI suggested triage
+                IVY triage suggestion
               </div>
               <p className="text-xs text-muted-foreground">
-                Never auto-applied. Confidence{" "}
+                Employee-directed — never auto-sent. Confidence{" "}
                 {Math.round((suggestion.confidence || 0) * 100)}% · {suggestion.model}
               </p>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestion.categoryKey ? (
+                  <StatusBadge tone="info">{prettyLabel(suggestion.categoryKey)}</StatusBadge>
+                ) : null}
+                {suggestion.priority ? (
+                  <StatusBadge tone={priorityTone(suggestion.priority)}>
+                    {suggestion.priority} risk
+                  </StatusBadge>
+                ) : null}
+                {suggestion.forceHumanEscalate ? (
+                  <StatusBadge tone="critical">Force human</StatusBadge>
+                ) : null}
+                {!c.tenantId ? (
+                  <StatusBadge tone="warning">Identity review</StatusBadge>
+                ) : (
+                  <StatusBadge tone="success">Identity known</StatusBadge>
+                )}
+              </div>
               <p className="text-sm">{suggestion.summary}</p>
               {suggestion.draftReply ? (
                 <p className="text-xs whitespace-pre-wrap rounded-lg border border-teal-100 bg-white/80 p-2.5">

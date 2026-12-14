@@ -35,7 +35,7 @@ export function PageHeader({
       <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
         <div className="flex min-w-0 flex-1 items-start gap-3">
           {Icon ? (
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-card text-primary shadow-sm">
+            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/70 bg-white/70 text-primary shadow-sm backdrop-blur-sm dark:bg-white/10">
               <Icon className="h-4.5 w-4.5 h-[18px] w-[18px]" aria-hidden />
             </div>
           ) : null}
