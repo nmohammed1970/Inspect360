@@ -24,6 +24,11 @@ export type AiTriageSuggestion = {
 const SAFETY_KEYWORDS = [
   "gas leak",
   "smell of gas",
+  "smells of gas",
+  "smell gas",
+  "gas smell",
+  "i can smell gas",
+  "i smell gas",
   "carbon monoxide",
   "co alarm",
   "fire",

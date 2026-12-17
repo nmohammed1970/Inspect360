@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -19,9 +19,12 @@ import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { IvyEntityCards } from "@/components/ivy/IvyEntityCards";
 import { IvySuggestionChips } from "@/components/ivy/IvySuggestionChips";
 import { defaultAskChips } from "@/components/ivy/IvyPageContext";
+import { IvyWatchPanel } from "@/pages/ivy/IvyWatch";
 import { ivyShellCard, ivyShellHeader, ivySoftPanel } from "@/components/ivy/ivyChrome";
 import { pagePad } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
+
+type IvyView = "workspace" | "watch";
 
 type Msg = {
   id: string;
@@ -36,6 +39,12 @@ const IVY_ROLES = new Set(["owner", "clerk", "compliance", "maintenance_admin"])
 
 export default function IvyWorkspace() {
   const { toast } = useToast();
+  const [, setLocation] = useLocation();
+  const search = useSearch();
+  const searchParams = useMemo(() => new URLSearchParams(search), [search]);
+  const viewParam = searchParams.get("view");
+  const view: IvyView = viewParam === "watch" ? "watch" : "workspace";
+
   const [mode, setMode] = useState("ask");
   const [askInput, setAskInput] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
@@ -43,16 +52,21 @@ export default function IvyWorkspace() {
   const [instruct, setInstruct] = useState("");
   const [preview, setPreview] = useState<any>(null);
 
+  useEffect(() => {
+    const instructHint = searchParams.get("instruct");
+    if (!instructHint) return;
+    setInstruct(instructHint);
+    setMode("instruct");
+    setLocation("/ivy?view=workspace", { replace: true });
+  }, [searchParams, setLocation]);
+
+  const setView = (next: IvyView) => {
+    setLocation(next === "watch" ? "/ivy?view=watch" : "/ivy");
+  };
+
   const { data: status } = useQuery<{ enabled: boolean; policy?: any }>({
     queryKey: ["/api/ivy/status"],
     queryFn: async () => (await apiRequest("GET", "/api/ivy/status")).json(),
-  });
-
-  const { data: jobs = [] } = useQuery<any[]>({
-    queryKey: ["/api/ivy/jobs"],
-    queryFn: async () => (await apiRequest("GET", "/api/ivy/jobs")).json(),
-    enabled: !!status?.enabled,
-    refetchInterval: 15000,
   });
 
   const { data: monitor } = useQuery<any>({
@@ -66,13 +80,6 @@ export default function IvyWorkspace() {
     queryFn: async () => (await apiRequest("GET", "/api/ivy/cases")).json(),
     enabled: !!status?.enabled && mode === "act",
   });
-
-  const charState: IvyCharacterState = useMemo(() => {
-    if (status?.policy?.pauseAutomation) return "paused";
-    if (jobs.some((j) => j.status === "running")) return "working";
-    if (jobs.some((j) => j.status === "waiting_approval")) return "needs_decision";
-    return "idle";
-  }, [jobs, status]);
 
   const askMut = useMutation({
     mutationFn: async (message: string) =>
@@ -106,15 +113,11 @@ export default function IvyWorkspace() {
     onError: (e: any) => toast({ variant: "destructive", title: "Ask failed", description: e.message }),
   });
 
-  const retryMut = useMutation({
-    mutationFn: async (jobId: string) =>
-      (await apiRequest("POST", `/api/ivy/jobs/${jobId}/retry`, {})).json(),
-    onSuccess: () => {
-      toast({ title: "Job requeued" });
-      queryClient.invalidateQueries({ queryKey: ["/api/ivy/jobs"] });
-    },
-    onError: (e: any) => toast({ variant: "destructive", title: "Retry failed", description: e.message }),
-  });
+  const charState: IvyCharacterState = useMemo(() => {
+    if (status?.policy?.pauseAutomation) return "paused";
+    if (askMut.isPending) return "working";
+    return "idle";
+  }, [status, askMut.isPending]);
 
   const previewMut = useMutation({
     mutationFn: async () =>
@@ -127,13 +130,19 @@ export default function IvyWorkspace() {
     mutationFn: async (proposalId: string) =>
       (await apiRequest("POST", `/api/ivy/proposals/${proposalId}/confirm`, {})).json(),
     onSuccess: (data) => {
+      const dryRun = !!status?.policy?.dryRun;
       toast({
-        title: data.requiresApproval ? "Sent to Decision Centre" : "IVY is doing it",
-        description: data.requiresApproval
-          ? "High-risk action awaits approval"
+        title: dryRun
+          ? "Saved for dry-run review"
+          : data.requiresApproval
+            ? "Sent to Decision Centre"
+            : "IVY is doing it",
+        description: dryRun
+          ? "No provider effect will execute while dry-run is enabled."
+          : data.requiresApproval
+            ? "High-risk action awaits approval"
           : "Low-risk action queued for execution",
       });
-      queryClient.invalidateQueries({ queryKey: ["/api/ivy/jobs"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/decisions"] });
       setPreview(null);
       setInstruct("");
@@ -151,7 +160,7 @@ export default function IvyWorkspace() {
             <p className="text-muted-foreground">IVY is not enabled for this organisation.</p>
             <p className="text-sm text-muted-foreground">An owner can enable it under Manage IVY.</p>
             <Button asChild>
-              <Link href="/ivy/settings">Open Manage IVY</Link>
+              <Link href="/settings?tab=ivy">Open Manage IVY</Link>
             </Button>
           </CardContent>
         </Card>
@@ -159,48 +168,113 @@ export default function IvyWorkspace() {
     );
   }
 
+  const headerTitle = view === "watch" ? "Portfolio Watch" : "IVY Workspace";
+  const headerDesc =
+    view === "watch"
+      ? "Expiries · Unassigned · Defects · Workload"
+      : "Ask · Instruct · Monitor · Act";
+
   return (
-    <div className={cn("container mx-auto space-y-4", pagePad)} data-testid="ivy-workspace">
+    <div className={cn("container mx-auto space-y-5", pagePad)} data-testid="ivy-workspace">
       <div className={cn(ivyShellCard)}>
-        <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-3")}>
+        <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-3.5")}>
           <div className="flex items-start gap-3 min-w-0">
             <IvyCharacter state={charState} size="lg" />
-            <div>
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">Digital Employee</p>
-              <PageHeader icon={Sparkles} title="IVY Workspace" description="Ask · Instruct · Monitor · Act" />
-              <p className="text-[11px] text-muted-foreground -mt-1">Looking at: Workspace</p>
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">
+                Digital Employee
+              </p>
+              <PageHeader
+                icon={view === "watch" ? Eye : Sparkles}
+                title={headerTitle}
+                description={headerDesc}
+              />
+              <div
+                className="inline-flex rounded-full border border-border/70 bg-muted/50 p-0.5"
+                role="tablist"
+                aria-label="IVY view"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "workspace"}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                    view === "workspace"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setView("workspace")}
+                  data-testid="ivy-view-workspace"
+                >
+                  Workspace
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={view === "watch"}
+                  className={cn(
+                    "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                    view === "watch"
+                      ? "bg-primary text-primary-foreground shadow-sm"
+                      : "text-muted-foreground hover:text-foreground",
+                  )}
+                  onClick={() => setView("watch")}
+                  data-testid="ivy-view-watch"
+                >
+                  Portfolio Watch
+                </button>
+              </div>
             </div>
           </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" className="rounded-full" asChild>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button
+              variant="outline"
+              className="rounded-full border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+              asChild
+            >
               <Link href="/ivy/decisions">Decision Centre</Link>
             </Button>
             <Button variant="outline" className="rounded-full" asChild>
-              <Link href="/ivy/settings">Manage IVY</Link>
+              <Link href="/settings?tab=ivy">Manage IVY</Link>
             </Button>
           </div>
         </div>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
-        <div className="lg:col-span-2 space-y-4">
+      {view === "watch" ? (
+        <IvyWatchPanel />
+      ) : (
+      <div className="space-y-4 min-w-0">
           <Tabs value={mode} onValueChange={setMode}>
             <TabsList className="grid w-full grid-cols-4 rounded-full bg-muted/60 p-1 h-auto">
-              <TabsTrigger value="ask" className="rounded-full"><Eye className="h-4 w-4 mr-1" />Ask</TabsTrigger>
-              <TabsTrigger value="instruct" className="rounded-full"><Zap className="h-4 w-4 mr-1" />Instruct</TabsTrigger>
-              <TabsTrigger value="monitor" className="rounded-full"><Activity className="h-4 w-4 mr-1" />Monitor</TabsTrigger>
-              <TabsTrigger value="act" className="rounded-full"><ListTodo className="h-4 w-4 mr-1" />Act</TabsTrigger>
+              <TabsTrigger value="ask" className="rounded-full gap-1">
+                <Eye className="h-4 w-4" />
+                Ask
+              </TabsTrigger>
+              <TabsTrigger value="instruct" className="rounded-full gap-1">
+                <Zap className="h-4 w-4" />
+                Instruct
+              </TabsTrigger>
+              <TabsTrigger value="monitor" className="rounded-full gap-1">
+                <Activity className="h-4 w-4" />
+                Monitor
+              </TabsTrigger>
+              <TabsTrigger value="act" className="rounded-full gap-1">
+                <ListTodo className="h-4 w-4" />
+                Act
+              </TabsTrigger>
             </TabsList>
 
-            <TabsContent value="ask" className="space-y-3">
+            <TabsContent value="ask" className="space-y-3 mt-3">
               <Card className={ivyShellCard}>
-                <CardHeader className={cn(ivyShellHeader, "py-3")}>
+                <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Ask</CardTitle>
-                  <CardDescription>
-                    Structured retrieval first, then summary with evidence cards — same shell as the FAB Digital Employee.
+                  <CardDescription className="text-xs">
+                    Ask in plain English — answers cite evidence from this organisation.
                   </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-3 pt-4">
+                <CardContent className="space-y-3 pt-4 px-4">
                   <IvySuggestionChips
                     chips={defaultAskChips("workspace")}
                     onSelect={(chip) => {
@@ -209,13 +283,13 @@ export default function IvyWorkspace() {
                     }}
                     disabled={askMut.isPending}
                   />
-                  <ScrollArea className={cn("h-[360px] p-3", ivySoftPanel)}>
+                  <ScrollArea className={cn("h-[360px] p-4", ivySoftPanel)}>
                     {messages.length === 0 ? (
-                      <div className="flex flex-col items-center text-center py-10 space-y-2">
+                      <div className="flex flex-col items-center text-center py-12 space-y-2">
                         <IvyCharacter state="idle" size="lg" />
-                        <p className="text-sm font-medium">Just ask in plain English</p>
-                        <p className="text-sm text-muted-foreground max-w-sm">
-                          Ask about overdue work, compliance, or portfolio status. Answers cite evidence.
+                        <p className="text-sm font-semibold">Just ask in plain English</p>
+                        <p className="text-xs text-muted-foreground max-w-sm leading-relaxed">
+                          Overdue work, compliance, or portfolio status. Answers cite evidence.
                         </p>
                       </div>
                     ) : (
@@ -281,13 +355,15 @@ export default function IvyWorkspace() {
               </Card>
             </TabsContent>
 
-            <TabsContent value="instruct" className="space-y-3">
+            <TabsContent value="instruct" className="space-y-3 mt-3">
               <Card className={ivyShellCard}>
-                <CardHeader className={cn(ivyShellHeader, "py-3")}>
+                <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Instruct</CardTitle>
                   <CardDescription>
-                    Tell IVY what to do — preview once, then confirm. Low-risk Employee actions run immediately;
-                    money / legal / safety go to Decision Centre.
+                    Tell IVY the outcome you need, review its impact, then confirm.
+                    {status?.policy?.dryRun
+                      ? " Dry-run is on, so nothing will execute."
+                      : " Money, legal, and safety actions go to Decision Centre."}
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -311,7 +387,11 @@ export default function IvyWorkspace() {
                           onClick={() => confirmMut.mutate(preview.proposal.id)}
                           disabled={confirmMut.isPending}
                         >
-                          {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
+                          {status?.policy?.dryRun
+                            ? "Save for review"
+                            : preview.proposal.requiresApproval
+                              ? "Send for approval"
+                              : "Do it"}
                         </Button>
                         <Button variant="outline" onClick={() => setPreview(null)}>
                           Cancel
@@ -353,12 +433,6 @@ export default function IvyWorkspace() {
                               "employee"}
                             {preview.proposal?.requiresApproval ? " · requires approval" : ""}
                           </li>
-                          <li>
-                            Idempotency:{" "}
-                            <code className="text-xs">
-                              {preview.proposal?.idempotencyKey || preview.idempotencyKey}
-                            </code>
-                          </li>
                         </ul>
                       </div>
                       {preview.proposal?.rationale ? (
@@ -373,23 +447,39 @@ export default function IvyWorkspace() {
               </Card>
             </TabsContent>
 
-            <TabsContent value="monitor" className="space-y-3">
+            <TabsContent value="monitor" className="space-y-3 mt-3">
               <Card className={ivyShellCard}>
-                <CardHeader className={cn(ivyShellHeader, "py-3")}>
+                <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Monitor</CardTitle>
-                  <CardDescription>Detectors for overdue WO/inspections, compliance, unassigned, blocked.</CardDescription>
+                  <CardDescription className="text-xs">
+                    Overdue work, compliance, unassigned, and blocked stages.
+                  </CardDescription>
                 </CardHeader>
-                <CardContent className="space-y-2">
+                <CardContent className="space-y-2 px-4">
                   {(monitor?.alerts || []).length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No active alerts from the latest scan.</p>
+                    <p className="text-sm text-muted-foreground py-6 text-center">
+                      No active alerts from the latest scan.
+                    </p>
                   ) : (
                     (monitor.alerts as any[]).map((a: any) => (
-                      <div key={a.id || a.key || a.title} className="flex items-start justify-between gap-2 rounded border p-2 text-sm">
-                        <div>
-                          <p className="font-medium">{a.title}</p>
-                          <p className="text-muted-foreground text-xs">{a.detail || a.message}</p>
+                      <div
+                        key={a.id || a.key || a.title}
+                        className="flex items-start justify-between gap-3 rounded-2xl border border-border/70 bg-background px-3 py-2.5 text-sm shadow-sm"
+                      >
+                        <div className="min-w-0 space-y-0.5">
+                          <p className="font-semibold leading-snug">{a.title}</p>
+                          <p className="text-muted-foreground text-xs line-clamp-2">
+                            {a.detail || a.message}
+                          </p>
                         </div>
-                        <Badge variant={a.severity === "safety" || a.severity === "urgent" ? "destructive" : "secondary"}>
+                        <Badge
+                          variant={
+                            a.severity === "safety" || a.severity === "urgent"
+                              ? "destructive"
+                              : "secondary"
+                          }
+                          className="shrink-0 rounded-full capitalize text-[10px]"
+                        >
                           {a.severity || a.type || "alert"}
                         </Badge>
                       </div>
@@ -399,9 +489,9 @@ export default function IvyWorkspace() {
               </Card>
             </TabsContent>
 
-            <TabsContent value="act" className="space-y-3">
+            <TabsContent value="act" className="space-y-3 mt-3">
               <Card className={ivyShellCard}>
-                <CardHeader className={cn(ivyShellHeader, "py-3")}>
+                <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Act</CardTitle>
                   <CardDescription>
                     LiveFlow cases and executions. Employee low-risk actions run after one confirm; gated actions wait on Decision Centre.
@@ -418,77 +508,8 @@ export default function IvyWorkspace() {
               </Card>
             </TabsContent>
           </Tabs>
-        </div>
-
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">My Work</CardTitle>
-            <CardDescription>Durable IVY jobs (survive refresh)</CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-2">
-            {jobs.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No jobs yet.</p>
-            ) : (
-              jobs.slice(0, 40).map((j: any) => (
-                <div key={j.id} className="rounded border p-2 text-xs space-y-1">
-                  <div className="flex justify-between gap-2">
-                    <span className="font-medium truncate">{j.jobType}</span>
-                    <Badge variant="outline">{j.status}</Badge>
-                  </div>
-                  <p className="text-muted-foreground truncate">{j.title || j.id}</p>
-                  <p className="text-muted-foreground">
-                    Attempts {j.attemptCount ?? 0}
-                    {j.createdByUserId ? ` · owner ${String(j.createdByUserId).slice(0, 8)}…` : ""}
-                    {j.proposalId ? ` · proposal ${String(j.proposalId).slice(0, 8)}…` : ""}
-                  </p>
-                  {j.payloadJson?.dependsOn || j.payloadJson?.dependency ? (
-                    <p className="text-muted-foreground truncate">
-                      Depends · {String(j.payloadJson.dependsOn || j.payloadJson.dependency)}
-                    </p>
-                  ) : null}
-                  {j.errorMessage ? (
-                    <p className="text-destructive truncate" title={j.errorMessage}>
-                      {j.errorMessage}
-                    </p>
-                  ) : null}
-                  {j.resultJson?.message ? (
-                    <p className="text-muted-foreground truncate">Last · {j.resultJson.message}</p>
-                  ) : null}
-                  {j.nextRunAt ? (
-                    <p className="text-muted-foreground">
-                      Next · {new Date(j.nextRunAt).toLocaleString("en-GB")}
-                    </p>
-                  ) : null}
-                  {j.completedAt ? (
-                    <p className="text-muted-foreground">
-                      Done · {new Date(j.completedAt).toLocaleString("en-GB")}
-                    </p>
-                  ) : null}
-                  {["failed", "blocked", "dead_letter"].includes(j.status) ? (
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      className="h-7 text-xs"
-                      disabled={retryMut.isPending}
-                      onClick={() => {
-                        if (
-                          j.status === "dead_letter" &&
-                          !window.confirm("Retry dead-letter job? Confirm it is safe to re-run.")
-                        ) {
-                          return;
-                        }
-                        retryMut.mutate(j.id);
-                      }}
-                    >
-                      Retry{j.status === "dead_letter" ? " (DLQ)" : ""}
-                    </Button>
-                  ) : null}
-                </div>
-              ))
-            )}
-          </CardContent>
-        </Card>
       </div>
+      )}
     </div>
   );
 }

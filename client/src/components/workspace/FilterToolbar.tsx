@@ -15,7 +15,9 @@ export function FilterToolbar({ children, className, end }: FilterToolbarProps) 
   return (
     <div
       className={cn(
-        "flex flex-col gap-2 rounded-lg border border-border/80 bg-card p-3 shadow-sm sm:flex-row sm:flex-wrap sm:items-center",
+        "flex flex-col gap-2 rounded-xl border border-[color:var(--surface-glass-border)] bg-[color:var(--surface-glass)] p-3 shadow-card",
+        "backdrop-blur-[var(--surface-glass-blur)] [-webkit-backdrop-filter:blur(var(--surface-glass-blur))]",
+        "sm:flex-row sm:flex-wrap sm:items-center",
         className,
       )}
     >

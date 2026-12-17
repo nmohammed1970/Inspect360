@@ -21,6 +21,50 @@ export type WindowMatch = {
 
 const MS_DAY = 24 * 60 * 60 * 1000;
 
+export function zonedLocalDateTimeToUtc(
+  local: { year: number; month: number; day: number; hour: number; minute: number },
+  timeZone: string,
+): Date {
+  const desiredAsUtc = Date.UTC(
+    local.year,
+    local.month - 1,
+    local.day,
+    local.hour,
+    local.minute,
+    0,
+  );
+  let candidate = desiredAsUtc;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const parts = new Intl.DateTimeFormat("en-CA", {
+      timeZone,
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "2-digit",
+      minute: "2-digit",
+      hourCycle: "h23",
+    }).formatToParts(new Date(candidate));
+    const value = (type: Intl.DateTimeFormatPartTypes) =>
+      Number(parts.find((part) => part.type === type)?.value);
+    const representedAsUtc = Date.UTC(
+      value("year"),
+      value("month") - 1,
+      value("day"),
+      value("hour"),
+      value("minute"),
+      0,
+    );
+    const correction = desiredAsUtc - representedAsUtc;
+    if (correction === 0) return new Date(candidate);
+    candidate += correction;
+  }
+  const resolved = new Date(candidate);
+  if (Number.isNaN(resolved.getTime())) {
+    throw new Error(`Invalid local date/time for ${timeZone}`);
+  }
+  return resolved;
+}
+
 /** Start of local calendar day in a given IANA timezone (approximation via Intl). */
 export function startOfDayInTz(date: Date, timeZone: string): Date {
   const parts = new Intl.DateTimeFormat("en-CA", {

@@ -129,7 +129,7 @@ const properties = [
   const { isActionPermitted } = await import("./policyService");
   assert.equal(
     isActionPermitted({ permittedActionsJson: ["assign_maintenance"] }, "create_property"),
-    true,
+    false,
   );
 }
 

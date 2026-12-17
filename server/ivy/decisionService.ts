@@ -95,7 +95,7 @@ export async function bulkResolveLowRisk(input: {
   return results;
 }
 
-export async function resolveDecision(input: {
+async function resolveDecisionInternal(input: {
   organizationId: string;
   userId: string;
   decisionId: string;
@@ -165,6 +165,13 @@ export async function resolveDecision(input: {
     if (policy.pauseAutomation) {
       const err: any = new Error("Automation is paused — resume before approving Act");
       err.status = 403;
+      throw err;
+    }
+    if (policy.dryRun) {
+      const err: any = new Error(
+        "Dry-run is enabled — proposals can be reviewed but not executed",
+      );
+      err.status = 409;
       throw err;
     }
   }
@@ -273,4 +280,35 @@ export async function resolveDecision(input: {
   }
 
   return updated;
+}
+
+export async function resolveDecision(input: {
+  organizationId: string;
+  userId: string;
+  decisionId: string;
+  action: "approve" | "reject" | "request_info" | "refer";
+  reason?: string;
+}) {
+  try {
+    return await resolveDecisionInternal(input);
+  } catch (error) {
+    const status = Number((error as { status?: number })?.status || 500);
+    if ([400, 403, 404, 409].includes(status)) {
+      try {
+        await writeIvyAudit({
+          organizationId: input.organizationId,
+          actorType: "user",
+          actorId: input.userId,
+          action: "ivy.decision.denied",
+          entityType: "ivy_decision",
+          entityId: input.decisionId,
+          after: { requestedAction: input.action, status },
+          rationale: error instanceof Error ? error.message : String(error),
+        });
+      } catch (auditError) {
+        console.error("[ivy] failed to persist decision denial audit", auditError);
+      }
+    }
+    throw error;
+  }
 }

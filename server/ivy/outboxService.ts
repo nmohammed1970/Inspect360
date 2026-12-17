@@ -135,6 +135,18 @@ const handlers: Record<string, Handler> = {
       after: event.payloadJson,
     });
   },
+  "inspection.findings.coordinated": async (event) => {
+    await writeIvyAudit({
+      organizationId: event.organizationId,
+      actorType: "system",
+      actorId: null,
+      action: "ivy.outbox.inspection_findings_coordinated",
+      entityType: "ivy_event",
+      entityId: event.id,
+      caseId: event.caseId,
+      after: event.payloadJson,
+    });
+  },
 };
 
 async function markProcessed(id: string) {

@@ -59,7 +59,7 @@ const { ActionDeniedError } = await import("./actions/orgGuard");
 {
   const assistant = { autonomyLevel: "assistant", pauseAutomation: false, maxSpendMinor: 0 };
   assert.equal(actionRequiresApproval(assistant, "spend_commit", 1), true);
-  assert.equal(effectiveAutonomy({ ...assistant, pauseAutomation: true }), "observer");
+  assert.equal(effectiveAutonomy({ ...assistant, pauseAutomation: true }), "assistant");
 
   const employee = { autonomyLevel: "employee", pauseAutomation: false, maxSpendMinor: 0 };
   assert.equal(actionRequiresApproval(employee, "assign_maintenance", 0), false);

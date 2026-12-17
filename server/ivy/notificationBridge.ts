@@ -44,6 +44,8 @@ async function notifyOrgOwners(
       });
       sendNotificationToUser(user.id, {
         id: notification.id,
+        userId: user.id,
+        organizationId,
         type: payload.type,
         title: payload.title,
         message: payload.message,

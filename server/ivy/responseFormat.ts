@@ -7,14 +7,14 @@ import type { IvyOrgContext, IvyOrgSummary } from "./contextLoader";
 export const IVY_RESPONSE_FORMAT_RULES = `Format (terse):
 - Keep answers short. No filler.
 - For ops/data answers use:
-## Summary — 1 short line
+1 short answer line (plain text — do not label it Summary)
 ## Key findings — bullets only (answer-relevant only)
 - Omit Gaps unless something is actually unknown.
 - Never add a Snapshot section (UI handles that).
 - No invented numbers. Prefer counts over prose.`;
 
 export type SnapshotMarkdownOptions = {
-  /** Lead-in under Summary when AI is offline / unavailable */
+  /** Lead-in when AI is offline / unavailable */
   reason?: string;
 };
 
@@ -33,7 +33,6 @@ export function formatIvySnapshotMarkdown(
       : [];
 
   return [
-    "## Summary",
     reason,
     "",
     "## Key findings",
@@ -41,6 +40,7 @@ export function formatIvySnapshotMarkdown(
     `- Blocks: ${s.totalBlocks}`,
     `- Active tenants: ${s.activeTenants}`,
     `- Overdue inspections: ${s.overdueInspections}`,
+    `- Unassigned inspections: ${s.unassignedInspections ?? 0}`,
     `- Expired compliance: ${s.expiredCompliance}`,
     `- Expiring compliance (30d): ${s.expiringCompliance}`,
     `- Urgent maintenance: ${s.urgentMaintenance}`,
@@ -133,6 +133,7 @@ export function buildCompactAskPayload(context: IvyOrgContext, listLimit = 5) {
       "organisation",
     ],
     overdue: slimRows(context.overdueInspectionsList, listLimit),
+    unassignedInspections: slimRows(context.unassignedInspectionsList || [], listLimit),
     expiredCompliance: slimRows(context.expiredComplianceList, listLimit),
     expiringCompliance: slimRows(context.expiringComplianceList, listLimit),
     urgentMaint: slimRows(context.urgentMaintenanceList, listLimit),

@@ -17,17 +17,61 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
 
   const flushList = () => {
     if (!listBuf) return;
+    const findingRows = listBuf.items.map(parseFindingLine);
+    const allFindings = findingRows.every((r) => r.kind === "finding");
+
+    if (!listBuf.ordered && allFindings) {
+      blocks.push(
+        <ul key={`findings-${blocks.length}`} className="my-2 space-y-2 list-none pl-0">
+          {findingRows.map((row, idx) =>
+            row.kind === "finding" ? (
+              <li
+                key={idx}
+                className="rounded-xl border border-border/60 bg-muted/35 px-3 py-2.5 space-y-1"
+              >
+                {row.location ? (
+                  <p className="text-[11px] font-medium text-muted-foreground">{row.location}</p>
+                ) : null}
+                <p className="text-sm font-semibold leading-snug text-foreground">{row.title}</p>
+                <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
+                  {row.status ? (
+                    <span
+                      className={cn(
+                        "inline-flex rounded-md px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide",
+                        statusTone(row.status),
+                      )}
+                    >
+                      {humanizeStatus(row.status)}
+                    </span>
+                  ) : null}
+                  {row.updatedAt ? (
+                    <span className="text-[11px] text-muted-foreground">
+                      Updated {formatAskDate(row.updatedAt)}
+                    </span>
+                  ) : null}
+                </div>
+              </li>
+            ) : null,
+          )}
+        </ul>,
+      );
+      listBuf = null;
+      return;
+    }
+
     const Tag = listBuf.ordered ? "ol" : "ul";
     blocks.push(
       <Tag
         key={`list-${blocks.length}`}
         className={cn(
-          "my-1.5 space-y-1 pl-5",
+          "my-1.5 space-y-1.5 pl-5",
           listBuf.ordered ? "list-decimal" : "list-disc",
         )}
       >
         {listBuf.items.map((item, idx) => (
-          <li key={idx}>{renderInline(item, inverted)}</li>
+          <li key={idx} className="leading-relaxed">
+            {renderInline(item, inverted)}
+          </li>
         ))}
       </Tag>,
     );
@@ -67,13 +111,24 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
       const text = heading[2];
       const headingClass =
         level === 1
-          ? "text-base font-bold mt-1 mb-1"
+          ? "text-[15px] font-semibold mt-1.5 mb-1"
           : level === 2
-            ? "text-sm font-bold mt-1 mb-0.5"
+            ? "text-sm font-semibold mt-1.5 mb-1"
             : "text-sm font-semibold mt-1 mb-0.5";
       blocks.push(
         <p key={`h-${i}`} className={headingClass}>
           {renderInline(text, inverted)}
+        </p>,
+      );
+      i += 1;
+      continue;
+    }
+
+    // Emphasise summary / key-findings lead-ins even without #
+    if (/^(summary|key findings)\b/i.test(trimmed.replace(/[*_]/g, ""))) {
+      blocks.push(
+        <p key={`lead-${i}`} className="text-sm font-semibold text-foreground mt-1 mb-1">
+          {renderInline(trimmed, inverted)}
         </p>,
       );
       i += 1;
@@ -104,8 +159,94 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
   );
 }
 
+type FindingRow =
+  | {
+      kind: "finding";
+      location?: string;
+      title: string;
+      status?: string;
+      updatedAt?: string;
+    }
+  | { kind: "plain"; text: string };
+
+function parseFindingLine(raw: string): FindingRow {
+  const text = String(raw || "").trim();
+  // **Location:** Title (status) (updated at DATE)
+  const withLoc = text.match(
+    /^\*\*(.+?):\*\*\s*(.+?)(?:\s*\(([^)]+)\))?(?:\s*\(updated at\s*([^)]+)\))?$/i,
+  );
+  if (withLoc) {
+    const maybeStatus = withLoc[3];
+    const looksLikeStatus =
+      !!maybeStatus &&
+      !/^updated at/i.test(maybeStatus) &&
+      maybeStatus.length < 40 &&
+      !/\d{4}-\d{2}-\d{2}/.test(maybeStatus);
+    return {
+      kind: "finding",
+      location: withLoc[1].trim(),
+      title: withLoc[2].trim(),
+      status: looksLikeStatus ? maybeStatus : undefined,
+      updatedAt: withLoc[4]?.trim() || (!looksLikeStatus ? maybeStatus : undefined),
+    };
+  }
+
+  // Title (status) (updated at DATE)
+  const plain = text.match(
+    /^(.+?)(?:\s*\(([^)]+)\))?(?:\s*\(updated at\s*([^)]+)\))?$/i,
+  );
+  if (plain && (plain[2] || plain[3]) && plain[1].length < 120) {
+    const status = plain[2];
+    const looksLikeStatus =
+      !!status &&
+      status.length < 40 &&
+      /^(in[_-]?progress|open|delayed|urgent|pending|completed|closed|new|assigned)/i.test(
+        status,
+      );
+    if (looksLikeStatus || plain[3]) {
+      return {
+        kind: "finding",
+        title: plain[1].replace(/\*\*/g, "").trim(),
+        status: looksLikeStatus ? status : undefined,
+        updatedAt: plain[3]?.trim(),
+      };
+    }
+  }
+
+  return { kind: "plain", text };
+}
+
+function humanizeStatus(status: string): string {
+  return status.replace(/[_-]+/g, " ").trim();
+}
+
+function statusTone(status: string): string {
+  const s = status.toLowerCase();
+  if (/(urgent|safety|overdue|delayed|expired|critical)/.test(s)) {
+    return "bg-rose-100 text-rose-700 dark:bg-rose-950/40 dark:text-rose-300";
+  }
+  if (/(progress|pending|assigned|open|new)/.test(s)) {
+    return "bg-amber-100 text-amber-800 dark:bg-amber-950/40 dark:text-amber-200";
+  }
+  if (/(complete|closed|done|resolved)/.test(s)) {
+    return "bg-emerald-100 text-emerald-800 dark:bg-emerald-950/40 dark:text-emerald-300";
+  }
+  return "bg-muted text-muted-foreground";
+}
+
+function formatAskDate(value: string): string {
+  const d = new Date(value);
+  if (!Number.isNaN(d.getTime())) {
+    return d.toLocaleDateString("en-GB", {
+      day: "numeric",
+      month: "short",
+      year: "numeric",
+    });
+  }
+  return value;
+}
+
 function renderInline(text: string, inverted?: boolean): ReactNode[] {
-  // Links, bold, italic, inline code — process left-to-right
   const pattern =
     /(\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*]+)\*|_([^_]+)_)/g;
   const nodes: ReactNode[] = [];

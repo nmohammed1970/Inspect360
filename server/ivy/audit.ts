@@ -14,8 +14,8 @@ export async function writeIvyAudit(input: {
   before?: Record<string, unknown> | null;
   after?: Record<string, unknown> | null;
   rationale?: string | null;
-}) {
-  const [row] = await db
+}, executor: Pick<typeof db, "insert"> = db) {
+  const [row] = await executor
     .insert(ivyAuditEvents)
     .values({
       organizationId: input.organizationId,

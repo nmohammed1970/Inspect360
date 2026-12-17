@@ -25,6 +25,8 @@ export type IvyOrgSummary = {
   draftInspections: number;
   inProgressInspections: number;
   completedInspections: number;
+  /** Open inspections with no inspector assigned (inspectorId empty). */
+  unassignedInspections: number;
   totalComplianceDocuments: number;
   expiredCompliance: number;
   expiringCompliance: number;
@@ -58,6 +60,7 @@ export type IvyOrgContext = {
   summary: IvyOrgSummary;
   sources: IvyEvidenceSource[];
   overdueInspectionsList: Array<Record<string, unknown>>;
+  unassignedInspectionsList: Array<Record<string, unknown>>;
   expiredComplianceList: Array<Record<string, unknown>>;
   expiringComplianceList: Array<Record<string, unknown>>;
   urgentMaintenanceList: Array<Record<string, unknown>>;
@@ -97,6 +100,7 @@ function emptyExtendedLists(): Pick<
   | "delayedMaintenanceList"
   | "awaitingResponseList"
   | "inspectionFindingsList"
+  | "unassignedInspectionsList"
 > {
   return {
     blocksList: [],
@@ -110,6 +114,7 @@ function emptyExtendedLists(): Pick<
     delayedMaintenanceList: [],
     awaitingResponseList: [],
     inspectionFindingsList: [],
+    unassignedInspectionsList: [],
   };
 }
 
@@ -152,11 +157,19 @@ export async function loadIvyOrgContext(
   const sources: IvyEvidenceSource[] = [];
   const gaps: string[] = [];
 
-  const overdueInspections = inspections.filter(
-    (i) => i.status !== "completed" && i.scheduledDate && new Date(i.scheduledDate) < now,
+  // Open = still actionable (exclude terminal completed/reviewed).
+  const openInspections = inspections.filter(
+    (i) => i.status !== "completed" && i.status !== "reviewed",
   );
-  const upcomingInspections = inspections.filter(
-    (i) => i.status !== "completed" && i.scheduledDate && new Date(i.scheduledDate) >= now,
+  const overdueInspections = openInspections.filter(
+    (i) => i.scheduledDate && new Date(i.scheduledDate) < now,
+  );
+  const upcomingInspections = openInspections.filter(
+    (i) => i.scheduledDate && new Date(i.scheduledDate) >= now,
+  );
+  // Unassigned = no inspector on an open inspection (inspectorId is the work assignee).
+  const unassignedInspections = openInspections.filter(
+    (i) => !(i.inspectorId && String(i.inspectorId).trim()),
   );
   const expiredCompliance = complianceDocuments.filter(
     (d) => d.expiryDate && new Date(d.expiryDate) < now,
@@ -176,9 +189,11 @@ export async function loadIvyOrgContext(
       m.status !== "closed" &&
       m.status !== "completed",
   );
-  const unassignedMaintenance = openMaintenance.filter(
-    (m) => !(m as any).assignedToUserId && !(m as any).assigneeId,
-  );
+  const unassignedMaintenance = openMaintenance.filter((m) => {
+    const assignee =
+      (m as any).assignedTo || (m as any).assignedToUserId || (m as any).assigneeId;
+    return !assignee || !String(assignee).trim();
+  });
   const openWorkOrders = workOrders.filter(
     (w) => w.status === "pending" || w.status === "in_progress" || w.status === "open",
   );
@@ -472,6 +487,15 @@ export async function loadIvyOrgContext(
     sources.push(...findingsBundle.sourceRefs);
   }
 
+  for (const i of unassignedInspections.slice(0, 20)) {
+    sources.push({
+      type: "inspection",
+      id: i.id,
+      label: `Unassigned inspection · ${properties.find((p) => p.id === i.propertyId)?.name || "Property"}`,
+      href: `/inspections/${i.id}`,
+      updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
+    });
+  }
   for (const i of overdueInspections.slice(0, 20)) {
     sources.push({
       type: "inspection",
@@ -580,6 +604,7 @@ export async function loadIvyOrgContext(
       draftInspections: inspections.filter((i) => i.status === "draft").length,
       inProgressInspections: inspections.filter((i) => i.status === "in_progress").length,
       completedInspections: inspections.filter((i) => i.status === "completed").length,
+      unassignedInspections: unassignedInspections.length,
       totalComplianceDocuments: complianceDocuments.length,
       expiredCompliance: expiredCompliance.length,
       expiringCompliance: expiringCompliance.length,
@@ -614,7 +639,21 @@ export async function loadIvyOrgContext(
       type: i.type,
       scheduledDate: i.scheduledDate,
       status: i.status,
+      inspectorId: i.inspectorId || null,
+      tenantId: i.tenantId || null,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate),
+      href: `/inspections/${i.id}`,
+    })),
+    unassignedInspectionsList: unassignedInspections.slice(0, 15).map((i) => ({
+      id: i.id,
+      propertyId: i.propertyId,
+      property: propName(i.propertyId),
+      type: i.type,
+      scheduledDate: i.scheduledDate,
+      status: i.status,
+      inspectorId: i.inspectorId || null,
+      tenantId: i.tenantId || null,
+      updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
       href: `/inspections/${i.id}`,
     })),
     expiredComplianceList: expiredCompliance.slice(0, 15).map((d) => ({

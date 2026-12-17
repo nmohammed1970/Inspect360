@@ -73,7 +73,7 @@ const { routeCuePayload, routeInstruction } = await import("./intentRouter");
   const assistant = { autonomyLevel: "assistant", pauseAutomation: false, maxSpendMinor: 0 };
   assert.equal(actionRequiresApproval(assistant, "assign_maintenance", 0), true);
 
-  assert.equal(effectiveAutonomy({ autonomyLevel: "employee", pauseAutomation: true }), "observer");
+  assert.equal(effectiveAutonomy({ autonomyLevel: "employee", pauseAutomation: true }), "assistant");
   assert.equal(
     isActionPermitted({ permittedActionsJson: ["assign_maintenance"] }, "update_maintenance_status"),
     false,

@@ -118,16 +118,23 @@ export function IvyCueStrip({
           <Button
             key={cue.id}
             type="button"
-            size={compact ? "sm" : "sm"}
+            size="sm"
             variant="outline"
-            className="h-8 text-xs"
+            className={cn(
+              "h-8 rounded-full text-xs font-medium shadow-sm transition-colors",
+              "border-primary/35 bg-primary/12 text-primary",
+              "hover:bg-primary/20 hover:border-primary/50 hover:text-primary",
+            )}
             disabled={cueMut.isPending}
             onClick={() => cueMut.mutate(cue)}
           >
             {cueMut.isPending ? <Loader2 className="h-3 w-3 animate-spin mr-1" /> : null}
             {cue.label}
             {cue.risk !== "low" ? (
-              <Badge variant="secondary" className="ml-1 text-[10px] px-1">
+              <Badge
+                variant="secondary"
+                className="ml-1 rounded-full border-0 bg-primary/20 px-1.5 text-[10px] text-primary"
+              >
                 {cue.risk}
               </Badge>
             ) : null}

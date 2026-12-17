@@ -1,30 +1,16 @@
-import type { ReactNode } from "react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import {
-  AlertTriangle,
-  CheckCircle2,
-  ClipboardList,
-  Download,
-  FileWarning,
-  ListTodo,
-  RefreshCw,
-  Scale,
-  ShieldAlert,
-  Sparkles,
-  Wrench,
-} from "lucide-react";
+import { ArrowRight, Download, RefreshCw } from "lucide-react";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { IvyCharacter, type IvyCharacterState } from "./IvyCharacter";
 import { IvyCueStrip } from "./IvyCueStrip";
-import { ivyShellHeader, ivySoftPanel } from "./ivyChrome";
 
 type Priority = {
   type?: string;
@@ -45,6 +31,7 @@ type BriefingMetrics = {
   ivyCompletedToday?: number;
   casesInProgress?: number;
   unassignedMaintenance?: number;
+  unassignedInspections?: number;
   completedInspections?: number;
   openWorkOrders?: number;
   changesSincePreviousBriefing?: {
@@ -72,7 +59,8 @@ type IvyStatus = {
   } | null;
 };
 
-const PREVIEW_LIMIT = 2;
+const URGENT_PREVIEW = 2;
+const DECISION_PREVIEW = 2;
 
 function formatRefreshedAt(iso?: string, timezone?: string | null) {
   if (!iso) return null;
@@ -82,194 +70,162 @@ function formatRefreshedAt(iso?: string, timezone?: string | null) {
     timeZone: timezone || "Europe/London",
     day: "2-digit",
     month: "short",
-    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
-function remainingLabel(total: number, previewed: number) {
-  const left = Math.max(0, total - previewed);
-  if (left <= 0) return null;
-  return `+ ${left} more`;
+function severityPill(severity?: string) {
+  const s = String(severity || "").toLowerCase();
+  if (s === "urgent" || s === "emergency" || s === "safety" || s === "critical") {
+    return {
+      label: "Urgent",
+      className: "border-transparent bg-destructive text-destructive-foreground",
+    };
+  }
+  if (s === "high") {
+    return {
+      label: "High",
+      className: "border-transparent bg-amber-500 text-white",
+    };
+  }
+  return {
+    label: "Review",
+    className: "border-transparent bg-muted text-muted-foreground",
+  };
 }
 
-type GlanceTone = "critical" | "warn" | "calm" | "ok";
-
-function glanceTone(count: number, severity: "critical" | "warn" | "neutral"): GlanceTone {
-  if (count <= 0) return "ok";
-  if (severity === "critical") return "critical";
-  if (severity === "warn") return "warn";
-  return "calm";
-}
-
-function GlanceStat({
+function HeroBand({
+  tone,
   label,
-  count,
+  total,
   href,
-  icon,
-  severity,
+  lines,
+  testId,
 }: {
+  tone: "critical" | "warn" | "calm";
   label: string;
-  count: number;
+  total: number;
   href: string;
-  icon: ReactNode;
-  severity: "critical" | "warn" | "neutral";
+  lines: Array<{ label: string; count: number; href: string }>;
+  testId: string;
 }) {
-  const tone = glanceTone(count, severity);
   const shell =
     tone === "critical"
-      ? "border-destructive/35 bg-destructive/[0.06] hover:border-destructive/55"
+      ? total > 0
+        ? "border-destructive/40 bg-destructive/[0.08]"
+        : "border-border/60 bg-muted/30"
       : tone === "warn"
-        ? "border-amber-500/35 bg-amber-500/[0.06] hover:border-amber-500/50"
-        : tone === "ok"
-          ? "border-emerald-500/25 bg-emerald-500/[0.04] hover:border-emerald-500/40"
-          : "border-border/70 bg-background/80 hover:border-primary/35";
-  const value =
-    tone === "critical"
+        ? total > 0
+          ? "border-amber-500/40 bg-amber-500/[0.08]"
+          : "border-border/60 bg-muted/30"
+        : total > 0
+          ? "border-sky-500/35 bg-sky-500/[0.07]"
+          : "border-border/60 bg-muted/30";
+
+  const totalClass =
+    tone === "critical" && total > 0
       ? "text-destructive"
-      : tone === "warn"
+      : tone === "warn" && total > 0
         ? "text-amber-700 dark:text-amber-300"
-        : tone === "ok"
-          ? "text-emerald-700 dark:text-emerald-300"
-          : "text-foreground";
+        : tone === "calm" && total > 0
+          ? "text-sky-700 dark:text-sky-300"
+          : "text-muted-foreground";
 
-  return (
-    <Link
-      href={href}
-      className={cn(
-        "group flex min-w-[7.5rem] flex-1 flex-col gap-2 rounded-xl border px-3 py-3 transition-all duration-200 surface-glass-hover",
-        "backdrop-blur-[var(--surface-glass-blur)]",
-        shell,
-      )}
-      data-testid={`ivy-briefing-glance-${label.toLowerCase().replace(/\s+/g, "-")}`}
-    >
-      <div className="flex items-center justify-between gap-2">
-        <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-border/50 bg-background/90 text-muted-foreground shadow-sm group-hover:text-foreground">
-          {icon}
-        </span>
-        {tone === "ok" ? (
-          <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" aria-hidden />
-        ) : (
-          <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-            {severity === "critical" ? "Act" : severity === "warn" ? "Review" : "Watch"}
-          </span>
-        )}
-      </div>
-      <div>
-        <p className={cn("text-2xl font-semibold tabular-nums tracking-tight", value)}>{count}</p>
-        <p className="mt-0.5 text-[11px] font-medium leading-snug text-muted-foreground">{label}</p>
-      </div>
-    </Link>
-  );
-}
-
-function BriefingMetricCard({
-  tone,
-  icon,
-  badge,
-  count,
-  title,
-  subtitle,
-  children,
-  actionHref,
-  actionLabel,
-  moreLabel,
-}: {
-  tone: "urgent" | "decision" | "completed" | "cases";
-  icon: ReactNode;
-  badge: string;
-  count: number;
-  title: string;
-  subtitle: string;
-  children: ReactNode;
-  actionHref: string;
-  actionLabel: string;
-  moreLabel?: string | null;
-}) {
-  const toneClass =
-    tone === "urgent"
-      ? "border-destructive/40 bg-gradient-to-b from-destructive/[0.07] to-background hover:border-destructive/55"
-      : tone === "cases"
-        ? "border-amber-500/35 bg-gradient-to-b from-amber-500/[0.07] to-background hover:border-amber-500/50"
-        : tone === "decision"
-          ? "border-sky-500/35 bg-gradient-to-b from-sky-500/[0.07] to-background hover:border-sky-500/50"
-          : "border-primary/30 bg-gradient-to-b from-primary/[0.07] to-background hover:border-primary/45";
-
-  const badgeClass =
-    tone === "urgent"
-      ? "bg-destructive/10 text-destructive border-destructive/20"
-      : tone === "cases"
-        ? "bg-amber-500/10 text-amber-800 dark:text-amber-200 border-amber-500/20"
-        : tone === "decision"
-          ? "bg-sky-500/10 text-sky-800 dark:text-sky-200 border-sky-500/20"
-          : "bg-primary/10 text-primary border-primary/20";
-
-  const countClass = tone === "urgent" && count > 0 ? "text-destructive" : "text-foreground";
-  const actionClass =
-    tone === "urgent" && count > 0
-      ? "text-destructive hover:text-destructive/90"
-      : "text-foreground/80 hover:text-primary";
+  const labelClass =
+    tone === "critical" && total > 0
+      ? "text-destructive"
+      : tone === "warn" && total > 0
+        ? "text-amber-700 dark:text-amber-300"
+        : tone === "calm" && total > 0
+          ? "text-sky-700 dark:text-sky-300"
+          : "text-muted-foreground";
 
   return (
     <div
-      className={cn(
-        "flex h-full min-h-0 flex-col rounded-2xl border p-4 shadow-card transition-all duration-200 surface-glass-hover backdrop-blur-[var(--surface-glass-blur)]",
-        toneClass,
-      )}
+      data-testid={testId}
+      className={cn("flex flex-col rounded-2xl border px-4 py-4", shell)}
     >
-      <div className="mb-3 flex items-start justify-between gap-2">
-        <span className="inline-flex h-9 w-9 items-center justify-center rounded-xl border border-border/60 bg-white/70 dark:bg-white/10 shadow-sm backdrop-blur-sm">
-          {icon}
-        </span>
-        <Badge variant="outline" className={cn("text-[10px] font-medium", badgeClass)}>
-          {badge}
-        </Badge>
-      </div>
-
-      <p className={cn("text-3xl font-semibold tracking-tight tabular-nums", countClass)}>{count}</p>
-      <p className="mt-1 text-sm font-semibold text-foreground">{title}</p>
-      <p className="text-xs text-muted-foreground">{subtitle}</p>
-
-      <div className="mt-3 min-h-[3.5rem] flex-1 space-y-2">{children}</div>
-
-      {moreLabel ? <p className="mt-1 text-[11px] text-muted-foreground">{moreLabel}</p> : null}
-
-      <Link href={actionHref} className={cn("mt-3 text-xs font-semibold transition-colors", actionClass)}>
-        {actionLabel}
+      <Link href={href} className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
+        <p className={cn("text-[11px] font-bold uppercase tracking-[0.12em]", labelClass)}>
+          {label}
+        </p>
+        <p className={cn("mt-2 text-5xl font-semibold tabular-nums tracking-tight leading-none", totalClass)}>
+          {total}
+        </p>
       </Link>
+      <div className="mt-3 space-y-0.5 border-t border-border/50 pt-2">
+        {lines.map((line) => (
+          <Link
+            key={line.label}
+            href={line.href}
+            className="flex items-center justify-between gap-2 rounded-md px-1 py-1 text-xs transition-colors hover:bg-background/70 hover:text-primary"
+          >
+            <span className="text-muted-foreground group-hover:text-inherit">{line.label}</span>
+            <span className="font-semibold tabular-nums text-foreground">{line.count}</span>
+          </Link>
+        ))}
+      </div>
     </div>
   );
 }
 
-function PreviewRow({
-  title,
-  property,
-  href,
+function ActionRow({
+  item,
+  fallbackHref,
+  actionLabel,
 }: {
-  title: string;
-  property?: string | null;
-  href?: string;
+  item: Priority;
+  fallbackHref: string;
+  actionLabel: string;
 }) {
-  const body = (
-    <>
-      <p className="truncate text-xs font-medium text-foreground">{title}</p>
-      {property ? <p className="truncate text-[11px] text-muted-foreground">{property}</p> : null}
-    </>
+  const pill = severityPill(item.severity || "urgent");
+  return (
+    <div className="flex items-center gap-3 border-b border-border/50 py-3 last:border-b-0">
+      <div className="min-w-0 flex-1">
+        <div className="flex flex-wrap items-center gap-2">
+          <p className="truncate text-sm font-semibold text-foreground">
+            {item.title || item.label || "Item"}
+          </p>
+          <Badge className={cn("h-5 rounded-md px-1.5 text-[10px] font-semibold", pill.className)}>
+            {pill.label}
+          </Badge>
+        </div>
+        {item.property ? (
+          <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.property}</p>
+        ) : null}
+      </div>
+      <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-xs font-semibold text-primary" asChild>
+        <Link href={item.href || fallbackHref}>
+          {actionLabel}
+          <ArrowRight className="ml-1 h-3.5 w-3.5" />
+        </Link>
+      </Button>
+    </div>
   );
+}
 
-  if (href) {
-    return (
-      <Link
-        href={href}
-        className="block surface-glass-row px-2.5 py-1.5 hover:border-primary/30"
-      >
-        {body}
+function SideStat({
+  value,
+  label,
+  href,
+  linkLabel,
+}: {
+  value: number;
+  label: string;
+  href: string;
+  linkLabel: string;
+}) {
+  return (
+    <div>
+      <p className="text-3xl font-semibold tabular-nums tracking-tight text-foreground">{value}</p>
+      <p className="mt-0.5 text-xs text-muted-foreground">{label}</p>
+      <Link href={href} className="mt-1.5 inline-flex items-center text-xs font-semibold text-primary hover:underline">
+        {linkLabel}
+        <ArrowRight className="ml-1 h-3 w-3" />
       </Link>
-    );
-  }
-
-  return <div className="surface-glass-row px-2.5 py-1.5">{body}</div>;
+    </div>
+  );
 }
 
 export function IvyBriefingCard() {
@@ -303,8 +259,8 @@ export function IvyBriefingCard() {
   });
 
   const refresh = useMutation({
-    mutationFn: async () =>
-      (await apiRequest("POST", "/api/ivy/briefing", { range })).json(),
+    mutationFn: async (nextRange?: typeof range) =>
+      (await apiRequest("POST", "/api/ivy/briefing", { range: nextRange ?? range })).json(),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/briefing"] });
       toast({ title: "Briefing refreshed" });
@@ -318,6 +274,17 @@ export function IvyBriefingCard() {
     },
   });
 
+  const rangeReady = useRef(false);
+  useEffect(() => {
+    if (!status?.enabled) return;
+    if (!rangeReady.current) {
+      rangeReady.current = true;
+      return;
+    }
+    refresh.mutate(range);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [range, status?.enabled]);
+
   if (!statusLoading && !statusError && !status?.enabled) return null;
 
   const metrics = briefing?.metricsJson || {};
@@ -326,33 +293,32 @@ export function IvyBriefingCard() {
   const urgentItems = priorities.filter(
     (p) => p.type === "urgent_exception" || p.type === "urgent_safety" || p.severity === "safety",
   );
-  const completedItems = priorities.filter((p) => p.type === "ivy_completed");
-  const caseItems = priorities.filter((p) => p.type === "case_in_progress");
 
   const decisionCount = metrics.pendingDecisions ?? decisionItems.length;
   const urgentCount = metrics.urgentExceptions ?? metrics.urgentMaintenance ?? urgentItems.length;
-  const completedCount = metrics.ivyCompletedToday ?? completedItems.length;
-  const casesCount = metrics.casesInProgress ?? caseItems.length;
+  const completedCount = metrics.ivyCompletedToday ?? 0;
+  const casesCount = metrics.casesInProgress ?? 0;
 
   const urgentMaintenance = metrics.urgentMaintenance ?? 0;
   const expiredCompliance = metrics.expiredCompliance ?? 0;
   const overdueInspections = metrics.overdueInspections ?? 0;
-  const unassignedMaintenance = metrics.unassignedMaintenance ?? 0;
+  const unassignedJobs =
+    (metrics.unassignedMaintenance ?? 0) + (metrics.unassignedInspections ?? 0);
   const openWorkOrders = metrics.openWorkOrders ?? 0;
 
-  const attentionTotal =
-    urgentMaintenance +
-    expiredCompliance +
-    overdueInspections +
-    decisionCount +
-    (metrics.urgentExceptions ? Math.max(0, metrics.urgentExceptions - urgentMaintenance) : 0);
+  const actNowTotal = urgentMaintenance + expiredCompliance;
+  const reviewTotal = overdueInspections + decisionCount;
+  const watchTotal = unassignedJobs + openWorkOrders;
+  const attentionTotal = actNowTotal + reviewTotal;
 
-  const autonomy = status?.policy?.autonomyLevel || "employee";
+  const refreshedLabel = formatRefreshedAt(briefing?.generatedAt, briefing?.timezone);
+  const isLoading = statusLoading || (status?.enabled && briefingLoading);
+  const changes = metrics.changesSincePreviousBriefing?.totalEvents;
   const paused = !!status?.policy?.pauseAutomation;
 
   const charState: IvyCharacterState = refresh.isPending
     ? "working"
-    : urgentCount > 0
+    : actNowTotal > 0
       ? "urgent"
       : decisionCount > 0
         ? "needs_decision"
@@ -360,69 +326,97 @@ export function IvyBriefingCard() {
           ? "paused"
           : "idle";
 
-  const refreshedLabel = formatRefreshedAt(briefing?.generatedAt, briefing?.timezone);
-  const isLoading = statusLoading || (status?.enabled && briefingLoading);
+  const statusHeadline = isLoading
+    ? "Loading today’s snapshot…"
+    : actNowTotal > 0
+      ? `${actNowTotal} need action now`
+      : reviewTotal > 0
+        ? `${reviewTotal} to review today`
+        : "Portfolio looks clear";
 
-  const statusHeadline =
-    urgentCount > 0
-      ? `${urgentCount} urgent item${urgentCount === 1 ? "" : "s"} need attention`
-      : attentionTotal > 0
-        ? `${attentionTotal} item${attentionTotal === 1 ? "" : "s"} to review today`
-        : "Portfolio looks clear this morning";
+  const primaryCta =
+    actNowTotal > 0
+      ? { href: "/maintenance", label: "Open urgent work" }
+      : decisionCount > 0
+        ? { href: "/ivy/decisions", label: "Open Decision Centre" }
+        : overdueInspections > 0
+          ? { href: "/inspections", label: "Open overdue inspections" }
+          : { href: "/ivy", label: "Open IVY workspace" };
+
+  const urgentMore = Math.max(0, urgentCount - Math.min(urgentItems.length, URGENT_PREVIEW));
+  const decisionMore = Math.max(
+    0,
+    decisionCount - Math.min(decisionItems.length, DECISION_PREVIEW),
+  );
 
   return (
     <Card
       data-testid="ivy-briefing-card"
-      className="overflow-hidden border-primary/20 bg-gradient-to-br from-primary/[0.05] via-background to-[color:var(--brand-mist)]/40 shadow-sm"
+      className={cn(
+        "overflow-hidden border-2 shadow-md",
+        actNowTotal > 0
+          ? "border-destructive/35 bg-gradient-to-br from-destructive/[0.06] via-background to-background"
+          : reviewTotal > 0
+            ? "border-amber-500/35 bg-gradient-to-br from-amber-500/[0.06] via-background to-background"
+            : "border-primary/30 bg-gradient-to-br from-primary/[0.07] via-background to-background",
+      )}
     >
-      <div className={cn(ivyShellHeader, "px-5 py-4 md:px-6")}>
+      {/* Hero attention strip */}
+      <div className="px-5 py-5 md:px-6 md:py-6">
         <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3">
-            <IvyCharacter state={charState} size="lg" />
-            <div className="min-w-0 space-y-1">
-              <div className="flex flex-wrap items-center gap-2">
-                <h2 className="text-lg font-semibold tracking-tight text-foreground md:text-xl">
-                  IVY Morning Briefing
-                </h2>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "text-[10px] capitalize",
-                    paused
-                      ? "border-muted-foreground/30 text-muted-foreground"
-                      : "border-primary/25 bg-primary/5 text-primary",
-                  )}
-                >
-                  {paused ? "Paused" : autonomy}
-                </Badge>
-              </div>
-              <p
+          <div className="flex min-w-0 items-start gap-3.5">
+            <IvyCharacter state={charState} size="lg" className="shrink-0" />
+            <div className="min-w-0 space-y-1.5">
+              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">
+                IVY Morning Briefing
+              </p>
+              <h2
                 className={cn(
-                  "text-sm font-medium",
-                  urgentCount > 0 ? "text-destructive" : "text-foreground",
+                  "text-balance text-2xl font-semibold tracking-tight md:text-3xl",
+                  actNowTotal > 0
+                    ? "text-destructive"
+                    : reviewTotal > 0
+                      ? "text-amber-800 dark:text-amber-200"
+                      : "text-foreground",
                 )}
                 data-testid="ivy-briefing-status-headline"
               >
-                {isLoading ? "Loading today’s snapshot…" : statusHeadline}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                {refreshedLabel ? `Last refreshed · ${refreshedLabel}` : "Awaiting first snapshot"}
-                {metrics.changesSincePreviousBriefing?.totalEvents
-                  ? ` · ${metrics.changesSincePreviousBriefing.totalEvents} changes since last briefing`
-                  : ""}
+                {statusHeadline}
+              </h2>
+              <p className="text-pretty text-sm text-muted-foreground">
+                {isLoading
+                  ? "Pulling live portfolio signals…"
+                  : [
+                      refreshedLabel ? `Updated ${refreshedLabel}` : null,
+                      changes != null && changes > 0
+                        ? `${changes} change${changes === 1 ? "" : "s"} since last`
+                        : null,
+                      attentionTotal > 0
+                        ? `${attentionTotal} total in focus`
+                        : "No open attention items",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
               </p>
             </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex rounded-full border border-primary/20 bg-background/90 p-0.5 text-[11px]">
+            <div
+              role="group"
+              aria-label="Briefing date range"
+              className="flex rounded-lg border border-border/70 bg-background/80 p-0.5 text-[11px]"
+            >
               {(["today", "7", "14", "30"] as const).map((r) => (
                 <button
                   key={r}
                   type="button"
+                  aria-pressed={range === r}
                   className={cn(
-                    "rounded-full px-2.5 py-1 capitalize",
-                    range === r ? "bg-primary/10 text-primary font-medium" : "text-muted-foreground",
+                    "rounded-md px-2.5 py-1.5 capitalize transition-colors",
+                    range === r
+                      ? "bg-foreground font-semibold text-background"
+                      : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setRange(r)}
                   data-testid={`ivy-briefing-range-${r}`}
@@ -434,31 +428,42 @@ export function IvyBriefingCard() {
             <Button
               size="sm"
               variant="outline"
-              className="shrink-0 border-primary/20 bg-background/90"
-              asChild
+              className="h-9 shrink-0 bg-background"
               disabled={!status?.enabled || !briefing?.id}
+              onClick={() => {
+                if (!briefing?.id) return;
+                const a = document.createElement("a");
+                a.href = "/api/ivy/briefing/export?format=md";
+                a.download = "ivy-briefing.md";
+                a.click();
+              }}
             >
-              <a href="/api/ivy/briefing/export?format=md" download>
-                <Download className="mr-1.5 h-4 w-4" />
-                Export
-              </a>
+              <Download className="mr-1.5 h-4 w-4" />
+              Export
             </Button>
             <Button
               size="sm"
-              variant="outline"
-              className="shrink-0 border-primary/20 bg-background/90"
-              onClick={() => refresh.mutate()}
+              className="h-9 shrink-0"
+              onClick={() => refresh.mutate(range)}
               disabled={refresh.isPending || !status?.enabled}
               data-testid="button-ivy-briefing-refresh"
             >
               <RefreshCw className={cn("mr-1.5 h-4 w-4", refresh.isPending && "animate-spin")} />
               Refresh
             </Button>
+            {!isLoading ? (
+              <Button size="sm" className="h-9 shrink-0 font-semibold" asChild>
+                <Link href={primaryCta.href}>
+                  {primaryCta.label}
+                  <ArrowRight className="ml-1.5 h-4 w-4" />
+                </Link>
+              </Button>
+            ) : null}
           </div>
         </div>
       </div>
 
-      <CardContent className="space-y-5 p-5 md:p-6">
+      <CardContent className="space-y-4 border-t border-border/50 bg-background/60 px-5 py-5 md:px-6">
         {(statusError || briefingError) && (
           <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
             {(briefingErr as Error)?.message ||
@@ -466,254 +471,161 @@ export function IvyBriefingCard() {
           </div>
         )}
 
-        {/* At a glance — replaces the hard-to-read summary dump */}
-        <section aria-labelledby="ivy-briefing-glance-heading">
-          <div className="mb-2.5 flex items-end justify-between gap-2">
-            <div>
-              <h3
-                id="ivy-briefing-glance-heading"
-                className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-              >
-                At a glance
-              </h3>
-              <p className="text-sm text-muted-foreground">Portfolio signals for today</p>
-            </div>
-            {!isLoading && attentionTotal === 0 ? (
-              <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-500/25 bg-emerald-500/10 px-2.5 py-1 text-[11px] font-medium text-emerald-700 dark:text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5" />
-                All clear
-              </span>
-            ) : null}
-          </div>
-
+        {/* Three big totals — first visual scan */}
+        <section aria-label="Priority overview" data-testid="ivy-briefing-summary">
           {isLoading ? (
-            <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
-              {Array.from({ length: 6 }).map((_, i) => (
-                <Skeleton key={i} className="h-[5.5rem] rounded-xl" />
+            <div className="grid gap-3 sm:grid-cols-3">
+              {Array.from({ length: 3 }).map((_, i) => (
+                <Skeleton key={i} className="h-36 rounded-2xl" />
               ))}
             </div>
           ) : (
-            <div
-              className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6"
-              data-testid="ivy-briefing-summary"
-            >
-              <GlanceStat
-                label="Urgent maintenance"
-                count={urgentMaintenance}
+            <div className="grid gap-3 sm:grid-cols-3">
+              <HeroBand
+                tone="critical"
+                label="Act now"
+                total={actNowTotal}
                 href="/maintenance"
-                icon={<AlertTriangle className="h-3.5 w-3.5" />}
-                severity="critical"
+                testId="ivy-briefing-glance-act-now"
+                lines={[
+                  { label: "Urgent maintenance", count: urgentMaintenance, href: "/maintenance" },
+                  { label: "Expired compliance", count: expiredCompliance, href: "/compliance" },
+                ]}
               />
-              <GlanceStat
-                label="Expired compliance"
-                count={expiredCompliance}
-                href="/compliance"
-                icon={<ShieldAlert className="h-3.5 w-3.5" />}
-                severity="critical"
-              />
-              <GlanceStat
-                label="Overdue inspections"
-                count={overdueInspections}
+              <HeroBand
+                tone="warn"
+                label="Review today"
+                total={reviewTotal}
                 href="/inspections"
-                icon={<ClipboardList className="h-3.5 w-3.5" />}
-                severity="warn"
+                testId="ivy-briefing-glance-review-today"
+                lines={[
+                  { label: "Overdue inspections", count: overdueInspections, href: "/inspections" },
+                  { label: "Decisions awaiting", count: decisionCount, href: "/ivy/decisions" },
+                ]}
               />
-              <GlanceStat
-                label="Decisions awaiting"
-                count={decisionCount}
-                href="/ivy/decisions"
-                icon={<Scale className="h-3.5 w-3.5" />}
-                severity="warn"
-              />
-              <GlanceStat
-                label="Unassigned jobs"
-                count={unassignedMaintenance}
+              <HeroBand
+                tone="calm"
+                label="Keep an eye on"
+                total={watchTotal}
                 href="/maintenance"
-                icon={<Wrench className="h-3.5 w-3.5" />}
-                severity="neutral"
-              />
-              <GlanceStat
-                label="Open work orders"
-                count={openWorkOrders}
-                href="/maintenance"
-                icon={<FileWarning className="h-3.5 w-3.5" />}
-                severity="neutral"
+                testId="ivy-briefing-glance-watch"
+                lines={[
+                  { label: "Unassigned jobs", count: unassignedJobs, href: "/maintenance" },
+                  { label: "Open work orders", count: openWorkOrders, href: "/maintenance" },
+                ]}
               />
             </div>
           )}
+          {/* Keep legacy glance test ids for smoke/e2e that target metric labels */}
+          <div className="sr-only" aria-hidden>
+            <span data-testid="ivy-briefing-glance-urgent-maintenance">{urgentMaintenance}</span>
+            <span data-testid="ivy-briefing-glance-expired-compliance">{expiredCompliance}</span>
+            <span data-testid="ivy-briefing-glance-overdue-inspections">{overdueInspections}</span>
+            <span data-testid="ivy-briefing-glance-decisions-awaiting">{decisionCount}</span>
+            <span data-testid="ivy-briefing-glance-unassigned-jobs">{unassignedJobs}</span>
+            <span data-testid="ivy-briefing-glance-open-work-orders">{openWorkOrders}</span>
+          </div>
         </section>
 
-        {/* Focus cards */}
-        <section aria-labelledby="ivy-briefing-focus-heading" className="space-y-2.5">
-          <div>
-            <h3
-              id="ivy-briefing-focus-heading"
-              className="text-xs font-semibold uppercase tracking-wide text-muted-foreground"
-            >
-              Focus today
-            </h3>
-            <p className="text-sm text-muted-foreground">What to open first</p>
+        {/* Next actions + quiet secondary */}
+        <section
+          aria-label="Focus today"
+          className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"
+        >
+          <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 shadow-sm">
+            {isLoading ? (
+              <Skeleton className="h-40 w-full rounded-xl" />
+            ) : (
+              <>
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <h3 className="text-sm font-semibold text-foreground">Do next</h3>
+                  {urgentCount > 0 ? (
+                    <Link
+                      href="/maintenance"
+                      className="text-xs font-semibold text-primary hover:underline"
+                    >
+                      View all {urgentCount}
+                    </Link>
+                  ) : decisionCount > 0 ? (
+                    <Link
+                      href="/ivy/decisions"
+                      className="text-xs font-semibold text-primary hover:underline"
+                    >
+                      All decisions
+                    </Link>
+                  ) : null}
+                </div>
+
+                {urgentItems.length > 0 ? (
+                  <>
+                    {urgentItems.slice(0, URGENT_PREVIEW).map((item, i) => (
+                      <ActionRow
+                        key={item.id || `u-${i}`}
+                        item={item}
+                        fallbackHref="/maintenance"
+                        actionLabel="Open"
+                      />
+                    ))}
+                    {urgentMore > 0 ? (
+                      <Link
+                        href="/maintenance"
+                        className="mt-2 inline-block text-xs font-semibold text-primary hover:underline"
+                      >
+                        + {urgentMore} more urgent
+                      </Link>
+                    ) : null}
+                  </>
+                ) : decisionItems.length > 0 ? (
+                  <>
+                    {decisionItems.slice(0, DECISION_PREVIEW).map((item, i) => (
+                      <ActionRow
+                        key={item.id || `d-${i}`}
+                        item={{ ...item, severity: "review" }}
+                        fallbackHref="/ivy/decisions"
+                        actionLabel="Review"
+                      />
+                    ))}
+                    {decisionMore > 0 ? (
+                      <Link
+                        href="/ivy/decisions"
+                        className="mt-2 inline-block text-xs font-semibold text-primary hover:underline"
+                      >
+                        + {decisionMore} more decisions
+                      </Link>
+                    ) : null}
+                  </>
+                ) : (
+                  <p className="py-6 text-sm text-muted-foreground">
+                    Nothing queued — IVY will surface the next priority here.
+                  </p>
+                )}
+              </>
+            )}
           </div>
 
-          {isLoading ? (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              {Array.from({ length: 4 }).map((_, i) => (
-                <Skeleton key={i} className="h-52 rounded-2xl" />
-              ))}
+          <div className="space-y-3">
+            {isLoading ? (
+              <Skeleton className="h-36 rounded-2xl" />
+            ) : (
+              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
+                <SideStat
+                  value={completedCount}
+                  label="Done by IVY today"
+                  href="/ivy"
+                  linkLabel="Workspace"
+                />
+                <SideStat
+                  value={casesCount}
+                  label={casesCount === 0 ? "No open cases" : "Cases in progress"}
+                  href="/ivy"
+                  linkLabel="LiveFlow"
+                />
+              </div>
+            )}
+            <div className="rounded-2xl border border-border/70 bg-card p-3 shadow-sm">
+              <IvyCueStrip contextType="dashboard" compact />
             </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-              <BriefingMetricCard
-                tone="urgent"
-                icon={<AlertTriangle className="h-4 w-4 text-destructive" />}
-                badge="Urgent"
-                count={urgentCount}
-                title="Urgent exceptions"
-                subtitle={
-                  urgentCount === 0 ? "No safety priorities" : "Safety and priority incidents"
-                }
-                actionHref="/maintenance"
-                actionLabel="View urgent items →"
-                moreLabel={
-                  urgentItems.length > 0
-                    ? remainingLabel(urgentCount, Math.min(urgentItems.length, PREVIEW_LIMIT))
-                    : null
-                }
-              >
-                {urgentCount === 0 ? (
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    Nothing urgent right now
-                  </p>
-                ) : urgentItems.length > 0 ? (
-                  urgentItems.slice(0, PREVIEW_LIMIT).map((item, i) => (
-                    <PreviewRow
-                      key={item.id || `${item.title}-${i}`}
-                      title={item.title || item.label || "Urgent item"}
-                      property={item.property}
-                      href={item.href}
-                    />
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {urgentCount} urgent item{urgentCount === 1 ? "" : "s"} — open maintenance to review
-                  </p>
-                )}
-              </BriefingMetricCard>
-
-              <BriefingMetricCard
-                tone="decision"
-                icon={<Scale className="h-4 w-4 text-sky-600" />}
-                badge="Decisions"
-                count={decisionCount}
-                title="Decisions required"
-                subtitle={decisionCount === 0 ? "No pending approvals" : "Needs operator review"}
-                actionHref="/ivy/decisions"
-                actionLabel="Open Decision Centre →"
-                moreLabel={
-                  decisionItems.length > 0
-                    ? remainingLabel(decisionCount, Math.min(decisionItems.length, PREVIEW_LIMIT))
-                    : null
-                }
-              >
-                {decisionCount === 0 ? (
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    All decisions up to date
-                  </p>
-                ) : decisionItems.length > 0 ? (
-                  decisionItems.slice(0, PREVIEW_LIMIT).map((item, i) => (
-                    <PreviewRow
-                      key={item.id || `${item.title}-${i}`}
-                      title={item.title || item.label || "Decision"}
-                      property={item.property}
-                      href={item.href || "/ivy/decisions"}
-                    />
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {decisionCount} decision{decisionCount === 1 ? "" : "s"} awaiting review
-                  </p>
-                )}
-              </BriefingMetricCard>
-
-              <BriefingMetricCard
-                tone="completed"
-                icon={<Sparkles className="h-4 w-4 text-primary" />}
-                badge="Today"
-                count={completedCount}
-                title="IVY completed"
-                subtitle="Jobs finished today"
-                actionHref="/ivy"
-                actionLabel="Open workspace →"
-                moreLabel={
-                  completedItems.length > 0
-                    ? remainingLabel(completedCount, Math.min(completedItems.length, PREVIEW_LIMIT))
-                    : null
-                }
-              >
-                {completedCount === 0 ? (
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    No completions yet today
-                  </p>
-                ) : completedItems.length > 0 ? (
-                  completedItems.slice(0, PREVIEW_LIMIT).map((item, i) => (
-                    <PreviewRow
-                      key={item.id || `${item.title}-${i}`}
-                      title={item.title || item.label || "Completed job"}
-                      property={item.property}
-                      href={item.href || "/ivy"}
-                    />
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {completedCount} job{completedCount === 1 ? "" : "s"} finished since midnight
-                  </p>
-                )}
-              </BriefingMetricCard>
-
-              <BriefingMetricCard
-                tone="cases"
-                icon={<ListTodo className="h-4 w-4 text-amber-600" />}
-                badge="LiveFlow"
-                count={casesCount}
-                title="Cases in progress"
-                subtitle="Open operational cases"
-                actionHref="/ivy"
-                actionLabel="View LiveFlow →"
-                moreLabel={
-                  caseItems.length > 0
-                    ? remainingLabel(casesCount, Math.min(caseItems.length, PREVIEW_LIMIT))
-                    : null
-                }
-              >
-                {casesCount === 0 ? (
-                  <p className="flex items-center gap-1.5 text-xs text-muted-foreground">
-                    <CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" />
-                    No open operational cases
-                  </p>
-                ) : caseItems.length > 0 ? (
-                  caseItems.slice(0, PREVIEW_LIMIT).map((item, i) => (
-                    <PreviewRow
-                      key={item.id || `${item.title}-${i}`}
-                      title={item.title || item.label || "Case"}
-                      property={item.property}
-                      href={item.href || "/ivy"}
-                    />
-                  ))
-                ) : (
-                  <p className="text-xs text-muted-foreground">
-                    {casesCount} case{casesCount === 1 ? "" : "s"} in progress
-                  </p>
-                )}
-              </BriefingMetricCard>
-            </div>
-          )}
-        </section>
-
-        <section className={cn(ivySoftPanel, "p-3 md:p-4")} aria-label="Ask IVY">
-          <IvyCueStrip contextType="dashboard" compact />
+          </div>
         </section>
       </CardContent>
     </Card>

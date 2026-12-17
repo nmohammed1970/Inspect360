@@ -34423,6 +34423,16 @@ You can help the tenant with:
         }),
       );
 
+      void import("./ivy/tenantCoordinationService").then(({ scheduleTenantCoordination }) =>
+        scheduleTenantCoordination({
+          organizationId: maintenanceRequest.organizationId,
+          maintenanceRequestId: maintenanceRequest.id,
+          reportedByUserId: userId,
+        }),
+      ).catch((error) =>
+        console.error("[ivy] failed to load tenant coordination", error),
+      );
+
       res.status(201).json(maintenanceRequest);
     } catch (error) {
       console.error("Error creating tenant maintenance request:", error);

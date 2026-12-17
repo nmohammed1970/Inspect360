@@ -9,7 +9,11 @@ const Card = React.forwardRef<
   <div
     ref={ref}
     className={cn(
-      "shadcn-card rounded-card border bg-card border-border/70 text-card-foreground shadow-card",
+      // Soft-glass default — same language as property / block PortfolioEntityCard panels
+      "shadcn-card rounded-card border text-card-foreground shadow-card",
+      "border-[color:var(--surface-glass-border)] bg-[color:var(--surface-glass)]",
+      "backdrop-blur-[var(--surface-glass-blur)] [-webkit-backdrop-filter:blur(var(--surface-glass-blur))]",
+      "surface-glass-hover",
       className
     )}
     {...props}

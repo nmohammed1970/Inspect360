@@ -113,12 +113,8 @@ export async function snoozeAlert(input: {
   userId: string;
   until: Date;
 }) {
-  if (!(input.until instanceof Date) || Number.isNaN(input.until.getTime())) {
-    throw new Error("Invalid snooze until date");
-  }
-  if (input.until.getTime() <= Date.now()) {
-    throw new Error("Snooze until must be in the future");
-  }
+  const { assertSnoozeUntilValid } = await import("./snoozeRules");
+  assertSnoozeUntilValid(input.until);
 
   const [row] = await db
     .select()

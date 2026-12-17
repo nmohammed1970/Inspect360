@@ -233,7 +233,7 @@ export async function listProposals(organizationId: string, status?: string) {
   return rows.filter((r) => r.status === status);
 }
 
-export async function confirmProposal(input: {
+async function confirmProposalInternal(input: {
   organizationId: string;
   userId: string;
   proposalId: string;
@@ -262,7 +262,9 @@ export async function confirmProposal(input: {
   }
 
   // Re-evaluate approval gate at confirm time (policy may have changed)
-  const requiresApproval = actionRequiresApproval(policy, proposal.actionType, proposal.estimatedCostMinor);
+  const requiresApproval =
+    policy.dryRun ||
+    actionRequiresApproval(policy, proposal.actionType, proposal.estimatedCostMinor);
 
   const [updated] = await db
     .update(ivyActionProposals)
@@ -344,7 +346,12 @@ export async function confirmProposal(input: {
     action: "ivy.proposal.confirm",
     entityType: "ivy_action_proposal",
     entityId: proposal.id,
-    after: { status: updated.status, jobId: job.id, requiresApproval },
+    after: {
+      status: updated.status,
+      jobId: job.id,
+      requiresApproval,
+      dryRun: policy.dryRun,
+    },
   });
 
   await enqueueIvyEvent({
@@ -365,6 +372,35 @@ export async function confirmProposal(input: {
   });
 
   return { proposal: updated, execution, job, requiresApproval };
+}
+
+export async function confirmProposal(input: {
+  organizationId: string;
+  userId: string;
+  proposalId: string;
+}) {
+  try {
+    return await confirmProposalInternal(input);
+  } catch (error) {
+    const status = Number((error as { status?: number })?.status || 500);
+    if ([400, 403, 404, 409].includes(status)) {
+      try {
+        await writeIvyAudit({
+          organizationId: input.organizationId,
+          actorType: "user",
+          actorId: input.userId,
+          action: "ivy.proposal.confirm_denied",
+          entityType: "ivy_action_proposal",
+          entityId: input.proposalId,
+          after: { status },
+          rationale: error instanceof Error ? error.message : String(error),
+        });
+      } catch (auditError) {
+        console.error("[ivy] failed to persist proposal denial audit", auditError);
+      }
+    }
+    throw error;
+  }
 }
 
 export async function markProposalExecuted(

@@ -1,11 +1,12 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
+import { useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useLocation } from "wouter";
 import {
   AlertTriangle,
+  Bell,
   CheckCircle2,
   Clock3,
-  Eye,
   PauseCircle,
   Repeat,
   Scale,
@@ -13,15 +14,13 @@ import {
   UserPlus,
   UserX,
 } from "lucide-react";
-import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { IvyCharacter } from "@/components/ivy/IvyCharacter";
 import { ivyShellCard, ivyShellHeader, ivySoftPanel } from "@/components/ivy/ivyChrome";
-import { pagePad } from "@/lib/responsive";
+import { buildSnoozePresets } from "@/components/ivy/ivySnoozePresets";
 import { cn } from "@/lib/utils";
 
 type DurableAlert = {
@@ -89,6 +88,41 @@ function formatDate(iso?: string) {
   return d.toLocaleDateString("en-GB");
 }
 
+function alertSeverityTone(severity?: string | null): "critical" | "warn" | "calm" {
+  const s = (severity || "").toLowerCase();
+  if (s === "safety" || s === "urgent" || s === "critical" || s === "high") return "critical";
+  if (s === "warn" || s === "warning" || s === "medium") return "warn";
+  return "calm";
+}
+
+function AlertActionBtn({
+  tone,
+  children,
+  className,
+  ...props
+}: ComponentProps<typeof Button> & { tone: "open" | "ack" | "dismiss" }) {
+  const styles =
+    tone === "open"
+      ? "border-primary/40 bg-primary/15 text-primary hover:bg-primary/25 hover:border-primary/55"
+      : tone === "ack"
+        ? "border-emerald-500/40 bg-emerald-500/12 text-emerald-800 hover:bg-emerald-500/20 dark:text-emerald-200"
+        : "border-border/80 bg-muted/40 text-muted-foreground hover:bg-muted hover:text-foreground";
+  return (
+    <Button
+      size="sm"
+      variant="outline"
+      {...props}
+      className={cn(
+        "h-7 rounded-full px-2.5 text-[11px] font-medium shadow-sm transition-colors",
+        styles,
+        className,
+      )}
+    >
+      {children}
+    </Button>
+  );
+}
+
 function SummaryChip({
   label,
   count,
@@ -118,8 +152,13 @@ function SummaryChip({
           : "text-foreground";
 
   return (
-    <div className={cn("flex min-w-[8rem] flex-1 items-center gap-3 rounded-xl border px-3 py-2.5 backdrop-blur-[var(--surface-glass-blur)] surface-glass-hover", shell)}>
-      <span className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-border/50 bg-white/70 text-muted-foreground backdrop-blur-sm dark:bg-white/10">
+    <div
+      className={cn(
+        "flex min-w-[8.5rem] flex-1 items-center gap-3 rounded-2xl border px-3.5 py-3 shadow-sm backdrop-blur-[var(--surface-glass-blur)] surface-glass-hover",
+        shell,
+      )}
+    >
+      <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-border/50 bg-white/80 text-muted-foreground shadow-sm backdrop-blur-sm dark:bg-white/10">
         {icon}
       </span>
       <div className="min-w-0">
@@ -200,7 +239,7 @@ function EmptyState({ message }: { message: string }) {
 
 function RowShell({ children }: { children: ReactNode }) {
   return (
-    <div className="surface-glass-row px-3 py-2.5 transition-colors hover:border-primary/30">
+    <div className="rounded-xl border border-border/60 bg-background/80 px-3 py-2.5 shadow-sm transition-colors hover:border-primary/35 hover:bg-primary/[0.03]">
       {children}
     </div>
   );
@@ -211,10 +250,10 @@ function CueButton({ hint }: { hint: string }) {
     <Button
       size="sm"
       variant="outline"
-      className="h-7 shrink-0 rounded-full border-primary/25 px-2.5 text-[11px] text-primary hover:bg-primary/5"
+      className="h-7 shrink-0 rounded-full border-primary/35 bg-primary/12 px-2.5 text-[11px] font-medium text-primary shadow-sm hover:bg-primary/20 hover:border-primary/50"
       asChild
     >
-      <Link href={`/ivy?instruct=${encodeURIComponent(hint)}`}>
+      <Link href={`/ivy?view=workspace&instruct=${encodeURIComponent(hint)}`}>
         <Sparkles className="mr-1 h-3 w-3" />
         Cue
       </Link>
@@ -222,7 +261,8 @@ function CueButton({ hint }: { hint: string }) {
   );
 }
 
-export default function IvyWatch() {
+/** Portfolio Watch body — embed in IVY workspace or use via /ivy?view=watch. */
+export function IvyWatchPanel() {
   const { toast } = useToast();
   const { data: status } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/ivy/status"],
@@ -247,13 +287,24 @@ export default function IvyWatch() {
 
   const durableAlerts = alertsPayload?.durableAlerts || alertsPayload?.alerts || [];
 
+  const snoozePresets = buildSnoozePresets();
+
   const alertMut = useMutation({
-    mutationFn: async (input: { id: string; action: "acknowledge" | "snooze" | "dismiss"; reason?: string }) => {
+    mutationFn: async (input: {
+      id: string;
+      action: "acknowledge" | "snooze" | "dismiss";
+      reason?: string;
+      until?: string;
+    }) => {
       if (input.action === "acknowledge") {
         return (await apiRequest("POST", `/api/ivy/monitor/alerts/${input.id}/acknowledge`, {})).json();
       }
       if (input.action === "snooze") {
-        return (await apiRequest("POST", `/api/ivy/monitor/alerts/${input.id}/snooze`, { hours: 24 })).json();
+        return (
+          await apiRequest("POST", `/api/ivy/monitor/alerts/${input.id}/snooze`, {
+            until: input.until || snoozePresets[0]?.until.toISOString(),
+          })
+        ).json();
       }
       return (
         await apiRequest("POST", `/api/ivy/monitor/alerts/${input.id}/dismiss`, {
@@ -271,8 +322,11 @@ export default function IvyWatch() {
 
   if (status && !status.enabled) {
     return (
-      <div className={cn("container mx-auto", pagePad)}>
-        <PageHeader icon={Eye} title="Portfolio Watch" description="Enable IVY to view watch signals" />
+      <div className={cn(ivySoftPanel, "px-4 py-10 text-center space-y-2")} data-testid="ivy-watch">
+        <p className="text-sm font-medium">Enable IVY to view watch signals</p>
+        <Button variant="outline" className="rounded-full" asChild>
+          <Link href="/settings?tab=ivy">Manage IVY</Link>
+        </Button>
       </div>
     );
   }
@@ -287,51 +341,9 @@ export default function IvyWatch() {
 
   const expiredCount = expiries.filter((e) => e.status === "expired").length;
   const dueSoonCount = Math.max(0, expiries.length - expiredCount);
-  const attentionTotal = expiries.length + unassignedCount + repeated.length + blocked.length + uneven.length;
-
-  const statusHeadline =
-    attentionTotal === 0
-      ? "Portfolio signals look clear"
-      : `${attentionTotal} signal${attentionTotal === 1 ? "" : "s"} need a look`;
 
   return (
-    <div className={cn("container mx-auto space-y-4", pagePad)} data-testid="ivy-watch">
-      <div className={cn(ivyShellCard)}>
-        <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-4 md:px-5")}>
-          <div className="flex min-w-0 items-start gap-3">
-            <IvyCharacter state={attentionTotal > 0 ? "urgent" : "idle"} size="lg" />
-            <div className="min-w-0 space-y-1">
-              <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">
-                Digital Employee
-              </p>
-              <h1 className="flex items-center gap-2 text-xl font-semibold tracking-tight text-foreground md:text-2xl">
-                <Eye className="h-5 w-5 text-primary" />
-                Portfolio Watch
-              </h1>
-              <p
-                className={cn(
-                  "text-sm font-medium",
-                  attentionTotal > 0 ? "text-foreground" : "text-emerald-700 dark:text-emerald-300",
-                )}
-              >
-                {isLoading ? "Loading portfolio signals…" : statusHeadline}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                Expiries, unassigned work, repeated defects, and uneven workload — cue into Instruct
-              </p>
-            </div>
-          </div>
-          <div className="flex items-center gap-2">
-            <Button variant="outline" className="rounded-full" asChild>
-              <Link href="/ivy">Workspace</Link>
-            </Button>
-            <Button variant="outline" className="rounded-full" asChild>
-              <Link href="/ivy/settings">Manage IVY</Link>
-            </Button>
-          </div>
-        </div>
-      </div>
-
+    <div className="space-y-5" data-testid="ivy-watch">
       {(isLoading || alertsLoading) && !data ? (
         <div className="space-y-4">
           <div className="grid grid-cols-2 gap-2 md:grid-cols-5">
@@ -339,7 +351,7 @@ export default function IvyWatch() {
               <Skeleton key={i} className="h-16 rounded-xl" />
             ))}
           </div>
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             {Array.from({ length: 4 }).map((_, i) => (
               <Skeleton key={i} className="h-64 rounded-2xl" />
             ))}
@@ -348,74 +360,148 @@ export default function IvyWatch() {
       ) : (
         <>
           {durableAlerts.length > 0 ? (
-            <div className={cn(ivySoftPanel, "space-y-3 p-4")} data-testid="ivy-watch-durable-alerts">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="text-sm font-semibold">Monitor alerts</h2>
-                <Badge variant="outline" className="text-[10px]">
+            <section
+              className={cn(ivyShellCard, "border border-border/70")}
+              data-testid="ivy-watch-durable-alerts"
+            >
+              <div className={cn(ivyShellHeader, "flex flex-wrap items-center justify-between gap-2 px-4 py-3")}>
+                <div className="flex min-w-0 items-center gap-2.5">
+                  <span className="inline-flex h-8 w-8 items-center justify-center rounded-xl border border-primary/25 bg-primary/10 text-primary">
+                    <Bell className="h-4 w-4" />
+                  </span>
+                  <div className="min-w-0">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <h2 className="text-sm font-semibold">Monitor alerts</h2>
+                      <Badge
+                        variant="outline"
+                        className="rounded-full border-primary/25 bg-primary/10 text-[10px] font-semibold text-primary tabular-nums"
+                      >
+                        {durableAlerts.length}
+                      </Badge>
+                    </div>
+                    <p className="text-[11px] text-muted-foreground">
+                      Live safety and ops signals — Ack marks seen, not done
+                    </p>
+                  </div>
+                </div>
+                <Badge
+                  variant="outline"
+                  className="rounded-full border-amber-500/30 bg-amber-500/10 text-[10px] text-amber-800 dark:text-amber-200"
+                >
                   Ack ≠ complete
                 </Badge>
               </div>
-              <ul className="space-y-2">
-                {durableAlerts.slice(0, 12).map((a) => (
-                  <li
-                    key={a.id}
-                    className="flex flex-wrap items-start justify-between gap-2 rounded-xl border border-border/60 bg-background/70 px-3 py-2"
-                  >
-                    <div className="min-w-0 space-y-0.5">
-                      <p className="text-sm font-medium">{a.title}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {a.severity}
-                        {a.status ? ` · ${a.status}` : ""}
-                        {a.detail ? ` · ${a.detail}` : ""}
-                      </p>
-                    </div>
-                    <div className="flex flex-wrap gap-1.5">
-                      {a.href ? (
-                        <Button size="sm" variant="ghost" className="h-7 rounded-full text-[11px]" asChild>
-                          <Link href={a.href}>Open</Link>
-                        </Button>
-                      ) : null}
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 rounded-full text-[11px]"
-                        disabled={alertMut.isPending}
-                        onClick={() => alertMut.mutate({ id: a.id, action: "acknowledge" })}
-                      >
-                        Ack
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="outline"
-                        className="h-7 rounded-full text-[11px]"
-                        disabled={alertMut.isPending}
-                        onClick={() => alertMut.mutate({ id: a.id, action: "snooze" })}
-                      >
-                        Snooze 24h
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        className="h-7 rounded-full text-[11px]"
-                        disabled={alertMut.isPending}
-                        onClick={() =>
-                          alertMut.mutate({
-                            id: a.id,
-                            action: "dismiss",
-                            reason: "Dismissed from Portfolio Watch",
-                          })
-                        }
-                      >
-                        Dismiss
-                      </Button>
-                    </div>
-                  </li>
-                ))}
+              <ul className="divide-y divide-border/50">
+                {durableAlerts.slice(0, 12).map((a) => {
+                  const tone = alertSeverityTone(a.severity);
+                  const rowShell =
+                    tone === "critical"
+                      ? "bg-gradient-to-r from-destructive/[0.04] to-transparent"
+                      : tone === "warn"
+                        ? "bg-gradient-to-r from-amber-500/[0.04] to-transparent"
+                        : "bg-background/40";
+                  const sevBadge =
+                    tone === "critical"
+                      ? "border-destructive/30 bg-destructive/10 text-destructive"
+                      : tone === "warn"
+                        ? "border-amber-500/30 bg-amber-500/10 text-amber-800 dark:text-amber-200"
+                        : "border-primary/25 bg-primary/10 text-primary";
+                  return (
+                    <li
+                      key={a.id}
+                      className={cn(
+                        "flex flex-col gap-3 px-4 py-3.5 sm:flex-row sm:items-center sm:justify-between",
+                        rowShell,
+                      )}
+                    >
+                      <div className="min-w-0 space-y-1.5">
+                        <p className="text-sm font-semibold leading-snug text-foreground">{a.title}</p>
+                        <div className="flex flex-wrap items-center gap-1.5">
+                          {a.severity ? (
+                            <Badge
+                              variant="outline"
+                              className={cn("rounded-full capitalize text-[10px] font-semibold", sevBadge)}
+                            >
+                              {a.severity}
+                            </Badge>
+                          ) : null}
+                          {a.status ? (
+                            <Badge
+                              variant="outline"
+                              className="rounded-full border-border/70 bg-muted/40 text-[10px] capitalize text-muted-foreground"
+                            >
+                              {a.status}
+                            </Badge>
+                          ) : null}
+                          {a.category || a.alertKind ? (
+                            <span className="text-[11px] text-muted-foreground">
+                              {a.category || a.alertKind}
+                            </span>
+                          ) : null}
+                        </div>
+                        {a.detail ? (
+                          <p className="line-clamp-2 text-xs leading-relaxed text-muted-foreground">
+                            {a.detail}
+                          </p>
+                        ) : null}
+                      </div>
+                      <div className="flex shrink-0 flex-wrap items-center gap-1.5">
+                        {a.href ? (
+                          <AlertActionBtn tone="open" asChild>
+                            <Link href={a.href}>Open</Link>
+                          </AlertActionBtn>
+                        ) : null}
+                        <AlertActionBtn
+                          tone="ack"
+                          disabled={alertMut.isPending}
+                          onClick={() => alertMut.mutate({ id: a.id, action: "acknowledge" })}
+                        >
+                          Ack
+                        </AlertActionBtn>
+                        <select
+                          className="h-7 rounded-full border border-amber-500/40 bg-amber-500/10 px-2.5 text-[11px] font-medium text-amber-900 shadow-sm outline-none transition-colors hover:bg-amber-500/20 focus-visible:ring-2 focus-visible:ring-amber-500/30 dark:text-amber-100"
+                          disabled={alertMut.isPending}
+                          defaultValue=""
+                          aria-label="Snooze alert"
+                          data-testid={`ivy-snooze-select-${a.id}`}
+                          onChange={(e) => {
+                            const until = e.target.value;
+                            if (!until) return;
+                            alertMut.mutate({ id: a.id, action: "snooze", until });
+                            e.target.value = "";
+                          }}
+                        >
+                          <option value="" disabled>
+                            Snooze…
+                          </option>
+                          {snoozePresets.map((p) => (
+                            <option key={p.id} value={p.until.toISOString()}>
+                              {p.label}
+                            </option>
+                          ))}
+                        </select>
+                        <AlertActionBtn
+                          tone="dismiss"
+                          disabled={alertMut.isPending}
+                          onClick={() =>
+                            alertMut.mutate({
+                              id: a.id,
+                              action: "dismiss",
+                              reason: "Dismissed from Portfolio Watch",
+                            })
+                          }
+                        >
+                          Dismiss
+                        </AlertActionBtn>
+                      </div>
+                    </li>
+                  );
+                })}
               </ul>
-            </div>
+            </section>
           ) : null}
 
-          <div className="flex flex-wrap gap-2" data-testid="ivy-watch-summary">
+          <div className="flex flex-wrap gap-2.5" data-testid="ivy-watch-summary">
             <SummaryChip
               label="Expiries"
               count={expiries.length}
@@ -448,7 +534,7 @@ export default function IvyWatch() {
             />
           </div>
 
-          <div className="grid gap-3 lg:grid-cols-2">
+          <div className="grid gap-4 lg:grid-cols-2">
             <SignalCard
               tone={signalTone(expiredCount || expiries.length, expiredCount > 0 ? "critical" : "warn")}
               icon={<AlertTriangle className={cn("h-4 w-4", expiredCount > 0 ? "text-destructive" : "text-amber-600")} />}
@@ -460,8 +546,13 @@ export default function IvyWatch() {
               }
               count={expiries.length}
               action={
-                <Button size="sm" variant="outline" className="h-8 rounded-full text-xs" asChild>
-                  <Link href="/ivy?instruct=list%20expiring%20compliance">
+                <Button
+                  size="sm"
+                  variant="outline"
+                  className="h-8 rounded-full border-primary/35 bg-primary/12 text-xs font-medium text-primary shadow-sm hover:bg-primary/20 hover:border-primary/50"
+                  asChild
+                >
+                  <Link href="/ivy?view=workspace&instruct=list%20expiring%20compliance">
                     <Sparkles className="mr-1 h-3 w-3" />
                     List expiries
                   </Link>
@@ -575,12 +666,14 @@ export default function IvyWatch() {
                         {b.status}
                         {b.waitingOn ? ` · ${b.waitingOn}` : ""}
                       </p>
-                      <Link
-                        href={`/ivy?case=${b.caseId}`}
-                        className="inline-flex text-xs font-semibold text-primary hover:underline"
+                      <Button
+                        size="sm"
+                        variant="outline"
+                        className="h-7 rounded-full border-primary/35 bg-primary/12 px-2.5 text-[11px] font-medium text-primary shadow-sm hover:bg-primary/20"
+                        asChild
                       >
-                        Open case →
-                      </Link>
+                        <Link href={`/ivy?case=${b.caseId}`}>Open case</Link>
+                      </Button>
                     </div>
                   </RowShell>
                 ))
@@ -631,10 +724,19 @@ export default function IvyWatch() {
       )}
 
       {data?.generatedAt ? (
-        <p className="text-xs text-muted-foreground">
+        <p className="rounded-full border border-border/60 bg-muted/30 px-3 py-1.5 text-center text-[11px] text-muted-foreground">
           Snapshot {new Date(data.generatedAt).toLocaleString("en-GB")}
         </p>
       ) : null}
     </div>
   );
+}
+
+/** Legacy /ivy/watch bookmarks → unified IVY page. */
+export default function IvyWatch() {
+  const [, setLocation] = useLocation();
+  useEffect(() => {
+    setLocation("/ivy?view=watch");
+  }, [setLocation]);
+  return null;
 }

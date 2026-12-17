@@ -1841,6 +1841,11 @@ export class DatabaseStorage implements IStorage {
       })
       .where(eq(inspections.id, id))
       .returning();
+    if (inspection && (status === "completed" || status === "reviewed")) {
+      void import("./ivy/inspectionCoordinationService").then(
+        ({ scheduleInspectionCoordination }) => scheduleInspectionCoordination(inspection.id),
+      );
+    }
     return inspection;
   }
 
@@ -1853,6 +1858,12 @@ export class DatabaseStorage implements IStorage {
 
     if (!inspection) {
       throw new Error("Inspection not found");
+    }
+
+    if (inspection.status === "completed" || inspection.status === "reviewed") {
+      void import("./ivy/inspectionCoordinationService").then(
+        ({ scheduleInspectionCoordination }) => scheduleInspectionCoordination(inspection.id),
+      );
     }
 
     return inspection;

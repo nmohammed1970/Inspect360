@@ -350,15 +350,39 @@ export async function upsertMonitorAlerts(
 
     if (existing[0]) {
       const row = existing[0];
+      const { alertContentFingerprint } = await import("./snoozeRules");
+      const nextFingerprint = alertContentFingerprint({
+        severity: c.severity,
+        title: c.title,
+        href: c.href,
+      });
+      const prevFingerprint =
+        typeof (row.metadataJson as Record<string, unknown> | null)?.fingerprint === "string"
+          ? String((row.metadataJson as Record<string, unknown>).fingerprint)
+          : null;
+
       // Re-open resolved if issue returned; keep dismissed unless severity is safety
       let nextStatus = row.status;
       if (row.status === "resolved") nextStatus = "open";
       if (row.status === "snoozed" && row.snoozedUntil && row.snoozedUntil <= now) {
         nextStatus = "open";
       }
+      // Fingerprint early-return: content changed while snoozed → resurface
+      if (
+        row.status === "snoozed" &&
+        prevFingerprint &&
+        prevFingerprint !== nextFingerprint
+      ) {
+        nextStatus = "open";
+      }
       if (row.status === "dismissed" && c.severity === "safety") {
         nextStatus = "open";
       }
+
+      const nextMeta = {
+        ...(c.metadata || {}),
+        fingerprint: nextFingerprint,
+      };
 
       const [updated] = await db
         .update(ivyMonitorAlerts)
@@ -375,10 +399,10 @@ export async function upsertMonitorAlerts(
           status: nextStatus,
           lastSeenAt: now,
           sourceRefsJson: c.sourceRefs || [],
-          metadataJson: c.metadata || {},
+          metadataJson: nextMeta,
           updatedAt: now,
-          ...(nextStatus === "open" && row.status === "resolved"
-            ? { resolvedAt: null }
+          ...(nextStatus === "open" && (row.status === "resolved" || row.status === "snoozed")
+            ? { resolvedAt: null, snoozedUntil: null }
             : {}),
         })
         .where(eq(ivyMonitorAlerts.id, row.id))
@@ -406,6 +430,12 @@ export async function upsertMonitorAlerts(
         }
       }
     } else {
+      const { alertContentFingerprint } = await import("./snoozeRules");
+      const fingerprint = alertContentFingerprint({
+        severity: c.severity,
+        title: c.title,
+        href: c.href,
+      });
       const [created] = await db
         .insert(ivyMonitorAlerts)
         .values({
@@ -425,7 +455,7 @@ export async function upsertMonitorAlerts(
           assigneeUserId: c.assigneeUserId || null,
           status: "open",
           sourceRefsJson: c.sourceRefs || [],
-          metadataJson: c.metadata || {},
+          metadataJson: { ...(c.metadata || {}), fingerprint },
           firstSeenAt: now,
           lastSeenAt: now,
         })

@@ -12,6 +12,8 @@ export type IvyMonitorRules = {
   notifyCriticalInApp: boolean;
   notifyBriefingInApp: boolean;
   escalateSafetyAlways: boolean;
+  /** Org-level gate for IVY morning/urgent email digests (default OFF). */
+  emailDigestsEnabled: boolean;
 };
 
 export const DEFAULT_MONITOR_RULES: IvyMonitorRules = {
@@ -22,6 +24,7 @@ export const DEFAULT_MONITOR_RULES: IvyMonitorRules = {
   notifyCriticalInApp: true,
   notifyBriefingInApp: true,
   escalateSafetyAlways: true,
+  emailDigestsEnabled: false,
 };
 
 export function resolveMonitorRules(rulesJson: Record<string, unknown> | null | undefined): IvyMonitorRules {
@@ -42,6 +45,7 @@ export function resolveMonitorRules(rulesJson: Record<string, unknown> | null | 
     notifyCriticalInApp: r.notifyCriticalInApp !== false,
     notifyBriefingInApp: r.notifyBriefingInApp !== false,
     escalateSafetyAlways: r.escalateSafetyAlways !== false,
+    emailDigestsEnabled: r.emailDigestsEnabled === true,
   };
 }
 
@@ -49,4 +53,39 @@ export function resolveMonitorRules(rulesJson: Record<string, unknown> | null | 
 export function canViewIvyFinance(role: string | null | undefined): boolean {
   const r = String(role || "").toLowerCase();
   return r === "owner" || r === "compliance" || r === "clerk";
+}
+
+export type IvyStage1Rules = {
+  tenantCoordinationEnabled: boolean;
+  autoContractorOffersEnabled: boolean;
+  evidenceClosureEnforced: boolean;
+  contractorAcceptanceTimeoutMinutes: number;
+  routineFollowUpHours: number;
+};
+
+export const DEFAULT_STAGE1_RULES: IvyStage1Rules = {
+  tenantCoordinationEnabled: false,
+  autoContractorOffersEnabled: false,
+  evidenceClosureEnforced: true,
+  contractorAcceptanceTimeoutMinutes: 60,
+  routineFollowUpHours: 24,
+};
+
+export function resolveStage1Rules(
+  rulesJson: Record<string, unknown> | null | undefined,
+): IvyStage1Rules {
+  const rules = rulesJson || {};
+  return {
+    tenantCoordinationEnabled: rules.stage1_tenant_coordination === true,
+    autoContractorOffersEnabled: rules.stage1_auto_contractor_offers === true,
+    evidenceClosureEnforced: rules.stage1_evidence_closure_enforced !== false,
+    contractorAcceptanceTimeoutMinutes:
+      typeof rules.stage1_contractor_acceptance_timeout_minutes === "number"
+        ? Math.max(5, Math.floor(rules.stage1_contractor_acceptance_timeout_minutes))
+        : DEFAULT_STAGE1_RULES.contractorAcceptanceTimeoutMinutes,
+    routineFollowUpHours:
+      typeof rules.stage1_routine_follow_up_hours === "number"
+        ? Math.max(1, Math.floor(rules.stage1_routine_follow_up_hours))
+        : DEFAULT_STAGE1_RULES.routineFollowUpHours,
+  };
 }

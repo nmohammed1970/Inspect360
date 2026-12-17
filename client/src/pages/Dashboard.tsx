@@ -546,7 +546,6 @@ export default function Dashboard() {
   const queueRoutineArrears = rentalsEnabled ? (stats?.alerts.overdueRent || 0) : 0;
   const queueInformational = stats?.kpis?.unassignedMaintenanceCount ?? 0;
   const queueDueDecisions = stats?.kpis?.pendingIvyDecisions ?? 0;
-  const criticalSafetyTotal = queueUrgentSafety + queueOverdueObligations;
   const queueTotal =
     queueUrgentSafety +
     queueDueDecisions +
@@ -666,6 +665,9 @@ export default function Dashboard() {
             </div>
           }
         />
+
+        {/* IVY briefing — first attention after the page title */}
+        <IvyBriefingCard />
 
         <FiltersSection headingId="dashboard-filters-heading">
         {/* Filter Row - Desktop */}
@@ -938,99 +940,7 @@ export default function Dashboard() {
         </UiTooltip>
       )}
 
-      {/* KPI Cards Row */}
-      {visibleWidgets.kpis && (
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 md:gap-4" data-testid="panel-kpis">
-        {tenanciesEnabled && (
-          <MetricSummaryCard
-            testId="kpi-occupancy"
-            value={`${stats?.kpis?.occupancyRate ?? 0}%`}
-            label="Occupancy Rate"
-            subLabel="Properties occupied"
-            tone={getKpiDot(stats?.kpis?.occupancyRate ?? 0, { good: 90, warning: 75 })}
-            icon={Home}
-          />
-        )}
-
-        {complianceEnabled && (
-          <Link href="/compliance" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-compliance"
-              value={`${stats?.kpis?.complianceRate ?? 0}%`}
-              label="Compliance Rate"
-              subLabel="Valid documents"
-              tone={getKpiDot(stats?.kpis?.complianceRate ?? 0, { good: 50, warning: 50 })}
-              icon={ShieldAlert}
-              className="h-full"
-            />
-          </Link>
-        )}
-
-        <Link href="/inspections" className="min-w-0">
-          <MetricSummaryCard
-            testId="kpi-inspection-completion"
-            value={`${stats?.kpis?.inspectionCompletionRate ?? 0}%`}
-            label="Inspection Rate (90d)"
-            subLabel="Completed recently"
-            tone={getKpiDot(stats?.kpis?.inspectionCompletionRate ?? 0, { good: 90, warning: 70 })}
-            icon={CheckCircle2}
-            className="h-full"
-          />
-        </Link>
-
-        {maintenanceEnabled && (
-        <>
-          <Link href="/maintenance" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-resolution-time"
-              value={
-                stats?.kpis?.avgMaintenanceResolutionDays == null
-                  ? "N/A"
-                  : `${stats.kpis.avgMaintenanceResolutionDays}d`
-              }
-              label="Avg Resolution Time"
-              subLabel={
-                stats?.kpis?.avgMaintenanceResolutionDays == null
-                  ? "No closures in period"
-                  : "Days to close"
-              }
-              tone={
-                stats?.kpis?.avgMaintenanceResolutionDays == null
-                  ? "muted"
-                  : getKpiDot(10 - stats.kpis.avgMaintenanceResolutionDays, { good: 5, warning: 0 })
-              }
-              icon={Timer}
-              className="h-full"
-            />
-          </Link>
-          <Link href="/maintenance?status=open" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-open-maintenance"
-              value={stats?.kpis?.openMaintenanceCount ?? 0}
-              label="Open Requests"
-              subLabel="Awaiting action"
-              tone="info"
-              icon={Wrench}
-              className="h-full"
-            />
-          </Link>
-          <Link href="/maintenance?tab=work-orders" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-in-progress"
-              value={stats?.kpis?.inProgressMaintenanceCount ?? 0}
-              label="In Progress"
-              subLabel="Being worked"
-              tone="primary"
-              icon={Activity}
-              className="h-full"
-            />
-          </Link>
-        </>
-        )}
-      </div>
-      )}
-
-      {/* Credit expiry — below KPI cards */}
+      {/* Credit expiry */}
       {entitlement?.warning === "credits" && entitlement.daysRemaining != null && (
         <Card className="border-yellow-500/50 bg-yellow-500/5" data-testid="banner-credits-expiring">
           <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1060,46 +970,10 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {/* Separate alert queues — rent is routine, not critical safety */}
-      {queueTotal > 0 && (
-        <Card className="surface-glass-panel surface-glass-hover border-border" data-testid="panel-alert-queues">
-          <CardContent className="p-4 space-y-3">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <p className="font-semibold text-sm">Alert queues</p>
-              <Badge variant="secondary" className="text-xs">
-                {queueTotal} items · {criticalSafetyTotal} safety-critical
-              </Badge>
-            </div>
-            <div className="flex flex-wrap gap-2">
-              <Badge variant={queueUrgentSafety ? "destructive" : "outline"} className="text-xs">
-                Urgent safety · {queueUrgentSafety}
-              </Badge>
-              <Badge variant={queueDueDecisions ? "default" : "outline"} className="text-xs">
-                Due decisions · {queueDueDecisions}
-              </Badge>
-              <Badge variant={queueOverdueObligations ? "destructive" : "outline"} className="text-xs">
-                Overdue obligations · {queueOverdueObligations}
-              </Badge>
-              <Badge variant="outline" className="text-xs">
-                Routine arrears · {queueRoutineArrears}
-              </Badge>
-              <Badge variant="outline" className="text-xs">
-                Informational · {queueInformational}
-              </Badge>
-            </div>
-            <p className="text-xs text-muted-foreground">
-              Safety-critical excludes routine rent arrears. Open Action Required below for details.
-            </p>
-          </CardContent>
-        </Card>
-      )}
-
-      <IvyBriefingCard />
-
       {/* New Requests feed — owner + maintenance_admin */}
       {canSeeMaintenanceInbox && (
         <Card
-          className="border-primary/25 bg-primary/[0.04]"
+          className="border-border/70 bg-card"
           data-testid="panel-new-requests"
         >
           <CardHeader className="pb-3">
@@ -1274,7 +1148,7 @@ export default function Dashboard() {
                         <Link href="/ivy/decisions">Open Decision Centre</Link>
                       </Button>
                       <Button asChild variant="outline" size="sm">
-                        <Link href="/ivy/watch">Portfolio Watch</Link>
+                        <Link href="/ivy?view=watch">Portfolio Watch</Link>
                       </Button>
                     </div>
                   </div>

@@ -3,12 +3,12 @@
 ## Safe defaults
 - `organizations.ivy_enabled` defaults **true**; owners can disable per organisation.
 - Autonomy default for new policies: **Employee** (schema + Contabo SQL default `employee`; user-directed Act for low-risk allowlisted actions).
-- **Product-copy lock (G03):** Feature-list wording that said “Assistant default” is **superseded**. Selectable levels remain Observer → Assistant → Employee → Autopilot; **new orgs / new policies = Employee**.
+- **Product-copy lock (G03):** Feature-list wording that said “Assistant default” is **superseded**. Selectable levels are **Assistant → Employee → Autopilot** (Observer removed); **new orgs / new policies = Employee**. Legacy `observer` normalizes to `assistant`. Pause forces `assistant`.
 - Money / legal / safety / emergency always require Decision Centre (cannot be suppressed by autonomy).
 - Expenditure (`estimatedCostMinor > 0`) always requires human approval.
 - Act preview is **rejected** when `estimatedCostMinor > maxSpendMinor`.
 - Emergency / safety keywords escalate deterministically (no LLM wait).
-- No production external tenant/contractor outbound messages — `send_tenant_message` hard-blocked until HeyTeam/SMS verified.
+- No silent auto-send of tenant messages — `send_tenant_message` posts via Inspect360 communications and always requires Decision Centre approval.
 - LLM proposes intent + params only; execution only through allowlisted adapters in `server/ivy/actions/`.
 - Communications inbound triage is **Employee-directed (G04)**: suggestions only; **not** “zero-touch” silent auto-send / auto-close. Do not market Comms Hub as Autopilot-complete.
 - Transactional **outbox** on `ivy_events` (`outbox_*` columns) — run `server/migrations/addIvyOutboxColumns.sql` on Contabo.
@@ -29,7 +29,7 @@ Global FAB is the **IVY Digital Employee** (Inspect360 brand chrome; **IvyCharac
 | Floating panel | Replaces modal Dialog; expand / minimize / tip bubble |
 | Looking at | Path → label + cue `contextType` via `IvyPageContext` |
 | Suggestion chips | Page-aware Ask chips |
-| Tools menu | Ask prompts or Instruct preview/confirm; Message tenant blocked until channels connected |
+| Tools menu | Ask prompts or Instruct preview/confirm; Message tenant drafts communications case replies |
 | Entity cards | Ask `sources` rendered as deep-link cards |
 | History | `GET /api/ivy/conversations` + messages |
 | Voice | UI control present, **disabled** (“coming soon”) |

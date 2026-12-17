@@ -118,12 +118,6 @@ export function AppSidebar() {
       roles: ["owner", "clerk", "compliance", "maintenance_admin"],
     },
     {
-      title: "Portfolio Watch",
-      url: "/ivy/watch",
-      icon: Sparkles,
-      roles: ["owner", "clerk", "compliance", "maintenance_admin"],
-    },
-    {
       title: "Blocks",
       url: "/blocks",
       icon: Boxes,

@@ -1,7 +1,8 @@
-import { eq } from "drizzle-orm";
+import { and, eq, gte, inArray, lte } from "drizzle-orm";
 import { db } from "../db";
 import {
   ivyActionProposals,
+  ivyAuditEvents,
   ivyExecutions,
   ivyJobs,
   ivyMetricSnapshots,
@@ -11,6 +12,7 @@ import {
 import { getCurrentPolicy } from "./policyService";
 import { writeIvyAudit } from "./audit";
 import { loadIvyOrgContext } from "./contextLoader";
+import { reconcileAggregateCount } from "./portfolioIntelligenceRules";
 
 function median(nums: number[]): number | null {
   if (!nums.length) return null;
@@ -37,6 +39,38 @@ export async function buildIvyReport(input: {
     return t >= input.from.getTime() && t <= input.to.getTime();
   });
   const closed = periodCases.filter((c) => c.state === "closed");
+  // Bounded scan: zero-touch only inspects user-authored audit events for the
+  // closed cases in this period, within each case's open→close window. Scope the
+  // query to those case ids and the aggregate window instead of the whole org.
+  const closedIds = closed.map((c) => c.id);
+  const closedOpenedTimes = closed
+    .map((c) => (c.openedAt ? new Date(c.openedAt).getTime() : NaN))
+    .filter((t) => Number.isFinite(t));
+  const closedClosedTimes = closed
+    .map((c) => (c.closedAt ? new Date(c.closedAt).getTime() : NaN))
+    .filter((t) => Number.isFinite(t));
+  const caseAudits = closedIds.length
+    ? await db
+        .select({
+          caseId: ivyAuditEvents.caseId,
+          actorType: ivyAuditEvents.actorType,
+          createdAt: ivyAuditEvents.createdAt,
+        })
+        .from(ivyAuditEvents)
+        .where(
+          and(
+            eq(ivyAuditEvents.organizationId, input.organizationId),
+            eq(ivyAuditEvents.actorType, "user"),
+            inArray(ivyAuditEvents.caseId, closedIds),
+            closedOpenedTimes.length
+              ? gte(ivyAuditEvents.createdAt, new Date(Math.min(...closedOpenedTimes)))
+              : undefined,
+            closedClosedTimes.length
+              ? lte(ivyAuditEvents.createdAt, new Date(Math.max(...closedClosedTimes)))
+              : undefined,
+          ),
+        )
+    : [];
   const reopened = periodCases.filter(
     (c) => (c.summary || "").toLowerCase().includes("reopened") || c.state === "reopened",
   );
@@ -65,9 +99,19 @@ export async function buildIvyReport(input: {
   const failedExec = executions.filter((e) => e.status === "failed");
 
   const eligibleCases = periodCases.length;
-  const zeroTouchClosed = closed.filter((c) => {
-    return (c.summary || "").includes("zero-touch") || false;
-  }).length;
+  const zeroTouchClosed = closed.filter(
+    (caseRow) =>
+      !caseAudits.some(
+        (audit) =>
+          audit.caseId === caseRow.id &&
+          audit.actorType === "user" &&
+          audit.createdAt &&
+          caseRow.openedAt &&
+          new Date(audit.createdAt) >= new Date(caseRow.openedAt) &&
+          (!caseRow.closedAt ||
+            new Date(audit.createdAt) <= new Date(caseRow.closedAt)),
+      ),
+  ).length;
 
   // Synthetic labelled estimate — never claim verified 50% without pilot baselines
   const adminMinutesBaseline = eligibleCases * 15;
@@ -103,8 +147,8 @@ export async function buildIvyReport(input: {
       numerator: zeroTouchClosed,
       denominator: closed.length || 0,
       definition:
-        "Eligible closed cases with no human operational intervention ÷ eligible closed cases.",
-      exclusions: ["Open cases", "Manually closed without zero-touch marker"],
+        "Closed cases with no user-authored case audit event between open and close ÷ eligible closed cases.",
+      exclusions: ["Open cases", "Case activity not represented in IVY audit events"],
       note: closed.length === 0 ? "N/A — no closures in period" : undefined,
     },
     {
@@ -317,9 +361,23 @@ export async function buildIvyReport(input: {
               ? Number(((m.numerator / (m.denominator || 1)) * 100).toFixed(1))
               : m.numerator,
     freshness,
+    observedAt: freshness,
+    freshnessState: (m as any).note?.startsWith("N/A") ? "unknown" : "fresh",
+    window: { from: input.from.toISOString(), to: input.to.toISOString() },
     exclusions: Array.isArray(m.exclusions) ? m.exclusions.join("; ") : m.exclusions,
     drillHref: drillFor(m.key),
+    sourceLinks: [drillFor(m.key)],
   }));
+  const countReconciliation = {
+    eligibleCases: reconcileAggregateCount({
+      aggregateCount: eligibleCases,
+      filteredRecordIds: periodCases.map((caseRow) => caseRow.id),
+    }),
+    closedCases: reconcileAggregateCount({
+      aggregateCount: closed.length,
+      filteredRecordIds: closed.map((caseRow) => caseRow.id),
+    }),
+  };
 
   const topRisks = [
     failedJobs.length > 0 ? `${failedJobs.length} failed/DLQ jobs in period` : null,
@@ -335,6 +393,7 @@ export async function buildIvyReport(input: {
     period: { from: input.from.toISOString(), to: input.to.toISOString() },
     metrics: mapped,
     dataFreshness: freshness,
+    countReconciliation,
     topRisks,
     executiveSummary: [
       `${eligibleCases} eligible cases in period; ${closed.length} closed.`,

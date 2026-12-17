@@ -65,12 +65,15 @@ const RULES: Rule[] = [
     }),
   },
   {
-    test: (p) => p.startsWith("/ivy/settings") || p.startsWith("/ivy/manage"),
+    test: (p, q) =>
+      p.startsWith("/ivy/settings") ||
+      p.startsWith("/ivy/manage") ||
+      (p.startsWith("/settings") && /(?:^|&)tab=ivy(?:&|$)/.test(q)),
     resolve: (p) => ({
       key: "ivy_settings",
-      label: "Manage IVY",
+      label: "IVY Settings",
       contextType: "settings",
-      purpose: "Manage IVY — enablement, autonomy level, and policy for this organisation’s digital employee.",
+      purpose: "IVY Settings — enablement, autonomy level, and policy for this organisation’s digital employee.",
       chips: [...chips.explain],
       path: p,
     }),

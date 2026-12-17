@@ -773,17 +773,50 @@ export const actionDefinitions: ActionDefinition[] = [
   {
     type: "send_tenant_message",
     label: "Send tenant message",
-    description: "Outbound tenant message — always Decision Centre",
+    description:
+      "Post a tenant-visible reply on an Inspect360 communications case (Decision Centre approval required)",
     risk: "legal",
     paramsSchema: z.object({
       caseId: z.string().min(1),
       body: z.string().min(1).max(5000),
+      channel: z.enum(["app", "email", "phone", "whatsapp", "sms"]).optional(),
     }),
-    execute: async () => {
-      throw new ActionDeniedError(
-        "Outbound tenant messaging is disabled until provider verification (HeyTeam/SMS)",
-        403,
-      );
+    execute: async (ctx) => {
+      const p = ctx.params as {
+        caseId?: string;
+        body?: string;
+        channel?: "app" | "email" | "phone" | "whatsapp" | "sms";
+      };
+      const caseId = String(p.caseId || "").trim();
+      const body = String(p.body || "").trim();
+      if (!caseId || !body) {
+        throw new ActionDeniedError("caseId and body are required", 400);
+      }
+      const { getCaseById, addMessage } = await import("../../communications/service");
+      const existing = await getCaseById(ctx.organizationId, caseId);
+      if (!existing) throw new ActionDeniedError("Communications case not found", 404);
+      if (!existing.tenantId) {
+        throw new ActionDeniedError("Case has no linked tenant — cannot send tenant message", 400);
+      }
+      const result = await addMessage({
+        organizationId: ctx.organizationId,
+        caseId,
+        body,
+        visibility: "tenant",
+        direction: "outbound",
+        channel: p.channel || "app",
+        authorUserId: ctx.userId,
+        actorType: "user",
+      });
+      if (!result) throw new ActionDeniedError("Failed to post tenant message", 500);
+      return {
+        ok: true,
+        message: "Tenant message posted to communications case",
+        domainRefs: [
+          { type: "communications", id: caseId, href: `/communications/${caseId}` },
+        ],
+        data: { messageId: result.message.id, channel: p.channel || "app" },
+      };
     },
   },
 
@@ -1479,6 +1512,50 @@ export const actionDefinitions: ActionDefinition[] = [
           { type: "operational_case", id: result.caseId, href: "/ivy" },
         ],
         data: result as any,
+      };
+    },
+  },
+  {
+    type: "authorise_quote_for_work_order",
+    label: "Authorise quote for work order",
+    description: "Authorise the exact current quote version; never initiates payment",
+    risk: "financial",
+    paramsSchema: z.object({
+      quoteId: z.string().min(1),
+      workOrderId: z.string().min(1),
+      totalMinor: z.number().int().positive(),
+      versionNumber: z.number().int().positive(),
+      payloadHash: z.string().length(64),
+      budgetScope: z.string().min(1).max(128),
+    }),
+    execute: async (ctx) => {
+      if (!ctx.proposalId) {
+        throw new ActionDeniedError("Quote authorisation requires a versioned proposal", 403);
+      }
+      const { authoriseQuoteForWorkOrder } = await import("../financialDecisionService");
+      const workOrder = await authoriseQuoteForWorkOrder({
+        organizationId: ctx.organizationId,
+        proposalId: ctx.proposalId,
+        ...(ctx.params as {
+          quoteId: string;
+          workOrderId: string;
+          totalMinor: number;
+          versionNumber: number;
+          payloadHash: string;
+          budgetScope: string;
+        }),
+      });
+      return {
+        ok: true,
+        message: "Exact quote version authorised; no payment initiated",
+        domainRefs: [
+          { type: "work_order", id: workOrder.id, href: `/work-orders/${workOrder.id}` },
+        ],
+        data: {
+          approvedQuoteId: workOrder.approvedQuoteId,
+          authorisedTotalMinor: workOrder.authorisedTotalMinor,
+          paymentInitiated: false,
+        },
       };
     },
   },

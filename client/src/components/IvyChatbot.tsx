@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useLocation } from "wouter";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/useAuth";
@@ -8,7 +8,16 @@ import {
   IvyDigitalEmployeePanel,
   readPanelExpandedDefault,
 } from "@/components/ivy/IvyDigitalEmployeePanel";
+import { IvyProactiveToast } from "@/components/ivy/IvyProactiveToast";
+import {
+  IvyIntro,
+  IvyTips,
+  shouldShowIvyIntro,
+  shouldShowIvyTips,
+} from "@/components/ivy/intro/IvyIntro";
+import { deriveIvyMood, moodToCharacterState } from "@/components/ivy/deriveIvyMood";
 import { resolveIvyPageContext } from "@/components/ivy/IvyPageContext";
+import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
 import { cn } from "@/lib/utils";
 
 const IVY_FAB_ROLES = new Set(["owner", "clerk", "compliance", "maintenance_admin"]);
@@ -22,6 +31,10 @@ export function IvyChatbot() {
   const [location] = useLocation();
   const [isOpen, setIsOpen] = useState(false);
   const [expanded, setExpanded] = useState(readPanelExpandedDefault);
+  const [showIntro, setShowIntro] = useState(false);
+  const [showTips, setShowTips] = useState(false);
+  const [toastActive, setToastActive] = useState(false);
+  const [idleMs, setIdleMs] = useState(0);
 
   const roleOk = !!user?.role && IVY_FAB_ROLES.has(user.role);
   // Include query string so tabs like /maintenance?tab=work-orders resolve correctly
@@ -46,10 +59,54 @@ export function IvyChatbot() {
     retry: false,
   });
 
+  const { data: attention } = useQuery<{
+    highCount?: number;
+    items?: DockAttentionItem[];
+  }>({
+    queryKey: ["/api/ivy/attention"],
+    queryFn: async () => (await apiRequest("GET", "/api/ivy/attention")).json(),
+    enabled: roleOk && !!status?.enabled,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const highCount = Math.max(0, Number(attention?.highCount || 0));
+  const badgeLabel = highCount > 9 ? "9+" : highCount > 0 ? String(highCount) : null;
+  const attentionItems = Array.isArray(attention?.items) ? attention!.items! : [];
+
+  useEffect(() => {
+    if (!roleOk || !status?.enabled) return;
+    setShowIntro(shouldShowIvyIntro());
+    setShowTips(shouldShowIvyTips());
+  }, [roleOk, status?.enabled]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setIdleMs(0);
+      return;
+    }
+    const t = window.setInterval(() => setIdleMs((ms) => ms + 5_000), 5_000);
+    return () => window.clearInterval(t);
+  }, [isOpen]);
+
+  const fabMood = deriveIvyMood({ highCount, idleMs });
+  const fabState = moodToCharacterState(fabMood);
+
   if (!roleOk) return null;
 
   return (
     <>
+      {showIntro ? (
+        <IvyIntro
+          open
+          onDone={() => {
+            setShowIntro(false);
+            setShowTips(shouldShowIvyTips());
+          }}
+        />
+      ) : null}
+
       {!isOpen ? (
         <div className="group/ivy-fab fixed bottom-6 right-6 z-[99999] flex items-end gap-2">
           <div
@@ -68,19 +125,56 @@ export function IvyChatbot() {
             type="button"
             onClick={() => setIsOpen(true)}
             className={cn(
-              "relative h-16 w-16 rounded-full shadow-2xl",
-              "bg-gradient-to-br from-primary via-[color:var(--brand-teal)] to-[color:var(--brand-teal-deep)]",
-              "border-2 border-white/40 flex items-center justify-center",
-              "cursor-pointer transition-transform hover:scale-105",
+              "group/ivy-btn relative h-[4.75rem] w-[4.75rem] rounded-full",
+              "flex items-center justify-center overflow-visible",
+              "bg-gradient-to-b from-white via-[color:var(--brand-mist,#e5f8f7)] to-[#d7f3f1]",
+              "border-[3px] border-white",
+              "shadow-[0_10px_28px_rgba(0,51,78,0.18),0_2px_8px_rgba(0,189,184,0.18),inset_0_1px_0_rgba(255,255,255,0.9)]",
+              "cursor-pointer transition-transform duration-200 hover:scale-105",
+              "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/25",
             )}
-            style={{ minWidth: 64, minHeight: 64 }}
+            style={{ minWidth: 76, minHeight: 76 }}
             data-testid="button-ivy-open"
-            aria-label="Open IVY Digital Employee. Hi, I'm IVY. Ask me anything about operations."
+            aria-label={
+              badgeLabel
+                ? `Open IVY Digital Employee. ${badgeLabel} high-priority items need attention.`
+                : "Open IVY Digital Employee. Hi, I'm IVY. Ask me anything about operations."
+            }
           >
-            <IvyCharacter state="idle" size="lg" />
-            <span className="absolute bottom-1 right-1 h-3 w-3 rounded-full border-2 border-white bg-[color:var(--brand-success)]" />
+            <span
+              className="pointer-events-none absolute inset-1 rounded-full bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.95),transparent_55%)]"
+              aria-hidden
+            />
+            <span className="relative z-[1] drop-shadow-[0_2px_4px_rgba(0,51,78,0.12)]">
+              <IvyCharacter state={fabState} size="lg" />
+            </span>
+            {badgeLabel ? (
+              <span
+                className="absolute -top-0.5 -right-0.5 z-[2] min-w-[1.35rem] h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-md"
+                data-testid="ivy-fab-badge"
+              >
+                {badgeLabel}
+              </span>
+            ) : (
+              <span className="absolute bottom-1 right-1 z-[2] h-3 w-3 rounded-full border-2 border-white bg-[color:var(--brand-success)] shadow-sm" />
+            )}
           </button>
         </div>
+      ) : null}
+
+      {status?.enabled && !isOpen && !showIntro ? (
+        <IvyProactiveToast
+          items={attentionItems}
+          pageKey={page.pageKey || page.contextType}
+          onOpenPanel={() => setIsOpen(true)}
+          visible
+          onActiveChange={setToastActive}
+        />
+      ) : null}
+
+      {/* Tips share the same dock chrome; defer while an attention toast is up. */}
+      {status?.enabled && !isOpen && !showIntro && showTips && !toastActive ? (
+        <IvyTips visible onDismiss={() => setShowTips(false)} />
       ) : null}
 
       <IvyDigitalEmployeePanel
@@ -97,6 +191,7 @@ export function IvyChatbot() {
         expanded={expanded}
         onToggleExpand={() => setExpanded((v) => !v)}
         asksToday={usage?.asksToday ?? null}
+        attentionItems={attentionItems}
       />
     </>
   );

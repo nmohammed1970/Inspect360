@@ -73,16 +73,38 @@ export function selectRelevantAskSources(
   }
 
   const picked: IvyEvidenceSource[] = [];
-  if (/\binspection/.test(m) || /\boverdue\b/.test(m)) {
-    picked.push(...take("inspection", 8));
+  const wantsUnassigned = /\bunassign(?:ed)?\b/.test(m);
+  const wantsInspection = /\binspection/.test(m);
+  const wantsOverdue = /\boverdue\b/.test(m);
+
+  // "Unassigned inspections" → only unassigned inspection cards (not overdue dump / maintenance)
+  if (wantsUnassigned && wantsInspection) {
+    picked.push(
+      ...sources
+        .filter((s) => s.type === "inspection" && /unassigned/i.test(s.label))
+        .slice(0, 8),
+    );
+  } else if (wantsOverdue && wantsInspection) {
+    picked.push(
+      ...sources
+        .filter((s) => s.type === "inspection" && /overdue/i.test(s.label))
+        .slice(0, 8),
+    );
+  } else if (wantsInspection || wantsOverdue) {
+    // Prefer overdue-labeled cards first when both labels exist for the same id
+    const inspectionSources = sources.filter((s) => s.type === "inspection");
+    const overdueFirst = [
+      ...inspectionSources.filter((s) => /overdue/i.test(s.label)),
+      ...inspectionSources.filter((s) => !/overdue/i.test(s.label)),
+    ];
+    picked.push(...overdueFirst.slice(0, 8));
   }
   if (/\b(compliance|certificate|expir(?:y|ies|ed|ing)|gas safe|epc|eicr|insurance)\b/.test(m)) {
     picked.push(...take("compliance", 8));
   }
   if (
-    /\b(maintenance|repair|defect|fault|work[- ]?order|unassigned|urgent|assignee|smoke alarm|leak)\b/.test(
-      m,
-    )
+    /\b(maintenance|repair|defect|fault|work[- ]?order|urgent|assignee|smoke alarm|leak)\b/.test(m) ||
+    (wantsUnassigned && !wantsInspection)
   ) {
     picked.push(...take("maintenance", 8));
   }

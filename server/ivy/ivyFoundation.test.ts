@@ -44,8 +44,13 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
   );
   assert.equal(
     effectiveAutonomy({ autonomyLevel: "autopilot", pauseAutomation: true }),
-    "observer",
-    "pause forces most-restrictive observer",
+    "assistant",
+    "pause forces most-restrictive assistant",
+  );
+  assert.equal(
+    effectiveAutonomy({ autonomyLevel: "observer", pauseAutomation: false }),
+    "assistant",
+    "legacy observer normalizes to assistant",
   );
 
   const assistant = {
@@ -94,8 +99,10 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
     compactChatHistory,
     IVY_RESPONSE_FORMAT_RULES,
   } = await import("./responseFormat");
-  assert.ok(IVY_RESPONSE_FORMAT_RULES.includes("## Summary"));
-  assert.ok(IVY_RESPONSE_FORMAT_RULES.length < 350, "format rules stay short for token budget");
+  assert.ok(IVY_RESPONSE_FORMAT_RULES.includes("## Key findings"));
+  assert.ok(!IVY_RESPONSE_FORMAT_RULES.includes("## Summary"));
+  assert.ok(/do not label it Summary/i.test(IVY_RESPONSE_FORMAT_RULES));
+  assert.ok(IVY_RESPONSE_FORMAT_RULES.length < 400, "format rules stay short for token budget");
 
   const snap = formatIvySnapshotMarkdown({
     summary: {
@@ -107,6 +114,7 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
       draftInspections: 0,
       inProgressInspections: 2,
       completedInspections: 30,
+      unassignedInspections: 4,
       totalComplianceDocuments: 20,
       expiredCompliance: 1,
       expiringCompliance: 4,
@@ -132,9 +140,10 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
     snapshotAt: "2026-04-10T09:00:00.000Z",
     gaps: ["Missing assignee on MR-1"],
   });
-  assert.ok(snap.includes("## Summary"));
+  assert.ok(!snap.includes("## Summary"));
   assert.ok(snap.includes("## Key findings"));
   assert.ok(snap.includes("- Overdue inspections: 3"));
+  assert.ok(snap.includes("- Unassigned inspections: 4"));
   assert.ok(snap.includes("Active tenants: 9"));
   assert.ok(snap.includes("Overdue rent periods: 2"));
   assert.ok(snap.includes("## Gaps / unknowns"));
@@ -162,6 +171,7 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
         draftInspections: 0,
         inProgressInspections: 2,
         completedInspections: 30,
+        unassignedInspections: 4,
         totalComplianceDocuments: 20,
         expiredCompliance: 1,
         expiringCompliance: 4,
@@ -193,6 +203,11 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
         href: `/inspections/i${i}`,
         address: "should-drop",
       })),
+      unassignedInspectionsList: Array.from({ length: 4 }, (_, i) => ({
+        id: `u${i}`,
+        property: `U${i}`,
+        href: `/inspections/u${i}`,
+      })),
       expiredComplianceList: [],
       expiringComplianceList: [],
       urgentMaintenanceList: [],
@@ -215,6 +230,7 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
     5,
   );
   assert.equal(payload.overdue.length, 5);
+  assert.equal(payload.unassignedInspections.length, 4);
   assert.ok(!("href" in payload.overdue[0]));
   assert.ok(!("address" in payload.properties[0]));
   assert.equal(payload.properties.length, 5);

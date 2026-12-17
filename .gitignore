@@ -46,3 +46,6 @@ Thumbs.db
 .expo/
 .local/
 .agent/
+
+# IVY acceptance-pack runs (local tests, evidence, PDF). Not source.
+/ivy-acceptance-run/

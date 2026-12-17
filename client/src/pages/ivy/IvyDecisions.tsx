@@ -52,6 +52,23 @@ export default function IvyDecisions() {
     [decisions, selectedId],
   );
 
+  const bulkSelectedCount = useMemo(
+    () => decisions.filter((d) => selectedBulk[d.id]).length,
+    [decisions, selectedBulk],
+  );
+  const allBulkSelected = decisions.length > 0 && bulkSelectedCount === decisions.length;
+  const someBulkSelected = bulkSelectedCount > 0 && !allBulkSelected;
+
+  const toggleSelectAll = () => {
+    if (allBulkSelected) {
+      setSelectedBulk({});
+      return;
+    }
+    const next: Record<string, boolean> = {};
+    for (const d of decisions) next[d.id] = true;
+    setSelectedBulk(next);
+  };
+
   const resolve = useMutation({
     mutationFn: async (input: { id: string; action: string; reason?: string }) =>
       (
@@ -199,9 +216,30 @@ export default function IvyDecisions() {
       ) : (
         <div className="grid gap-4 lg:grid-cols-5">
           <Card className="lg:col-span-2">
-            <CardHeader className="pb-2">
-              <CardTitle className="text-base">Queue</CardTitle>
-              <CardDescription>{decisions.length} item(s)</CardDescription>
+            <CardHeader className="pb-2 space-y-2">
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <CardTitle className="text-base">Queue</CardTitle>
+                  <CardDescription>
+                    {decisions.length} item(s)
+                    {bulkSelectedCount > 0 ? ` · ${bulkSelectedCount} selected` : ""}
+                  </CardDescription>
+                </div>
+              </div>
+              <label className="flex items-center gap-2 text-xs font-medium text-muted-foreground cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  className="rounded border-border"
+                  checked={allBulkSelected}
+                  ref={(el) => {
+                    if (el) el.indeterminate = someBulkSelected;
+                  }}
+                  onChange={toggleSelectAll}
+                  aria-label="Select all queue items"
+                  data-testid="ivy-decisions-select-all"
+                />
+                Select all
+              </label>
             </CardHeader>
             <CardContent className="space-y-2 max-h-[70vh] overflow-auto">
               {decisions.map((d) => (

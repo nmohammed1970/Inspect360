@@ -1,10 +1,11 @@
 import { and, desc, eq, isNull } from "drizzle-orm";
 import { db } from "../db";
 import { ivyPolicies } from "@shared/ivySchema";
-import { organizations } from "@shared/schema";
+import { organizations, users } from "@shared/schema";
 import { writeIvyAudit } from "./audit";
 import { EMPLOYEE_DEFAULT_ACTIONS } from "./actions/defaults";
 import { getActionDefinition, isHighRiskAction } from "./actions/registry";
+import { simulateHolidayCover } from "./portfolioIntelligenceRules";
 
 /** Default allowlist for new policies — Employee write set minus hard-gated actions. */
 export const DEFAULT_PERMITTED_ACTIONS = [...EMPLOYEE_DEFAULT_ACTIONS];
@@ -51,6 +52,8 @@ export async function updatePolicy(
   patch: {
     autonomyLevel?: string;
     pauseAutomation?: boolean;
+    designatedCoverUserId?: string | null;
+    dryRun?: boolean;
     briefingHour?: number;
     briefingMinute?: number;
     briefingTimezone?: string;
@@ -58,29 +61,77 @@ export async function updatePolicy(
     hourlyCostMinor?: number | null;
     permittedActionsJson?: string[];
     rulesJson?: Record<string, unknown>;
+    expectedVersion?: number;
   },
 ) {
   const current = await getCurrentPolicy(organizationId);
+  if (
+    patch.expectedVersion !== undefined &&
+    patch.expectedVersion !== current.version
+  ) {
+    const error = new Error("Policy changed concurrently — refresh and retry") as Error & {
+      status?: number;
+    };
+    error.status = 409;
+    throw error;
+  }
+  if (patch.designatedCoverUserId) {
+    const [cover] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, patch.designatedCoverUserId),
+          eq(users.organizationId, organizationId),
+          eq(users.isActive, true),
+        ),
+      )
+      .limit(1);
+    if (!cover) {
+      const error = new Error("Designated cover must be an active organisation user") as Error & {
+        status?: number;
+      };
+      error.status = 400;
+      throw error;
+    }
+  }
   const nextVersion = (current.version || 1) + 1;
-  const [created] = await db
-    .insert(ivyPolicies)
-    .values({
-      organizationId,
-      version: nextVersion,
-      autonomyLevel: patch.autonomyLevel ?? current.autonomyLevel,
-      pauseAutomation: patch.pauseAutomation ?? current.pauseAutomation,
-      briefingHour: patch.briefingHour ?? current.briefingHour,
-      briefingMinute: patch.briefingMinute ?? current.briefingMinute,
-      briefingTimezone: patch.briefingTimezone ?? current.briefingTimezone,
-      maxSpendMinor: patch.maxSpendMinor ?? current.maxSpendMinor,
-      hourlyCostMinor:
-        patch.hourlyCostMinor !== undefined ? patch.hourlyCostMinor : current.hourlyCostMinor,
-      permittedActionsJson: patch.permittedActionsJson ?? current.permittedActionsJson,
-      rulesJson: patch.rulesJson ?? current.rulesJson,
-      createdByUserId: userId,
-      effectiveAt: new Date(),
-    })
-    .returning();
+  let created!: typeof ivyPolicies.$inferSelect;
+  try {
+    [created] = await db
+      .insert(ivyPolicies)
+      .values({
+        organizationId,
+        version: nextVersion,
+        autonomyLevel: patch.autonomyLevel ?? current.autonomyLevel,
+        pauseAutomation: patch.pauseAutomation ?? current.pauseAutomation,
+        designatedCoverUserId:
+          patch.designatedCoverUserId !== undefined
+            ? patch.designatedCoverUserId
+            : current.designatedCoverUserId,
+        dryRun: patch.dryRun ?? current.dryRun,
+        briefingHour: patch.briefingHour ?? current.briefingHour,
+        briefingMinute: patch.briefingMinute ?? current.briefingMinute,
+        briefingTimezone: patch.briefingTimezone ?? current.briefingTimezone,
+        maxSpendMinor: patch.maxSpendMinor ?? current.maxSpendMinor,
+        hourlyCostMinor:
+          patch.hourlyCostMinor !== undefined
+            ? patch.hourlyCostMinor
+            : current.hourlyCostMinor,
+        permittedActionsJson: patch.permittedActionsJson ?? current.permittedActionsJson,
+        rulesJson: patch.rulesJson ?? current.rulesJson,
+        createdByUserId: userId,
+        effectiveAt: new Date(),
+      })
+      .returning();
+  } catch (error) {
+    if ((error as { code?: string }).code !== "23505") throw error;
+    const conflict = new Error(
+      "Policy changed concurrently — refresh and retry",
+    ) as Error & { status?: number };
+    conflict.status = 409;
+    throw conflict;
+  }
 
   await writeIvyAudit({
     organizationId,
@@ -109,6 +160,8 @@ export function policyDiff(before: any, after: any) {
   const keys = [
     "autonomyLevel",
     "pauseAutomation",
+    "designatedCoverUserId",
+    "dryRun",
     "briefingHour",
     "briefingMinute",
     "briefingTimezone",
@@ -126,44 +179,75 @@ export function policyDiff(before: any, after: any) {
     .filter((r) => r.changed);
 }
 
-/** Most restrictive autonomy wins. Emergency escalation cannot be suppressed by pause. */
-export function effectiveAutonomy(policy: { autonomyLevel?: string | null; pauseAutomation?: boolean }) {
-  if (policy.pauseAutomation) return "observer";
-  return policy.autonomyLevel || "employee";
+export async function simulatePolicyHolidayCover(
+  organizationId: string,
+  candidate: {
+    pauseAutomation?: boolean;
+    designatedCoverUserId?: string | null;
+    permittedActionsJson?: string[];
+  },
+) {
+  const current = await getCurrentPolicy(organizationId);
+  const coverUserId =
+    candidate.designatedCoverUserId !== undefined
+      ? candidate.designatedCoverUserId
+      : current.designatedCoverUserId;
+  let coverIsActive = false;
+  if (coverUserId) {
+    const [cover] = await db
+      .select({ id: users.id })
+      .from(users)
+      .where(
+        and(
+          eq(users.id, coverUserId),
+          eq(users.organizationId, organizationId),
+          eq(users.isActive, true),
+        ),
+      )
+      .limit(1);
+    coverIsActive = Boolean(cover);
+  }
+  return simulateHolidayCover({
+    pauseAutomation:
+      candidate.pauseAutomation ?? current.pauseAutomation,
+    designatedCoverUserId: coverUserId || null,
+    coverIsActive,
+    enabledActions:
+      candidate.permittedActionsJson ??
+      (current.permittedActionsJson as string[]),
+  });
 }
 
-/** Soft-rollout: new Employee defaults stay available on older policy snapshots. */
-const EMPLOYEE_DEFAULT_ROLLOUT = [
-  "create_property",
-  "update_property",
-  "delete_property",
-  "create_block",
-  "update_block",
-  "delete_block",
-  "create_maintenance",
-  "create_inspection",
-] as const;
+const SELECTABLE_AUTONOMY = new Set(["assistant", "employee", "autopilot"]);
+
+/**
+ * Effective autonomy for Act gating.
+ * Selectable ladder: assistant → employee → autopilot (no Observer).
+ * Pause forces the most restrictive selectable level (assistant).
+ * Legacy "observer" policies normalize to assistant.
+ */
+export function effectiveAutonomy(policy: { autonomyLevel?: string | null; pauseAutomation?: boolean }) {
+  if (policy.pauseAutomation) return "assistant";
+  const raw = policy.autonomyLevel || "employee";
+  if (raw === "observer" || !SELECTABLE_AUTONOMY.has(raw)) return "assistant";
+  return raw;
+}
 
 export function isActionPermitted(
   policy: { permittedActionsJson?: unknown },
   actionType: string,
 ): boolean {
   const list = policy.permittedActionsJson;
-  if (!Array.isArray(list) || list.length === 0) return true;
-  if (list.includes(actionType)) return true;
-  // Soft-rollout: newer Employee CRUD actions stay available on older allowlist snapshots.
-  // (Stored policies predate these types and would otherwise 403 every create_property preview.)
-  if ((EMPLOYEE_DEFAULT_ROLLOUT as readonly string[]).includes(actionType)) {
-    return true;
-  }
-  return false;
+  if (!Array.isArray(list) || list.length === 0) return false;
+  return list.includes(actionType);
 }
 
 /**
  * Whether Act requires Decision Centre before the worker runs adapters.
- * - observer / assistant: always
+ * - assistant: always
  * - any spend / high-risk class: always
  * - employee + low risk + permitted: no (confirm → execute)
+ * - autopilot: low-risk allowlisted may run; hard gates still apply
  */
 export function actionRequiresApproval(
   policy: { autonomyLevel?: string | null; maxSpendMinor?: number | null; pauseAutomation?: boolean },
@@ -171,7 +255,6 @@ export function actionRequiresApproval(
   estimatedCostMinor?: number | null,
 ) {
   const level = effectiveAutonomy(policy);
-  if (level === "observer") return true;
   if (level === "assistant") return true;
   if ((estimatedCostMinor || 0) > 0) return true;
   if (isHighRiskAction(actionType)) return true;

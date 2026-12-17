@@ -133,6 +133,25 @@ const OPS_ALLOW: Array<{ re: RegExp; reason: string }> = [
     reason: "ops_question_shape",
   },
   {
+    // Natural “attention / focus / priority” asks — same as briefing Act now / Review today
+    // Allow common typos: requied / reqired / attenton
+    re: /\b(?:what|which|anything|everything|items?|things?|work|jobs?|tasks?|issues?|alerts?|priorit(?:y|ies)|exceptions?)\b.{0,48}\b(?:need(?:s|ed)?|requir\w*|req(?:uire|uied|ired)?)\b.{0,24}\b(?:my |our |the )?(?:attention|attenton|action|review|focus)\b/i,
+    reason: "attention_queue",
+  },
+  {
+    re: /\b(?:needs? (?:my |our )?(?:attention|attenton|action|review)|what (?:should|do) i (?:focus on|look at|prioriti[sz]e|do (?:first|next|today))|what(?:'s| is) (?:urgent|overdue|blocking|outstanding|pending)|act now|review today|keep an eye on|do next|top priorit(?:y|ies)|attention (?:items?|queue|list)|who still needs)\b/i,
+    reason: "attention_focus",
+  },
+  {
+    // Finding cards → Ask IVY (“explain this alert / what should I do next”)
+    re: /\b(?:explain|tell me about|what should i do(?: next)?).{0,80}\b(?:alert|priority|finding|issue|fault|defect|maintenance|compliance|inspection|insurance|socket|damp|leak|boiler|smoke)\b/i,
+    reason: "finding_followup",
+  },
+  {
+    re: /\bfor this organisation['']?s (?:maintenance|compliance|finance|operations|portfolio)\b/i,
+    reason: "this_org_ops_prefix",
+  },
+  {
     re: /\b(how many|counts?|status of|open requests?|in progress|kpis?|alert queues?|safety[- ]critical)\b/i,
     reason: "ops_metrics",
   },

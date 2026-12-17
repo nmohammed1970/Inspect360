@@ -6,11 +6,18 @@ import {
   boolean,
   integer,
   timestamp,
+  date,
   jsonb,
   uniqueIndex,
   index,
 } from "drizzle-orm/pg-core";
-import { organizations, users } from "./schema";
+import {
+  organizations,
+  properties,
+  rentPeriods,
+  tenantAssignments,
+  users,
+} from "./schema";
 
 /** Versioned IVY policy / autonomy settings per organisation (and optional portfolio/workflow scope). */
 export const ivyPolicies = pgTable(
@@ -23,9 +30,11 @@ export const ivyPolicies = pgTable(
     portfolioId: varchar("portfolio_id"),
     workflowType: varchar("workflow_type", { length: 64 }),
     version: integer("version").notNull().default(1),
-    // observer | assistant | employee | autopilot
+    // assistant | employee | autopilot (legacy "observer" normalizes to assistant)
     autonomyLevel: varchar("autonomy_level", { length: 32 }).notNull().default("employee"),
     pauseAutomation: boolean("pause_automation").notNull().default(false),
+    designatedCoverUserId: varchar("designated_cover_user_id").references(() => users.id),
+    dryRun: boolean("dry_run").notNull().default(true),
     briefingHour: integer("briefing_hour").notNull().default(8),
     briefingMinute: integer("briefing_minute").notNull().default(30),
     briefingTimezone: varchar("briefing_timezone", { length: 64 }).notNull().default("Europe/London"),
@@ -40,6 +49,12 @@ export const ivyPolicies = pgTable(
   (t) => [
     index("idx_ivy_policies_org").on(t.organizationId),
     index("idx_ivy_policies_org_version").on(t.organizationId, t.version),
+    uniqueIndex("uq_ivy_policy_scope_version").on(
+      t.organizationId,
+      sql`COALESCE(${t.portfolioId}, '')`,
+      sql`COALESCE(${t.workflowType}, '')`,
+      t.version,
+    ),
   ],
 );
 
@@ -88,6 +103,12 @@ export const operationalCases = pgTable(
     index("idx_operational_cases_org").on(t.organizationId),
     index("idx_operational_cases_org_state").on(t.organizationId, t.state),
     index("idx_operational_cases_property").on(t.propertyId),
+    uniqueIndex("uq_operational_case_maintenance")
+      .on(t.organizationId, t.linkedMaintenanceId)
+      .where(sql`${t.linkedMaintenanceId} IS NOT NULL`),
+    uniqueIndex("uq_operational_case_compliance")
+      .on(t.organizationId, t.linkedComplianceId)
+      .where(sql`${t.linkedComplianceId} IS NOT NULL`),
   ],
 );
 
@@ -216,6 +237,8 @@ export const ivyActionProposals = pgTable(
     riskFlagsJson: jsonb("risk_flags_json").$type<string[]>().notNull().default([]),
     requiresApproval: boolean("requires_approval").notNull().default(true),
     estimatedCostMinor: integer("estimated_cost_minor"),
+    payloadHash: varchar("payload_hash", { length: 64 }),
+    sourceVersion: varchar("source_version", { length: 128 }),
     // draft | pending | approved | rejected | expired | cancelled | executed
     status: varchar("status", { length: 32 }).notNull().default("pending"),
     recordVersion: integer("record_version").notNull().default(1),
@@ -412,6 +435,11 @@ export const ivyJobs = pgTable(
   (t) => [
     index("idx_ivy_jobs_org_status").on(t.organizationId, t.status),
     index("idx_ivy_jobs_next_run").on(t.nextRunAt),
+    uniqueIndex("uq_ivy_jobs_active_case_type")
+      .on(t.organizationId, t.caseId, t.jobType)
+      .where(
+        sql`${t.caseId} IS NOT NULL AND ${t.status} NOT IN ('completed', 'cancelled', 'dead_letter')`,
+      ),
   ],
 );
 
@@ -519,4 +547,294 @@ export const ivyMonitorRuns = pgTable(
     createdAt: timestamp("created_at").defaultNow(),
   },
   (t) => [index("idx_ivy_monitor_runs_org").on(t.organizationId, t.startedAt)],
+);
+
+/**
+ * Persisted external-effect intent. Live delivery remains disabled unless both
+ * the organisation feature flag and provider verification are explicitly true.
+ */
+export const ivyProviderEffects = pgTable(
+  "ivy_provider_effects",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    caseId: varchar("case_id").references(() => operationalCases.id),
+    effectType: varchar("effect_type", { length: 64 }).notNull(),
+    channel: varchar("channel", { length: 32 }).notNull(),
+    recipientRef: varchar("recipient_ref", { length: 255 }).notNull(),
+    templateKey: varchar("template_key", { length: 128 }),
+    payloadJson: jsonb("payload_json").$type<Record<string, unknown>>().notNull().default({}),
+    idempotencyKey: varchar("idempotency_key", { length: 255 }).notNull(),
+    deliveryMode: varchar("delivery_mode", { length: 16 }).notNull().default("fake"),
+    status: varchar("status", { length: 32 }).notNull().default("recorded"),
+    providerRef: varchar("provider_ref", { length: 255 }),
+    deliveredAt: timestamp("delivered_at"),
+    acknowledgedAt: timestamp("acknowledged_at"),
+    lastError: text("last_error"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_provider_effect_key").on(t.organizationId, t.idempotencyKey),
+    index("idx_ivy_provider_effect_case").on(t.caseId),
+    index("idx_ivy_provider_effect_status").on(t.organizationId, t.status),
+  ],
+);
+
+/** Durable, model-independent safety escalation and acknowledgement state. */
+export const ivyEmergencyEscalations = pgTable(
+  "ivy_emergency_escalations",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    caseId: varchar("case_id").references(() => operationalCases.id),
+    sourceType: varchar("source_type", { length: 64 }).notNull(),
+    sourceRecordId: varchar("source_record_id").notNull(),
+    idempotencyKey: varchar("idempotency_key", { length: 255 }).notNull(),
+    playbookKey: varchar("playbook_key", { length: 128 }).notNull(),
+    status: varchar("status", { length: 32 }).notNull().default("pending"),
+    coverUserIdsJson: jsonb("cover_user_ids_json").$type<string[]>().notNull().default([]),
+    currentCoverIndex: integer("current_cover_index").notNull().default(0),
+    currentCoverUserId: varchar("current_cover_user_id").references(() => users.id),
+    providerEffectId: varchar("provider_effect_id").references(() => ivyProviderEffects.id),
+    acknowledgementTimeoutMinutes: integer("acknowledgement_timeout_minutes")
+      .notNull()
+      .default(10),
+    acknowledgementDueAt: timestamp("acknowledgement_due_at").notNull(),
+    acknowledgedAt: timestamp("acknowledged_at"),
+    acknowledgedByUserId: varchar("acknowledged_by_user_id").references(() => users.id),
+    resolvedAt: timestamp("resolved_at"),
+    metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>().notNull().default({}),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_emergency_escalation_key").on(t.organizationId, t.idempotencyKey),
+    index("idx_ivy_emergency_due").on(t.status, t.acknowledgementDueAt),
+    index("idx_ivy_emergency_case").on(t.caseId),
+  ],
+);
+
+/** Atomic delegated-budget reservation; no payment is performed by this table. */
+export const ivyBudgetReservations = pgTable(
+  "ivy_budget_reservations",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    proposalId: varchar("proposal_id")
+      .notNull()
+      .references(() => ivyActionProposals.id),
+    caseId: varchar("case_id").references(() => operationalCases.id),
+    budgetScope: varchar("budget_scope", { length: 128 }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    status: varchar("status", { length: 32 }).notNull().default("reserved"),
+    expiresAt: timestamp("expires_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    releasedAt: timestamp("released_at"),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_budget_proposal").on(t.organizationId, t.proposalId),
+    index("idx_ivy_budget_scope").on(t.organizationId, t.budgetScope, t.status),
+  ],
+);
+
+/** Human-owned, effective-dated compliance rule pack. */
+export const ivyComplianceRules = pgTable(
+  "ivy_compliance_rules",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").references(() => organizations.id),
+    jurisdiction: varchar("jurisdiction", { length: 64 }).notNull(),
+    obligationType: varchar("obligation_type", { length: 128 }).notNull(),
+    propertyType: varchar("property_type", { length: 64 }),
+    tenureType: varchar("tenure_type", { length: 64 }),
+    version: integer("version").notNull(),
+    effectiveFrom: date("effective_from").notNull(),
+    effectiveTo: date("effective_to"),
+    renewalLeadDays: integer("renewal_lead_days").notNull(),
+    validityDays: integer("validity_days"),
+    rulesJson: jsonb("rules_json").$type<Record<string, unknown>>().notNull().default({}),
+    approvedByUserId: varchar("approved_by_user_id").references(() => users.id),
+    approvedAt: timestamp("approved_at"),
+    isActive: boolean("is_active").notNull().default(false),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_compliance_rule_version").on(
+      sql`COALESCE(${t.organizationId}, '')`,
+      t.jurisdiction,
+      t.obligationType,
+      t.version,
+    ),
+    index("idx_ivy_compliance_rule_effective").on(
+      t.organizationId,
+      t.obligationType,
+      t.effectiveFrom,
+    ),
+  ],
+);
+
+export const ivyComplianceObligations = pgTable(
+  "ivy_compliance_obligations",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    propertyId: varchar("property_id"),
+    blockId: varchar("block_id"),
+    complianceDocumentId: varchar("compliance_document_id"),
+    ruleId: varchar("rule_id").references(() => ivyComplianceRules.id),
+    obligationType: varchar("obligation_type", { length: 128 }).notNull(),
+    state: varchar("state", { length: 32 }).notNull().default("unknown"),
+    dueAt: timestamp("due_at"),
+    nextActionAt: timestamp("next_action_at"),
+    ownerUserId: varchar("owner_user_id").references(() => users.id),
+    verifiedEvidenceId: varchar("verified_evidence_id"),
+    recordVersion: integer("record_version").notNull().default(1),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ivy_compliance_obligation_due").on(t.organizationId, t.state, t.dueAt),
+    uniqueIndex("uq_ivy_compliance_obligation_scope").on(
+      t.organizationId,
+      sql`COALESCE(${t.propertyId}, '')`,
+      sql`COALESCE(${t.blockId}, '')`,
+      t.obligationType,
+    ),
+  ],
+);
+
+export const ivyComplianceEvidence = pgTable(
+  "ivy_compliance_evidence",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    obligationId: varchar("obligation_id")
+      .notNull()
+      .references(() => ivyComplianceObligations.id),
+    complianceDocumentId: varchar("compliance_document_id"),
+    evidenceType: varchar("evidence_type", { length: 64 }).notNull(),
+    evidenceRef: varchar("evidence_ref", { length: 512 }).notNull(),
+    status: varchar("status", { length: 32 }).notNull().default("received"),
+    validFrom: timestamp("valid_from"),
+    validUntil: timestamp("valid_until"),
+    rejectionReason: text("rejection_reason"),
+    verifiedByUserId: varchar("verified_by_user_id").references(() => users.id),
+    verifiedAt: timestamp("verified_at"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ivy_compliance_evidence_obligation").on(t.obligationId),
+    uniqueIndex("uq_ivy_compliance_evidence_ref").on(t.organizationId, t.evidenceRef),
+  ],
+);
+
+/**
+ * Privacy boundary for shared-asset cases. Rows contain only internal assignment
+ * references; tenant-facing reads must filter by tenant_assignment_id.
+ */
+export const ivyCaseAffectedAssignments = pgTable(
+  "ivy_case_affected_assignments",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    caseId: varchar("case_id")
+      .notNull()
+      .references(() => operationalCases.id),
+    tenantAssignmentId: varchar("tenant_assignment_id")
+      .notNull()
+      .references(() => tenantAssignments.id),
+    propertyId: varchar("property_id")
+      .notNull()
+      .references(() => properties.id),
+    scope: varchar("scope", { length: 32 }).notNull(),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_case_affected_assignment").on(t.caseId, t.tenantAssignmentId),
+    index("idx_ivy_case_affected_tenant").on(
+      t.organizationId,
+      t.tenantAssignmentId,
+    ),
+  ],
+);
+
+/** Explicit human-owned reasons that suppress rent reminder proposals. */
+export const ivyRentReminderSuppressions = pgTable(
+  "ivy_rent_reminder_suppressions",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    rentPeriodId: varchar("rent_period_id")
+      .notNull()
+      .references(() => rentPeriods.id, { onDelete: "cascade" }),
+    tenantAssignmentId: varchar("tenant_assignment_id")
+      .notNull()
+      .references(() => tenantAssignments.id),
+    kind: varchar("kind", { length: 32 }).notNull(),
+    reason: text("reason").notNull(),
+    sourceRef: varchar("source_ref", { length: 255 }),
+    activeFrom: timestamp("active_from").notNull().defaultNow(),
+    activeUntil: timestamp("active_until"),
+    createdByUserId: varchar("created_by_user_id")
+      .notNull()
+      .references(() => users.id),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+  },
+  (t) => [
+    index("idx_ivy_rent_suppression_period").on(
+      t.organizationId,
+      t.rentPeriodId,
+      t.activeUntil,
+    ),
+  ],
+);
+
+/**
+ * Per-user opt-in IVY morning / urgent email digests (managers only).
+ * Sending is also gated by policy.rulesJson.emailDigestsEnabled (default off).
+ */
+export const ivyEmailSettings = pgTable(
+  "ivy_email_settings",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id")
+      .notNull()
+      .references(() => organizations.id),
+    userId: varchar("user_id")
+      .notNull()
+      .references(() => users.id, { onDelete: "cascade" }),
+    morningEnabled: boolean("morning_enabled").notNull().default(false),
+    morningHour: integer("morning_hour").notNull().default(8),
+    morningMinute: integer("morning_minute").notNull().default(0),
+    /** Bitmask: bit 0 = Sunday … bit 6 = Saturday. Default Mon–Fri = 0b0111110 = 62 */
+    daysMask: integer("days_mask").notNull().default(62),
+    urgentEnabled: boolean("urgent_enabled").notNull().default(false),
+    offeredAt: timestamp("offered_at"),
+    lastMorningSentOn: date("last_morning_sent_on"),
+    lastUrgentSentAt: timestamp("last_urgent_sent_at"),
+    /** Claim timestamp so concurrent workers cannot double-send. */
+    checkedAt: timestamp("checked_at"),
+    timezone: varchar("timezone", { length: 64 }).notNull().default("Europe/London"),
+    createdAt: timestamp("created_at").notNull().defaultNow(),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uq_ivy_email_settings_user").on(t.organizationId, t.userId),
+    index("idx_ivy_email_settings_org").on(t.organizationId),
+  ],
 );

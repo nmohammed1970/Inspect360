@@ -56,7 +56,7 @@ export async function listCuesForContext(input: {
     (policy.permittedActionsJson as string[] | null) || [],
   );
   const allow = (c: IvyCue | null): c is IvyCue =>
-    !!c && (permitted.size === 0 || permitted.has(c.actionType));
+    !!c && permitted.has(c.actionType);
 
   const cues: Array<IvyCue | null> = [];
   const { contextType, contextId } = input;

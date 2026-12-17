@@ -16,11 +16,14 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
 import { IvyCharacter } from "@/components/ivy/IvyCharacter";
+import { deriveIvyMood, moodToCharacterState } from "@/components/ivy/deriveIvyMood";
 import { IvyEntityCards, type IvyEvidenceSource } from "@/components/ivy/IvyEntityCards";
 import { IvySuggestionChips } from "@/components/ivy/IvySuggestionChips";
 import { IvyToolsMenu } from "@/components/ivy/IvyToolsMenu";
 import { IvyChatComposer } from "@/components/ivy/IvyChatComposer";
+import { IvyLivePriorities } from "@/components/ivy/IvyLivePriorities";
 import { defaultAskChips, type IvyPageContext } from "@/components/ivy/IvyPageContext";
+import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { parseLabeledActFields, wantsDefaultsOrDone } from "@shared/ivyActFormCatalog";
@@ -48,6 +51,8 @@ type Props = {
   expanded: boolean;
   onToggleExpand: () => void;
   asksToday?: number | null;
+  /** Live attention items from GET /api/ivy/attention — shown on open, no AI. */
+  attentionItems?: DockAttentionItem[];
 };
 
 const WIDTH_KEY = "ivy-de-panel-expanded";
@@ -60,9 +65,10 @@ export function IvyDigitalEmployeePanel({
   expanded,
   onToggleExpand,
   asksToday,
+  attentionItems = [],
 }: Props) {
   const { toast } = useToast();
-  const { state: sidebarState, isMobile } = useSidebar();
+  const { isMobile } = useSidebar();
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<IvyPanelMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
@@ -78,15 +84,11 @@ export function IvyDigitalEmployeePanel({
   } | null>(null);
   const scrollRef = useRef<HTMLDivElement>(null);
 
-  /** Expanded mode fills the main content area only — never covers the side menu. */
-  const expandedLeft = isMobile
-    ? "0px"
-    : sidebarState === "collapsed"
-      ? "var(--sidebar-width-icon, 3rem)"
-      : "var(--sidebar-width, 16rem)";
+  /** Charlie-style dock: fixed right width; expand widens but never covers the left nav. */
+  const panelWidthPx = isMobile ? "100vw" : expanded ? "min(720px, calc(100vw - 16rem))" : "480px";
 
   const { data: channelStatus } = useQuery<{
-    heyteam?: { connected?: boolean; note?: string };
+    tenantMessaging?: { connected?: boolean; note?: string };
     sms?: { connected?: boolean; note?: string };
     summary?: string;
   }>({
@@ -95,18 +97,30 @@ export function IvyDigitalEmployeePanel({
     staleTime: 60_000,
   });
 
+  /** Informational only — Message tenant is always available via communications inbox. */
   const channelNote =
-    channelStatus?.summary ||
-    channelStatus?.heyteam?.note ||
-    (channelStatus?.heyteam?.connected === false
-      ? "HeyTeam/SMS not connected — connect when API contract verified."
-      : null);
+    channelStatus?.tenantMessaging?.note || channelStatus?.summary || null;
 
   const { data: conversations = [] } = useQuery<ConversationRow[]>({
     queryKey: ["/api/ivy/conversations"],
     queryFn: async () => (await apiRequest("GET", "/api/ivy/conversations")).json(),
     enabled: open && historyOpen,
   });
+
+  const { data: emailSettings } = useQuery<{
+    offeredAt?: string | null;
+    orgEmailDigestsEnabled?: boolean;
+  }>({
+    queryKey: ["/api/ivy/emails"],
+    queryFn: async () => (await apiRequest("GET", "/api/ivy/emails")).json(),
+    enabled: open,
+    staleTime: 60_000,
+  });
+  const showEmailOffer =
+    open &&
+    !!emailSettings &&
+    !emailSettings.offeredAt &&
+    !!emailSettings.orgEmailDigestsEnabled;
 
   const askMut = useMutation({
     mutationFn: async (text: string) => {
@@ -358,24 +372,42 @@ export function IvyDigitalEmployeePanel({
     }
   }, [expanded]);
 
+  /** Push app content left (Charlie parity) — do not cover nav/main. */
   useEffect(() => {
-    if (!open || !expanded) return;
-    const prev = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
+    const root = document.documentElement;
+    if (!open) {
+      root.removeAttribute("data-ivy-open");
+      root.style.removeProperty("--ivy-panel-width");
+      return;
+    }
+    root.setAttribute("data-ivy-open", "true");
+    root.style.setProperty("--ivy-panel-width", panelWidthPx);
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === "Escape") onToggleExpand();
+      if (e.key === "Escape") onClose();
     };
     window.addEventListener("keydown", onKey);
     return () => {
-      document.body.style.overflow = prev;
+      root.removeAttribute("data-ivy-open");
+      root.style.removeProperty("--ivy-panel-width");
       window.removeEventListener("keydown", onKey);
     };
-  }, [open, expanded, onToggleExpand]);
+  }, [open, panelWidthPx, onClose]);
 
   if (!open) return null;
 
   const chips = defaultAskChips(page.pageKey || page.contextType);
+  const reviewItems = attentionItems.filter((i) => {
+    const s = String(i.severity || "").toLowerCase();
+    return s !== "info" && s !== "low";
+  });
+  const hasReviewItems = reviewItems.length > 0;
   const working = askMut.isPending || previewMut.isPending || confirmMut.isPending;
+  const panelMood = deriveIvyMood({
+    pending: working,
+    error: askMut.isError || previewMut.isError || confirmMut.isError,
+    justSucceeded: confirmMut.isSuccess && !working,
+  });
+  const panelCharState = moodToCharacterState(panelMood);
 
   const startNewChat = () => {
     setMessages([]);
@@ -389,38 +421,28 @@ export function IvyDigitalEmployeePanel({
   return (
     <div
       className={cn(
-        "fixed z-[99998] flex flex-col overflow-hidden border border-border/80 bg-background shadow-2xl",
-        expanded
-          ? "top-0 right-0 bottom-0 h-[100dvh] max-w-none rounded-none border-l"
-          : "bottom-6 right-6 w-[min(520px,calc(100vw-1.5rem))] h-[min(720px,calc(100vh-3rem))] rounded-2xl",
+        "ivy-de-sidebar fixed top-0 right-0 bottom-0 z-[55] flex h-[100dvh] flex-col overflow-hidden",
+        "border-l border-border/80 bg-background shadow-2xl rounded-none",
       )}
-      style={
-        expanded
-          ? { left: expandedLeft, width: "auto" }
-          : undefined
-      }
+      style={{ width: panelWidthPx }}
       data-testid="ivy-digital-employee-panel"
       data-expanded={expanded ? "true" : "false"}
-      role="dialog"
-      aria-modal={expanded ? true : undefined}
+      role="complementary"
       aria-label="IVY Digital Employee"
     >
-      {/* Header */}
-      <div className="flex items-start justify-between gap-2 border-b border-border/70 bg-gradient-to-r from-primary/[0.06] via-background to-[color:var(--brand-mist)] px-3 py-2.5">
-        <div className="flex min-w-0 items-start gap-2.5">
-          <IvyCharacter state={working ? "working" : "idle"} size="md" />
+      {/* Header — Charlie-clean */}
+      <div className="flex items-start justify-between gap-2 border-b border-border/60 bg-background px-4 py-3">
+        <div className="flex min-w-0 items-center gap-2.5">
+          <IvyCharacter state={panelCharState} size="md" />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <h2 className="text-sm font-semibold tracking-tight">IVY</h2>
-              <span className="text-[10px] font-medium uppercase tracking-wide text-primary/90">
-                Digital Employee
-              </span>
+            <div className="flex flex-wrap items-baseline gap-1.5">
+              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">IVY</h2>
+              <span className="text-xs font-medium text-primary">Digital Employee</span>
             </div>
-            {asksToday != null ? (
-              <p className="text-[10px] text-muted-foreground mt-0.5">
-                {asksToday} ask{asksToday === 1 ? "" : "s"} today
-              </p>
-            ) : null}
+            <p className="text-[11px] text-muted-foreground mt-0.5">
+              Online · Ready to help
+              {asksToday != null ? ` · ${asksToday} ask${asksToday === 1 ? "" : "s"} today` : ""}
+            </p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-0.5">
@@ -428,7 +450,7 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 text-muted-foreground"
             title="Past conversations"
             onClick={() => setHistoryOpen((v) => !v)}
             data-testid="button-ivy-history"
@@ -439,7 +461,7 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 text-muted-foreground"
             title="Start new chat"
             onClick={startNewChat}
             data-testid="button-ivy-new-chat"
@@ -450,8 +472,8 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
-            title={expanded ? "Exit full page" : "Expand to full page"}
+            className="h-8 w-8 text-muted-foreground"
+            title={expanded ? "Narrow panel" : "Widen panel"}
             onClick={onToggleExpand}
             data-testid="button-ivy-expand"
             aria-pressed={expanded}
@@ -462,12 +484,9 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 text-muted-foreground"
             title="Minimize to corner"
-            onClick={() => {
-              if (expanded) onToggleExpand();
-              onMinimize();
-            }}
+            onClick={onMinimize}
             data-testid="button-ivy-minimize"
           >
             <Minus className="h-4 w-4" />
@@ -476,12 +495,9 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
-            className="h-8 w-8"
+            className="h-8 w-8 text-muted-foreground"
             title="Close"
-            onClick={() => {
-              if (expanded) onToggleExpand();
-              onClose();
-            }}
+            onClick={onClose}
             data-testid="button-ivy-close"
           >
             <X className="h-4 w-4" />
@@ -490,15 +506,72 @@ export function IvyDigitalEmployeePanel({
       </div>
 
       {/* Looking at */}
-      <div className="border-b border-border/50 px-3 py-1.5">
+      <div className="flex items-start justify-between gap-3 border-b border-border/50 bg-background px-4 py-2">
         <button
           type="button"
-          className="text-[11px] text-muted-foreground hover:text-primary"
+          className="text-left text-[12px] text-muted-foreground hover:text-primary min-w-0"
           data-testid="ivy-looking-at"
         >
-          Looking at: <span className="font-medium text-foreground">{page.label}</span>
+          Looking at: <span className="font-semibold text-foreground">{page.label}</span>
         </button>
+        {page.blurb ? (
+          <p className="max-w-[55%] text-right text-[11px] leading-snug text-muted-foreground shrink-0">
+            {page.blurb}
+          </p>
+        ) : null}
       </div>
+
+      {showEmailOffer ? (
+        <div
+          className="border-b border-border/60 bg-primary/[0.04] px-3 py-2 text-xs space-y-1.5"
+          data-testid="ivy-email-offer"
+        >
+          <p className="font-medium">Want morning or urgent IVY emails?</p>
+          <p className="text-muted-foreground">
+            Optional digests to your account email. You can change this anytime in Manage IVY.
+          </p>
+          <div className="flex flex-wrap gap-2">
+            <Button
+              size="sm"
+              className="h-7"
+              onClick={async () => {
+                try {
+                  await apiRequest("PUT", "/api/ivy/emails", {
+                    morningEnabled: true,
+                    markOffered: true,
+                    timezone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+                  });
+                  queryClient.invalidateQueries({ queryKey: ["/api/ivy/emails"] });
+                  toast({ title: "Morning emails enabled" });
+                } catch (e: any) {
+                  toast({
+                    variant: "destructive",
+                    title: "Could not save",
+                    description: e.message,
+                  });
+                }
+              }}
+            >
+              Yes, mornings
+            </Button>
+            <Button
+              size="sm"
+              variant="outline"
+              className="h-7"
+              onClick={async () => {
+                try {
+                  await apiRequest("PUT", "/api/ivy/emails", { markOffered: true });
+                  queryClient.invalidateQueries({ queryKey: ["/api/ivy/emails"] });
+                } catch {
+                  /* ignore */
+                }
+              }}
+            >
+              No thanks
+            </Button>
+          </div>
+        </div>
+      ) : null}
 
       {historyOpen ? (
         <div className="border-b border-border/60 bg-muted/30 px-3 py-2 max-h-40 overflow-y-auto">
@@ -527,28 +600,82 @@ export function IvyDigitalEmployeePanel({
       ) : null}
 
       {/* Messages */}
-      <ScrollArea className="flex-1 px-3 py-3" ref={scrollRef}>
-        {messages.length === 0 ? (
-          <div className="flex flex-col items-center text-center space-y-3 py-8">
-            <IvyCharacter state="idle" size="xl" />
-            <div>
-              <p className="text-sm font-semibold">Just ask in plain English</p>
-              <p className="text-xs text-muted-foreground mt-1 max-w-[260px]">
-                Hi, I&apos;m IVY — your digital employee for property operations. Answers cite evidence.
-              </p>
+      <ScrollArea className="flex-1 bg-muted/30 px-4 py-4" ref={scrollRef}>
+        {/* Attention cards stay visible while chatting — not only on empty state */}
+        {hasReviewItems ? (
+          <div
+            className={cn(
+              "mb-3 space-y-2",
+              messages.length > 0 &&
+                "sticky top-0 z-[5] -mx-1 rounded-xl border border-border/50 bg-muted/90 px-2 py-2 backdrop-blur-sm",
+            )}
+            data-testid="ivy-panel-attention-strip"
+          >
+            <div className="flex gap-2.5 items-start">
+              {messages.length === 0 ? (
+                <div className="h-7 w-7 shrink-0 rounded-full bg-[color:var(--brand-teal-deep,#007e86)] text-[11px] font-bold text-white flex items-center justify-center mt-0.5">
+                  I
+                </div>
+              ) : null}
+              <div
+                className={cn(
+                  "min-w-0 flex-1 space-y-2.5",
+                  messages.length === 0 &&
+                    "rounded-2xl border border-border/60 bg-background px-3.5 py-3 shadow-sm",
+                )}
+              >
+                <p className="text-sm text-foreground leading-relaxed">
+                  {messages.length === 0
+                    ? "Here's what needs a look right now. Open an item, or ask me in plain English."
+                    : "Still needs attention"}
+                </p>
+                <IvyLivePriorities
+                  items={reviewItems}
+                  onAsk={(prompt) => askMut.mutate(prompt)}
+                />
+              </div>
             </div>
-            <IvySuggestionChips
-              chips={chips}
-              onSelect={(chip) => askMut.mutate(chip)}
-              disabled={askMut.isPending}
-              className="justify-center"
-            />
-            <Link href="/ivy" className="text-xs text-primary hover:underline">
-              Open workspace →
-            </Link>
+          </div>
+        ) : null}
+
+        {messages.length === 0 ? (
+          <div
+            className={cn(
+              "flex flex-col space-y-3",
+              hasReviewItems ? "items-stretch" : "items-center text-center py-10",
+            )}
+          >
+            {hasReviewItems ? (
+              <IvySuggestionChips
+                chips={chips}
+                onSelect={(chip) => askMut.mutate(chip)}
+                disabled={askMut.isPending}
+                className="pl-9"
+              />
+            ) : (
+              <>
+                <IvyCharacter state="idle" size="xl" />
+                <div>
+                  <p className="text-sm font-semibold">Just ask in plain English</p>
+                  <p className="text-xs text-muted-foreground mt-1 max-w-[280px]">
+                    Hi, I&apos;m IVY — your digital employee for property operations. Answers cite
+                    evidence.
+                  </p>
+                </div>
+                <IvySuggestionChips
+                  chips={chips}
+                  onSelect={(chip) => askMut.mutate(chip)}
+                  disabled={askMut.isPending}
+                  className="justify-center"
+                />
+                <Link href="/ivy" className="text-xs text-primary hover:underline">
+                  Open workspace →
+                </Link>
+              </>
+            )}
           </div>
         ) : (
-          <div className="space-y-3">
+          <div className="space-y-3.5">
             {messages.map((m, index) => {
               const isLatestAssistant =
                 m.role === "assistant" && index === messages.length - 1;
@@ -560,29 +687,38 @@ export function IvyDigitalEmployeePanel({
                 data-ivy-scroll-anchor={
                   isLatestAssistant || isLatestUserWhilePending ? "true" : undefined
                 }
-                className={cn("flex gap-2", m.role === "user" ? "flex-row-reverse" : "")}
+                className={cn("flex gap-2.5", m.role === "user" ? "flex-row-reverse" : "")}
               >
                 {m.role === "assistant" ? (
-                  <IvyCharacter state="idle" size="sm" />
+                  <div className="h-7 w-7 shrink-0 rounded-full bg-[color:var(--brand-teal-deep,#007e86)] text-[11px] font-bold text-white flex items-center justify-center mt-0.5">
+                    I
+                  </div>
                 ) : (
-                  <div className="h-8 w-8 shrink-0 rounded-full bg-primary/15 text-[10px] font-semibold text-primary flex items-center justify-center">
+                  <div className="h-7 w-7 shrink-0 rounded-full bg-foreground/10 text-[10px] font-semibold text-foreground flex items-center justify-center mt-0.5">
                     You
                   </div>
                 )}
                 <div
                   className={cn(
-                    "max-w-[85%] rounded-2xl px-3 py-2 text-sm",
+                    "max-w-[88%] rounded-2xl px-3.5 py-2.5 text-sm leading-relaxed shadow-sm",
                     m.role === "user"
-                      ? "bg-primary text-primary-foreground"
-                      : "bg-muted/80 border border-border/60",
+                      ? "bg-[color:var(--brand-teal-deep,#007e86)] text-white"
+                      : "bg-background border border-border/60 text-foreground",
                   )}
                 >
                   {m.role === "assistant" ? (
                     <>
                       <ChatMarkdown content={m.content} />
-                      {m.sources?.length ? <IvyEntityCards sources={m.sources} /> : null}
+                      {m.sources?.length ? (
+                        <div className="mt-3 pt-3 border-t border-border/50">
+                          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+                            Open related
+                          </p>
+                          <IvyEntityCards sources={m.sources} className="mt-0" />
+                        </div>
+                      ) : null}
                       {m.sources?.length && m.snapshotAt ? (
-                        <div className="mt-1.5 text-[10px] text-muted-foreground space-y-0.5">
+                        <div className="mt-2 text-[10px] text-muted-foreground space-y-0.5">
                           <p>Snapshot · {new Date(m.snapshotAt).toLocaleString("en-GB")}</p>
                           {m.gaps?.length ? <p>Gaps: {m.gaps.slice(0, 2).join("; ")}</p> : null}
                         </div>
@@ -596,20 +732,26 @@ export function IvyDigitalEmployeePanel({
             );
             })}
             {askMut.isPending ? (
-              <div className="flex gap-2 items-center text-xs text-muted-foreground">
-                <IvyCharacter state="working" size="sm" />
-                <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                IVY is working…
+              <div className="flex gap-2.5 items-center text-xs text-muted-foreground pl-0.5">
+                <div className="h-7 w-7 shrink-0 rounded-full bg-[color:var(--brand-teal-deep,#007e86)] text-[11px] font-bold text-white flex items-center justify-center">
+                  I
+                </div>
+                <div className="inline-flex items-center gap-1.5 rounded-2xl border border-border/60 bg-background px-3 py-2 shadow-sm">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin text-primary" />
+                  IVY is working…
+                </div>
               </div>
             ) : null}
           </div>
         )}
 
         {preview ? (
-          <div className="mt-3 rounded-2xl border border-primary/20 bg-primary/[0.04] p-3 text-sm space-y-2">
-            <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preview</p>
+          <div className="mt-3 rounded-2xl border border-border/70 bg-background p-3.5 text-sm space-y-2 shadow-sm">
+            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              Preview
+            </p>
             <p className="font-medium">{preview.proposal?.actionType || preview.actionType}</p>
-            <ul className="list-disc pl-5 text-xs space-y-0.5">
+            <ul className="list-disc pl-5 text-xs space-y-0.5 text-muted-foreground">
               <li>
                 Affected:{" "}
                 {preview.proposal?.affectedRecordsJson?.length ?? preview.affectedCount ?? "—"}
@@ -631,13 +773,14 @@ export function IvyDigitalEmployeePanel({
               {preview.proposal?.id ? (
                 <Button
                   size="sm"
+                  className="rounded-lg"
                   onClick={() => confirmMut.mutate(preview.proposal.id)}
                   disabled={confirmMut.isPending}
                 >
                   {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
                 </Button>
               ) : null}
-              <Button size="sm" variant="outline" onClick={() => setPreview(null)}>
+              <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setPreview(null)}>
                 Cancel
               </Button>
             </div>
@@ -646,7 +789,7 @@ export function IvyDigitalEmployeePanel({
       </ScrollArea>
 
       {messages.length > 0 ? (
-        <div className="px-3 pb-1">
+        <div className="bg-background px-4 pt-2 pb-0 border-t border-border/40">
           <IvySuggestionChips
             chips={chips.slice(0, 3)}
             onSelect={(chip) => submitMessage(chip)}

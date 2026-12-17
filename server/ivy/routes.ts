@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import OpenAI from "openai";
+import { z } from "zod";
 import { and, eq, desc, gte, sql } from "drizzle-orm";
 import { db } from "../db";
 import { ivyJobs, ivyConversations, ivyAuditEvents } from "@shared/ivySchema";
@@ -11,6 +12,7 @@ import {
   isIvyEnabledForOrg,
   policyDiff,
   setAutomationPaused,
+  simulatePolicyHolidayCover,
   updatePolicy,
 } from "./policyService";
 import {
@@ -47,6 +49,17 @@ import {
 } from "./workflowService";
 import { listCuesForContext } from "./cueService";
 import { listActionDefinitions, listActionTypes } from "./actions/registry";
+import { acknowledgeEmergencyEscalation } from "./emergencyEscalationService";
+import {
+  publishComplianceRule,
+  registerComplianceObligation,
+  submitComplianceEvidence,
+  verifyComplianceEvidence,
+} from "./complianceService";
+import {
+  createRentReminderSuppression,
+  createSharedAssetCase,
+} from "./portfolioCoordinationService";
 
 let openaiClient: OpenAI | null = null;
 
@@ -86,6 +99,27 @@ const ivyRoles = ["owner", "clerk", "compliance", "maintenance_admin"] as const;
 
 export function registerIvyRoutes(app: Express) {
   ensureDefaultWorkflows().catch((e) => console.warn("[ivy] workflow seed:", e?.message));
+
+  app.post(
+    "/api/ivy/emergencies/:id/acknowledge",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const escalation = await acknowledgeEmergencyEscalation({
+          organizationId: req.ivyUser.organizationId,
+          escalationId: req.params.id,
+          userId: req.ivyUser.id,
+        });
+        res.json(escalation);
+      } catch (error: any) {
+        res.status(error?.status || 500).json({
+          message: error?.message || "Emergency acknowledgement failed",
+        });
+      }
+    },
+  );
 
   app.get(
     "/api/ivy/status",
@@ -642,6 +676,24 @@ export function registerIvyRoutes(app: Express) {
   );
 
   app.get(
+    "/api/ivy/attention",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { getIvyAttention } = await import("./attentionService");
+        const payload = await getIvyAttention(req.ivyUser.organizationId, {
+          viewerRole: req.ivyUser.role,
+        });
+        res.json(payload);
+      } catch (e: any) {
+        res.status(500).json({ message: e.message || "Attention failed" });
+      }
+    },
+  );
+
+  app.get(
     "/api/ivy/briefing",
     isAuthenticated,
     requireRole(...ivyRoles),
@@ -780,39 +832,59 @@ export function registerIvyRoutes(app: Express) {
     requireRole(...ivyRoles),
     requireIvyUser,
     async (_req: any, res) => {
-      const heyConfigured = false;
-      const smsConfigured = false;
+      // Inspect360 tenant messaging uses the communications inbox (app/portal).
+      // Optional providers: email (Resend / COMMUNICATIONS_*), SMS (TextMagic), WhatsApp.
+      const emailConfigured = !!(
+        process.env.COMMUNICATIONS_EMAIL_API_KEY || process.env.RESEND_API_KEY
+      );
+      const whatsappConfigured = !!process.env.COMMUNICATIONS_WHATSAPP_TOKEN;
+      const smsFlag = (process.env.TEXTMAGIC_ENABLED || "").toLowerCase();
+      const smsConfigured =
+        smsFlag !== "false" &&
+        smsFlag !== "0" &&
+        smsFlag !== "no" &&
+        !!(process.env.TEXTMAGIC_USERNAME && process.env.TEXTMAGIC_API_KEY);
+
       res.json({
         employeeDirected: true,
         autoSend: false,
         providers: {
+          app: {
+            configured: true,
+            outbound: "communications_inbox",
+            note: "Tenant-visible replies post to Inspect360 communications cases",
+          },
           email: {
-            configured: !!process.env.COMMUNICATIONS_EMAIL_API_KEY,
+            configured: emailConfigured,
             webhookSecret: !!process.env.COMMUNICATIONS_EMAIL_WEBHOOK_SECRET,
-            outbound: process.env.COMMUNICATIONS_EMAIL_API_KEY
-              ? "configured"
-              : "stub_queue_until_verified",
+            outbound: emailConfigured ? "configured" : "optional_not_configured",
           },
           whatsapp: {
-            configured: !!process.env.COMMUNICATIONS_WHATSAPP_TOKEN,
+            configured: whatsappConfigured,
             webhookSecret: !!process.env.COMMUNICATIONS_WHATSAPP_WEBHOOK_SECRET,
-            outbound: process.env.COMMUNICATIONS_WHATSAPP_TOKEN
+            outbound: whatsappConfigured
               ? "template_only_when_configured"
-              : "stub_queue_until_verified",
+              : "optional_not_configured",
           },
-          sms: { configured: smsConfigured, outbound: "hard_blocked_until_contract" },
-          heyteam: { configured: heyConfigured, outbound: "hard_blocked_until_contract" },
+          sms: {
+            configured: smsConfigured,
+            outbound: smsConfigured ? "textmagic" : "optional_not_configured",
+          },
         },
-        heyteam: {
-          connected: heyConfigured,
-          note: "HeyTeam/SMS not connected — connect when API contract verified.",
+        tenantMessaging: {
+          connected: true,
+          channel: "app",
+          note: "Message tenant drafts a communications case reply (Decision Centre approval required).",
         },
         sms: {
           connected: smsConfigured,
-          note: "SMS outbound hard-blocked until verified contract.",
+          note: smsConfigured
+            ? "TextMagic SMS available for templated events."
+            : "SMS optional — set TEXTMAGIC_USERNAME / TEXTMAGIC_API_KEY to enable.",
         },
-        summary: "HeyTeam/SMS not connected — connect when API contract verified.",
-        note: "Inbound verify + triage pipeline active; silent auto-send remains disabled (Employee-directed).",
+        summary:
+          "Tenant messaging uses Inspect360 communications. Silent auto-send stays off (Employee-directed).",
+        note: "Inbound verify + triage pipeline active; outbound tenant messages require Decision Centre approval.",
       });
     },
   );
@@ -894,6 +966,203 @@ export function registerIvyRoutes(app: Express) {
     },
   );
 
+  app.post(
+    "/api/ivy/compliance/rules",
+    isAuthenticated,
+    requireRole("owner"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            jurisdiction: z.string().trim().min(1).max(64),
+            obligationType: z.string().trim().min(1).max(128),
+            propertyType: z.string().max(64).optional(),
+            tenureType: z.string().max(64).optional(),
+            version: z.number().int().positive(),
+            effectiveFrom: z.coerce.date(),
+            effectiveTo: z.coerce.date().optional(),
+            renewalLeadDays: z.number().int().min(0).max(3650),
+            validityDays: z.number().int().positive().max(36500).optional(),
+            rules: z.record(z.unknown()).optional(),
+          })
+          .parse(req.body || {});
+        const rule = await publishComplianceRule({
+          organizationId: req.ivyUser.organizationId,
+          approvedByUserId: req.ivyUser.id,
+          ...body,
+          effectiveFrom: body.effectiveFrom.toISOString().slice(0, 10),
+          effectiveTo: body.effectiveTo?.toISOString().slice(0, 10),
+        });
+        res.status(201).json(rule);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Compliance rule publication failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/compliance/obligations",
+    isAuthenticated,
+    requireRole("owner", "compliance"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            obligationType: z.string().trim().min(1).max(128),
+            propertyId: z.string().min(1).optional(),
+            blockId: z.string().min(1).optional(),
+            complianceDocumentId: z.string().min(1).optional(),
+            jurisdiction: z.string().trim().min(1).max(64),
+            propertyType: z.string().max(64).optional(),
+            tenureType: z.string().max(64).optional(),
+            dueAt: z.coerce.date().optional(),
+            ownerUserId: z.string().min(1).optional(),
+          })
+          .parse(req.body || {});
+        const obligation = await registerComplianceObligation({
+          organizationId: req.ivyUser.organizationId,
+          ...body,
+        });
+        res.status(201).json(obligation);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Compliance obligation registration failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/compliance/obligations/:id/evidence",
+    isAuthenticated,
+    requireRole("owner", "compliance"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            evidenceType: z.string().trim().min(1).max(64),
+            evidenceRef: z.string().trim().min(1).max(512),
+            complianceDocumentId: z.string().min(1).optional(),
+            validFrom: z.coerce.date().optional(),
+            validUntil: z.coerce.date().optional(),
+          })
+          .parse(req.body || {});
+        const evidence = await submitComplianceEvidence({
+          organizationId: req.ivyUser.organizationId,
+          obligationId: String(req.params.id),
+          submittedByUserId: req.ivyUser.id,
+          ...body,
+        });
+        res.status(201).json(evidence);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Compliance evidence submission failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/compliance/obligations/:id/evidence/:evidenceId/verify",
+    isAuthenticated,
+    requireRole("owner", "compliance"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            outcome: z.enum(["verified", "not_applicable", "rejected"]),
+            reason: z.string().trim().max(1000).optional(),
+          })
+          .refine(
+            (value) => value.outcome !== "rejected" || Boolean(value.reason),
+            { message: "A reason is required when rejecting evidence" },
+          )
+          .parse(req.body || {});
+        const result = await verifyComplianceEvidence({
+          organizationId: req.ivyUser.organizationId,
+          obligationId: String(req.params.id),
+          evidenceId: String(req.params.evidenceId),
+          verifierUserId: req.ivyUser.id,
+          ...body,
+        });
+        res.json(result);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Compliance evidence verification failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/shared-asset-cases",
+    isAuthenticated,
+    requireRole("owner", "maintenance_admin"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            blockId: z.string().min(1),
+            sourcePropertyId: z.string().min(1),
+            assetScope: z.enum(["property", "block"]),
+            title: z.string().trim().min(1).max(512),
+            summary: z.string().trim().min(1).max(5000),
+            severity: z.enum(["low", "medium", "high", "urgent", "safety"]).optional(),
+            sourceType: z.string().trim().min(1).max(64),
+            sourceId: z.string().min(1),
+          })
+          .parse(req.body || {});
+        const result = await createSharedAssetCase({
+          organizationId: req.ivyUser.organizationId,
+          ...body,
+        });
+        res.status(201).json(result);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Shared asset case creation failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/rent-periods/:id/reminder-suppressions",
+    isAuthenticated,
+    requireRole("owner", "clerk", "maintenance_admin"),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const body = z
+          .object({
+            tenantAssignmentId: z.string().min(1),
+            kind: z.enum(["dispute", "payment_arrangement"]),
+            reason: z.string().trim().min(1).max(2000),
+            sourceRef: z.string().trim().max(255).optional(),
+            activeUntil: z.coerce.date().optional(),
+          })
+          .parse(req.body || {});
+        const row = await createRentReminderSuppression({
+          organizationId: req.ivyUser.organizationId,
+          rentPeriodId: String(req.params.id),
+          createdByUserId: req.ivyUser.id,
+          ...body,
+        });
+        res.status(201).json(row);
+      } catch (e: any) {
+        res
+          .status(e instanceof z.ZodError ? 400 : e.status || 500)
+          .json({ message: e.message || "Rent reminder suppression failed" });
+      }
+    },
+  );
+
   app.get(
     "/api/ivy/policies/current",
     isAuthenticated,
@@ -914,7 +1183,7 @@ export function registerIvyRoutes(app: Express) {
         const updated = await updatePolicy(req.ivyUser.organizationId, req.ivyUser.id, req.body || {});
         res.json(updated);
       } catch (e: any) {
-        res.status(500).json({ message: e.message || "Update failed" });
+        res.status(e.status || 500).json({ message: e.message || "Update failed" });
       }
     },
   );
@@ -927,7 +1196,16 @@ export function registerIvyRoutes(app: Express) {
     async (req: any, res) => {
       const current = await getCurrentPolicy(req.ivyUser.organizationId);
       const simulated = { ...current, ...(req.body || {}), id: "simulated", version: current.version + 1 };
-      res.json({ current, simulated, diff: policyDiff(current, simulated) });
+      const holidaySimulation = await simulatePolicyHolidayCover(
+        req.ivyUser.organizationId,
+        req.body || {},
+      );
+      res.json({
+        current,
+        simulated,
+        diff: policyDiff(current, simulated),
+        holidaySimulation,
+      });
     },
   );
 
@@ -937,9 +1215,17 @@ export function registerIvyRoutes(app: Express) {
     requireRole("owner"),
     requireIvyUser,
     async (req: any, res) => {
-      const paused = !!req.body?.paused;
-      const policy = await setAutomationPaused(req.ivyUser.organizationId, req.ivyUser.id, paused);
-      res.json(policy);
+      try {
+        const paused = !!req.body?.paused;
+        const policy = await setAutomationPaused(
+          req.ivyUser.organizationId,
+          req.ivyUser.id,
+          paused,
+        );
+        res.json(policy);
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Pause update failed" });
+      }
     },
   );
 
@@ -1267,4 +1553,134 @@ export function registerIvyRoutes(app: Express) {
       res.json({ enabled: !!req.body?.enabled });
     },
   );
+
+  // --- IVY email digests (opt-in; org flag default off) ---
+  const emailTestRate = new Map<string, number>();
+
+  app.get(
+    "/api/ivy/emails",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { getOrCreateEmailSettings } = await import("./emailDigestService");
+        const { resolveMonitorRules } = await import("./policyRules");
+        const settings = await getOrCreateEmailSettings({
+          organizationId: req.ivyUser.organizationId,
+          userId: req.ivyUser.id,
+        });
+        const policy = await getCurrentPolicy(req.ivyUser.organizationId);
+        const rules = resolveMonitorRules(policy.rulesJson as Record<string, unknown>);
+        res.json({ ...settings, orgEmailDigestsEnabled: rules.emailDigestsEnabled });
+      } catch (e: any) {
+        res.status(500).json({ message: e.message || "Email settings failed" });
+      }
+    },
+  );
+
+  app.put(
+    "/api/ivy/emails",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { updateEmailSettings } = await import("./emailDigestService");
+        const body = req.body || {};
+        const row = await updateEmailSettings({
+          organizationId: req.ivyUser.organizationId,
+          userId: req.ivyUser.id,
+          patch: {
+            morningEnabled:
+              body.morningEnabled != null ? !!body.morningEnabled : undefined,
+            morningHour:
+              body.morningHour != null ? Number(body.morningHour) : undefined,
+            morningMinute:
+              body.morningMinute != null ? Number(body.morningMinute) : undefined,
+            daysMask: body.daysMask != null ? Number(body.daysMask) : undefined,
+            urgentEnabled:
+              body.urgentEnabled != null ? !!body.urgentEnabled : undefined,
+            offeredAt:
+              body.offeredAt === null
+                ? null
+                : body.markOffered
+                  ? new Date()
+                  : undefined,
+            timezone:
+              typeof body.timezone === "string" ? body.timezone : undefined,
+          },
+        });
+        res.json(row);
+      } catch (e: any) {
+        res.status(400).json({ message: e.message || "Update email settings failed" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/ivy/emails/test",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const key = `${req.ivyUser.organizationId}:${req.ivyUser.id}`;
+        const last = emailTestRate.get(key) || 0;
+        if (Date.now() - last < 60_000) {
+          return res.status(429).json({ message: "Test email limited to once per minute" });
+        }
+        emailTestRate.set(key, Date.now());
+        const { sendTestDigest } = await import("./emailDigestService");
+        res.json(
+          await sendTestDigest({
+            organizationId: req.ivyUser.organizationId,
+            userId: req.ivyUser.id,
+          }),
+        );
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Test email failed" });
+      }
+    },
+  );
+
+  // Confirm-first turn-off page (mail scanners only GET).
+  app.get("/api/ivy/emails/off", async (req, res) => {
+    const token = String(req.query.token || "");
+    const { verifyIvyEmailOffToken } = await import("./emailOffToken");
+    const payload = verifyIvyEmailOffToken(token);
+    if (!payload) {
+      return res
+        .status(400)
+        .type("html")
+        .send("<html><body><p>Invalid or expired link.</p></body></html>");
+    }
+    const safeToken = encodeURIComponent(token);
+    res.type("html").send(`<!DOCTYPE html><html><head><meta charset="utf-8"/><title>Turn off IVY emails</title></head>
+<body style="font-family:system-ui;padding:32px;max-width:480px">
+  <h1>Turn off IVY emails?</h1>
+  <p>Confirm to stop morning and urgent digests for your account.</p>
+  <form method="POST" action="/api/ivy/emails/off?token=${safeToken}">
+    <button type="submit" style="padding:10px 16px;background:#00D5CC;border:0;border-radius:6px;font-weight:600;cursor:pointer">Confirm turn off</button>
+  </form>
+</body></html>`);
+  });
+
+  app.post("/api/ivy/emails/off", async (req, res) => {
+    try {
+      const token = String(req.body?.token || req.query?.token || "");
+      const { disableEmailsFromToken } = await import("./emailDigestService");
+      await disableEmailsFromToken(token);
+      res
+        .type("html")
+        .send(
+          "<html><body><p>IVY emails are turned off for your account.</p></body></html>",
+        );
+    } catch (e: any) {
+      res
+        .status(e.status || 400)
+        .type("html")
+        .send(`<html><body><p>${String(e.message || "Failed").replace(/</g, "")}</p></body></html>`);
+    }
+  });
 }

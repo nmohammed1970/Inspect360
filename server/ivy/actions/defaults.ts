@@ -38,6 +38,7 @@ export const EMPLOYEE_DEFAULT_ACTIONS = [
   "create_case_from_comm",
   "chase_overdue_quotations",
   "run_maintenance_pilot",
+  "authorise_quote_for_work_order",
 ] as const;
 
 export type EmployeeDefaultAction = (typeof EMPLOYEE_DEFAULT_ACTIONS)[number];

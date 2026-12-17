@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, or } from "drizzle-orm";
 import { db } from "../db";
 import {
   ivyStageInstances,
@@ -38,7 +38,20 @@ export const COMPLIANCE_STAGES = [
   { key: "close", label: "Close / monitor" },
 ];
 
+let workflowSeedPromise: Promise<void> | null = null;
+
 export async function ensureDefaultWorkflows() {
+  if (workflowSeedPromise) return workflowSeedPromise;
+  workflowSeedPromise = seedDefaultWorkflows();
+  try {
+    await workflowSeedPromise;
+  } catch (error) {
+    workflowSeedPromise = null;
+    throw error;
+  }
+}
+
+async function seedDefaultWorkflows() {
   const defaults = [
     { workflowType: "maintenance", label: "Maintenance", stagesJson: MAINTENANCE_STAGES },
     { workflowType: "inspection", label: "Inspection", stagesJson: INSPECTION_STAGES },
@@ -125,15 +138,15 @@ export async function createOperationalCase(input: {
   linkedWorkOrderId?: string;
   linkedCommunicationCaseId?: string;
   sourceRefs?: Array<{ type: string; id: string; label?: string }>;
-}) {
+}, executor: any = db): Promise<typeof operationalCases.$inferSelect> {
   await ensureDefaultWorkflows();
-  const [def] = await db
+  const [def] = await executor
     .select()
     .from(ivyWorkflowDefinitions)
     .where(eq(ivyWorkflowDefinitions.workflowType, input.caseType))
     .limit(1);
 
-  const [caseRow] = await db
+  const [caseRow] = await executor
     .insert(operationalCases)
     .values({
       organizationId: input.organizationId,
@@ -160,7 +173,7 @@ export async function createOperationalCase(input: {
     const stage = stages[i] as any;
     const started = i === 0;
     const slaHours = Number(stage.slaHours) || 48;
-    await db.insert(ivyStageInstances).values({
+    await executor.insert(ivyStageInstances).values({
       organizationId: input.organizationId,
       caseId: caseRow.id,
       workflowDefinitionId: def?.id || null,
@@ -192,7 +205,7 @@ export async function createOperationalCase(input: {
     entityType: "operational_case",
     entityId: caseRow.id,
     caseId: caseRow.id,
-  });
+  }, executor);
 
   return caseRow;
 }
@@ -239,6 +252,15 @@ export async function advanceStage(input: {
 
   const nextStatus = input.status;
 
+  if (current.stageKey === "close" && nextStatus === "completed") {
+    const { assertMaintenanceClosureEvidence } = await import("./completionEvidenceService");
+    await assertMaintenanceClosureEvidence({
+      organizationId: input.organizationId,
+      caseId: input.caseId,
+      verifierUserId: input.userId,
+    });
+  }
+
   await db
     .update(ivyStageInstances)
     .set({
@@ -254,6 +276,18 @@ export async function advanceStage(input: {
       ownerLabel: input.userId || current.ownerLabel,
     })
     .where(eq(ivyStageInstances.id, current.id));
+
+  await writeIvyAudit({
+    organizationId: input.organizationId,
+    actorType: input.userId ? "user" : "system",
+    actorId: input.userId || null,
+    action: "ivy.stage.transitioned",
+    entityType: "ivy_stage_instance",
+    entityId: current.id,
+    caseId: input.caseId,
+    before: { status: current.status, waitingOn: current.waitingOn },
+    after: { status: nextStatus, waitingOn: input.waitingOn ?? current.waitingOn },
+  });
 
   if (nextStatus === "reopened") {
     const ordered = [...stages].sort(
@@ -275,6 +309,15 @@ export async function advanceStage(input: {
       .update(operationalCases)
       .set({ state: "open", closedAt: null, updatedAt: new Date() })
       .where(eq(operationalCases.id, input.caseId));
+    await writeIvyAudit({
+      organizationId: input.organizationId,
+      actorType: input.userId ? "user" : "system",
+      actorId: input.userId || null,
+      action: "ivy.case.reopened",
+      entityType: "operational_case",
+      entityId: input.caseId,
+      caseId: input.caseId,
+    });
   }
 
   // Rule-based jump from workflow definition onStatus
@@ -393,6 +436,15 @@ export async function advanceStage(input: {
         .update(operationalCases)
         .set({ state: "closed", closedAt: new Date(), updatedAt: new Date() })
         .where(eq(operationalCases.id, input.caseId));
+      await writeIvyAudit({
+        organizationId: input.organizationId,
+        actorType: input.userId ? "user" : "system",
+        actorId: input.userId || null,
+        action: "ivy.case.closed",
+        entityType: "operational_case",
+        entityId: input.caseId,
+        caseId: input.caseId,
+      });
     }
   }
 
@@ -408,21 +460,24 @@ export async function findCaseForEntity(input: {
   workOrderId?: string;
   communicationCaseId?: string;
 }) {
-  const rows = await db
+  const conditions = [
+    input.maintenanceId
+      ? eq(operationalCases.linkedMaintenanceId, input.maintenanceId)
+      : undefined,
+    input.inspectionId ? eq(operationalCases.linkedInspectionId, input.inspectionId) : undefined,
+    input.complianceId ? eq(operationalCases.linkedComplianceId, input.complianceId) : undefined,
+    input.workOrderId ? eq(operationalCases.linkedWorkOrderId, input.workOrderId) : undefined,
+    input.communicationCaseId
+      ? eq(operationalCases.linkedCommunicationCaseId, input.communicationCaseId)
+      : undefined,
+  ].filter((condition): condition is Exclude<typeof condition, undefined> => Boolean(condition));
+  if (!conditions.length) return null;
+  const [row] = await db
     .select()
     .from(operationalCases)
-    .where(eq(operationalCases.organizationId, input.organizationId));
-  return (
-    rows.find(
-      (c) =>
-        (input.maintenanceId && c.linkedMaintenanceId === input.maintenanceId) ||
-        (input.inspectionId && c.linkedInspectionId === input.inspectionId) ||
-        (input.complianceId && c.linkedComplianceId === input.complianceId) ||
-        (input.workOrderId && c.linkedWorkOrderId === input.workOrderId) ||
-        (input.communicationCaseId &&
-          c.linkedCommunicationCaseId === input.communicationCaseId),
-    ) || null
-  );
+    .where(and(eq(operationalCases.organizationId, input.organizationId), or(...conditions)))
+    .limit(1);
+  return row || null;
 }
 
 export async function listCases(organizationId: string) {

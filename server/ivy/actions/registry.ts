@@ -1,6 +1,7 @@
 import { actionDefinitions } from "./adapters";
 import type { ActionContext, ActionDefinition, ActionResult, ActionRisk } from "./types";
 import { ActionDeniedError } from "./orgGuard";
+import { writeIvyAudit } from "../audit";
 
 const byType = new Map<string, ActionDefinition>(
   actionDefinitions.map((a) => [a.type, a]),
@@ -46,15 +47,40 @@ export async function executeRegisteredAction(
   actionType: string,
   ctx: Omit<ActionContext, "params"> & { params: unknown },
 ): Promise<ActionResult> {
-  const def = byType.get(actionType);
-  if (!def) {
-    throw new ActionDeniedError(`Unknown action type: ${actionType}`, 400);
+  try {
+    const def = byType.get(actionType);
+    if (!def) {
+      throw new ActionDeniedError(`Unknown action type: ${actionType}`, 400);
+    }
+    if (def.roles?.length && ctx.userRole && !def.roles.includes(ctx.userRole)) {
+      throw new ActionDeniedError(`Role ${ctx.userRole} cannot run ${actionType}`, 403);
+    }
+    const params = parseActionParams(actionType, ctx.params);
+    return await def.execute({ ...ctx, params });
+  } catch (error) {
+    const status = Number((error as { status?: number })?.status || 500);
+    if (error instanceof ActionDeniedError || status === 400 || status === 403) {
+      try {
+        await writeIvyAudit({
+          organizationId: ctx.organizationId,
+          actorType: "user",
+          actorId: ctx.userId,
+          action: "ivy.action.denied",
+          entityType: "ivy_action",
+          entityId: actionType,
+          after: {
+            actionType,
+            status,
+            proposalId: ctx.proposalId || null,
+          },
+          rationale: error instanceof Error ? error.message : String(error),
+        });
+      } catch (auditError) {
+        console.error("[ivy] failed to persist action denial audit", auditError);
+      }
+    }
+    throw error;
   }
-  if (def.roles?.length && ctx.userRole && !def.roles.includes(ctx.userRole)) {
-    throw new ActionDeniedError(`Role ${ctx.userRole} cannot run ${actionType}`, 403);
-  }
-  const params = parseActionParams(actionType, ctx.params);
-  return def.execute({ ...ctx, params });
 }
 
 export function buildActionPreview(actionType: string, params: Record<string, unknown>) {

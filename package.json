@@ -17,7 +17,7 @@
     "test:billing:all": "node server/billing/runAllBillingTests.mjs",
     "test:whatsapp": "tsx server/whatsapp/webhook.test.ts",
     "test:partner": "tsx server/partnerProgramme/partnerProgramme.test.ts",
-    "test:ivy": "tsx server/ivy/ivyFoundation.test.ts && tsx server/ivy/ivyUiParity.test.ts && tsx server/ivy/ivyActions.test.ts && tsx server/ivy/ivySecurity.test.ts && tsx server/ivy/ivyAcceptance.test.ts",
+    "test:ivy": "tsx server/ivy/ivyFoundation.test.ts && tsx server/ivy/ivyUiParity.test.ts && tsx server/ivy/ivyActions.test.ts && tsx server/ivy/ivySecurity.test.ts && tsx server/ivy/ivyAcceptance.test.ts && tsx server/ivy/ivyAutonomyStage0.test.ts && tsx server/ivy/ivyAutonomyStage1.test.ts && tsx server/ivy/ivyAutonomyStage2.test.ts && tsx server/ivy/ivyAutonomyStage3.test.ts && tsx server/ivy/ivyAutonomyStage4.test.ts && tsx server/ivy/ivyAutonomyStage5.test.ts && tsx server/ivy/ivyCharlieParityStage1.test.ts && tsx server/ivy/ivyCharlieParityStage2.test.ts && tsx server/ivy/ivyCharlieParityStage3.test.ts && tsx server/ivy/ivyCharlieParityStage4.test.ts && tsx server/ivy/ivyCharlieParityStage5.test.ts",
     "check:ivy": "node ./server/scripts/checkIvyTsc.mjs",
     "seed:billing": "tsx server/billing/seedCatalog.ts",
     "seed:demo": "tsx server/scripts/seedInspect360Demo.ts"

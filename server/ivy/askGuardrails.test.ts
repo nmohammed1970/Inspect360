@@ -40,6 +40,20 @@ function mustRefuse(msg: string, reasonIncludes?: string) {
   mustAllow("Status of Building Insurance expiry");
   mustAllow("Which blocks have overdue inspections?");
   mustAllow("How many units are vacant?");
+  mustAllow(
+    'For this organisation\'s maintenance: explain the safety monitor alert "Loose socket" and what I should do next. Include current status and recommended actions.',
+  );
+  mustAllow("Explain this maintenance alert Loose socket and what I should do next");
+  mustAllow("what needs my attention");
+  mustAllow("What needs attention?");
+  mustAllow("What should I focus on today?");
+  mustAllow("What's urgent?");
+  mustAllow("Who still needs attention?");
+  mustAllow("Show me top priorities");
+  mustAllow("Anything that needs my review?");
+  mustAllow("What do I do next?");
+  mustAllow("what things requied attention?");
+  mustAllow("what things required attention");
 }
 
 {

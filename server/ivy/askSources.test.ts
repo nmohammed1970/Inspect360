@@ -5,6 +5,7 @@ import assert from "node:assert/strict";
 import { selectRelevantAskSources } from "./askSources";
 
 const sources = [
+  { type: "inspection", id: "u1", label: "Unassigned inspection · Property C", href: "/inspections/u1" },
   { type: "inspection", id: "i1", label: "Overdue inspection · Property A", href: "/inspections/i1" },
   { type: "inspection", id: "i2", label: "Overdue inspection · Property B", href: "/inspections/i2" },
   { type: "compliance", id: "c1", label: "Expired Gas", href: "/compliance" },
@@ -15,7 +16,7 @@ const sources = [
   { type: "communications", id: "c2", label: "Inbox · Leak", href: "/communications/cases/c2" },
   { type: "task", id: "k1", label: "Task · Chase quote", href: "/ivy?case=k1" },
   { type: "document", id: "d1", label: "Document · Fire risk", href: "/compliance" },
-  { type: "organisation", id: "u1", label: "User · Ops Lead", href: "/team" },
+  { type: "organisation", id: "o1", label: "User · Ops Lead", href: "/team" },
 ];
 
 {
@@ -38,6 +39,16 @@ const sources = [
   const overdue = selectRelevantAskSources("What inspections are overdue?", "blocks", sources);
   assert.ok(overdue.every((s) => s.type === "inspection"));
   assert.ok(overdue.length >= 1);
+}
+
+{
+  const unassigned = selectRelevantAskSources("give me unassigned inspections", "inspections", sources);
+  assert.ok(unassigned.length >= 1, "unassigned inspections should attach cards");
+  assert.ok(
+    unassigned.every((s) => s.type === "inspection" && /unassigned/i.test(s.label)),
+    "unassigned inspection asks must not dump overdue or maintenance cards",
+  );
+  assert.ok(!unassigned.some((s) => s.type === "maintenance"));
 }
 
 {

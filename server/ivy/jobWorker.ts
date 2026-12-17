@@ -14,6 +14,7 @@ import { executeRegisteredAction } from "./actions/registry";
 import { writeIvyAudit } from "./audit";
 import { enqueueIvyEvent, outboxIdempotency, tickIvyOutbox } from "./outboxService";
 import { tickIvyMonitor } from "./monitorService";
+import { tickEmergencyEscalations } from "./emergencyEscalationService";
 
 let started = false;
 const MAX_JOB_ATTEMPTS = 5;
@@ -65,6 +66,17 @@ async function processActJob(job: typeof ivyJobs.$inferSelect) {
   }
 
   const policy = await getCurrentPolicy(job.organizationId);
+  if (policy.dryRun) {
+    await db
+      .update(ivyJobs)
+      .set({
+        status: "waiting_approval",
+        errorMessage: "Dry-run enabled — execution suppressed",
+        updatedAt: new Date(),
+      })
+      .where(eq(ivyJobs.id, job.id));
+    return;
+  }
   if (policy.pauseAutomation) {
     await db
       .update(ivyJobs)
@@ -145,16 +157,6 @@ async function processActJob(job: typeof ivyJobs.$inferSelect) {
 }
 
 async function processJob(job: typeof ivyJobs.$inferSelect) {
-  await db
-    .update(ivyJobs)
-    .set({
-      status: "running",
-      startedAt: new Date(),
-      attemptCount: (job.attemptCount || 0) + 1,
-      updatedAt: new Date(),
-    })
-    .where(eq(ivyJobs.id, job.id));
-
   try {
     if (job.jobType === "act" && job.proposalId) {
       await processActJob(job);
@@ -189,6 +191,32 @@ async function processJob(job: typeof ivyJobs.$inferSelect) {
       return;
     }
 
+    if (job.jobType === "maintenance_follow_up") {
+      const { processMaintenanceFollowUp } = await import("./tenantCoordinationService");
+      const maintenanceRequestId = String(
+        (job.payloadJson as Record<string, unknown>)?.maintenanceRequestId || "",
+      );
+      if (!job.caseId || !maintenanceRequestId) {
+        throw new Error("Maintenance follow-up job missing case or maintenance request");
+      }
+      const result = await processMaintenanceFollowUp({
+        organizationId: job.organizationId,
+        caseId: job.caseId,
+        maintenanceRequestId,
+        jobId: job.id,
+      });
+      await db
+        .update(ivyJobs)
+        .set({
+          status: "completed",
+          completedAt: new Date(),
+          resultJson: result,
+          updatedAt: new Date(),
+        })
+        .where(eq(ivyJobs.id, job.id));
+      return;
+    }
+
     await db
       .update(ivyJobs)
       .set({
@@ -206,7 +234,7 @@ async function processJob(job: typeof ivyJobs.$inferSelect) {
         /* ignore */
       }
     }
-    const attempts = (job.attemptCount || 0) + 1;
+    const attempts = job.attemptCount || 1;
     const dead = attempts >= MAX_JOB_ATTEMPTS;
     await db
       .update(ivyJobs)
@@ -294,13 +322,18 @@ export async function tickIvyJobs() {
         .where(eq(ivyJobs.id, job.id));
       continue;
     }
-    if (job.status === "failed") {
-      await db
-        .update(ivyJobs)
-        .set({ status: "queued", updatedAt: new Date() })
-        .where(eq(ivyJobs.id, job.id));
-    }
-    await processJob(job);
+    const [claimed] = await db
+      .update(ivyJobs)
+      .set({
+        status: "running",
+        startedAt: new Date(),
+        attemptCount: (job.attemptCount || 0) + 1,
+        updatedAt: new Date(),
+      })
+      .where(and(eq(ivyJobs.id, job.id), eq(ivyJobs.status, job.status)))
+      .returning();
+    if (!claimed) continue;
+    await processJob(claimed);
   }
 }
 
@@ -355,6 +388,39 @@ export async function tickIvyBriefings() {
   }
 }
 
+let autonomyOperationsTickRunning = false;
+
+/** Reconcile compliance and rent coordination from domain sources of truth. */
+export async function tickIvyAutonomyOperations(now = new Date()) {
+  if (autonomyOperationsTickRunning) return { skipped: true };
+  autonomyOperationsTickRunning = true;
+  try {
+    const orgs = await db
+      .select({ id: organizations.id })
+      .from(organizations)
+      .where(eq(organizations.ivyEnabled, true));
+    const { monitorComplianceObligations } = await import("./complianceService");
+    const { proposeEligibleRentReminders } = await import(
+      "./portfolioCoordinationService"
+    );
+    let failed = 0;
+    for (const org of orgs) {
+      // Isolate per-org failures so one tenant's error does not abort the tick
+      // for every other organization.
+      try {
+        await monitorComplianceObligations(org.id, now);
+        await proposeEligibleRentReminders(org.id, now);
+      } catch (e) {
+        failed += 1;
+        console.error(`[ivy] autonomy operations failed for org ${org.id}`, e);
+      }
+    }
+    return { skipped: false, organizations: orgs.length, failed };
+  } finally {
+    autonomyOperationsTickRunning = false;
+  }
+}
+
 export function startIvyWorkers() {
   if (started) return;
   started = true;
@@ -370,5 +436,33 @@ export function startIvyWorkers() {
   setInterval(() => {
     tickIvyMonitor().catch((e) => console.error("[ivy] monitor tick failed", e));
   }, 5 * 60_000);
-  console.log("✅ IVY workers initialized (jobs 15s, briefing 60s, outbox 20s, monitor 5m)");
+  setInterval(() => {
+    tickEmergencyEscalations().catch((e) =>
+      console.error("[ivy] emergency escalation tick failed", e),
+    );
+  }, 15_000);
+  setInterval(() => {
+    tickIvyAutonomyOperations().catch((e) =>
+      console.error("[ivy] autonomy operations tick failed", e),
+    );
+  }, 5 * 60_000);
+  setInterval(() => {
+    tickIvyEmails().catch((e) => console.error("[ivy] email digest tick failed", e));
+  }, 5 * 60_000);
+  console.log(
+    "✅ IVY workers initialized (jobs/emergency 15s, briefing 60s, outbox 20s, monitor/operations/emails 5m)",
+  );
+}
+
+let ivyEmailsTickRunning = false;
+
+export async function tickIvyEmails(now = new Date()) {
+  if (ivyEmailsTickRunning) return { skipped: true };
+  ivyEmailsTickRunning = true;
+  try {
+    const { processIvyEmails } = await import("./emailDigestService");
+    return await processIvyEmails(now);
+  } finally {
+    ivyEmailsTickRunning = false;
+  }
 }

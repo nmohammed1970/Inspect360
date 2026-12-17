@@ -15,6 +15,26 @@ export type IvyPageContext = {
   pageKey?: string;
   /** Query string without leading ? */
   query?: string;
+  /** Short Charlie-style “Looking at” subtitle */
+  blurb?: string;
+};
+
+const PAGE_BLURBS: Record<string, string> = {
+  dashboard: "Portfolio overview, alerts, and what needs attention today.",
+  watch: "Portfolio watch signals and monitor alerts.",
+  workspace: "IVY workspace — briefing, decisions, and live work.",
+  decisions: "Approvals and decisions waiting on a human.",
+  inspections: "Schedule, complete, and chase property inspections.",
+  compliance: "Documents, renewals, and compliance status.",
+  maintenance: "Maintenance requests, quotes, and work orders.",
+  maintenance_list: "Open requests and unassigned maintenance.",
+  work_orders: "Work orders in progress and awaiting action.",
+  communications: "Tenant and inbox conversations.",
+  rent: "Rent periods, arrears, and finance follow-ups.",
+  properties: "Properties, units, and occupancy.",
+  blocks: "Blocks and shared facilities.",
+  hmo: "HMO licences and related obligations.",
+  settings: "IVY policy, channels, and employee settings.",
 };
 
 export function resolveIvyPageContext(location: string): IvyPageContext {
@@ -26,6 +46,10 @@ export function resolveIvyPageContext(location: string): IvyPageContext {
     path: page.path,
     pageKey: page.key,
     query: page.query || undefined,
+    blurb:
+      PAGE_BLURBS[page.key] ||
+      PAGE_BLURBS[page.contextType] ||
+      "Ask IVY about what you’re looking at.",
   };
 }
 
@@ -34,7 +58,7 @@ export function defaultAskChips(contextTypeOrKey: string): string[] {
   // Prefer matching by resolving a synthetic path from known types
   const samples: Record<string, string> = {
     dashboard: "/dashboard",
-    watch: "/ivy/watch",
+    watch: "/ivy?view=watch",
     workspace: "/ivy",
     decisions: "/ivy/decisions",
     blocks: "/blocks",
@@ -56,7 +80,7 @@ export function defaultAskChips(contextTypeOrKey: string): string[] {
     comparisons: "/comparisons",
     reports: "/reports",
     finance: "/maintenance/finance",
-    settings: "/ivy/settings",
+    settings: "/settings?tab=ivy",
     settings_app: "/settings",
     feedback: "/feedback",
     contacts: "/contacts",

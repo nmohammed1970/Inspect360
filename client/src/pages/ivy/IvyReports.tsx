@@ -13,14 +13,25 @@ import { cn } from "@/lib/utils";
 type Metric = {
   key: string;
   label: string;
-  numerator: number;
+  numerator: number | null;
   denominator: number | null;
   value: number | string | null;
   definition: string;
   exclusions?: string;
   freshness?: string;
+  freshnessState?: "fresh" | "stale" | "unknown";
+  window?: { from: string; to: string };
+  sourceLinks?: string[];
   drillHref?: string;
 };
+
+function formatMetricWindow(window?: { from: string; to: string }) {
+  if (!window) return "";
+  const from = new Date(window.from);
+  const to = new Date(window.to);
+  if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) return "";
+  return `${from.toLocaleDateString("en-GB")}–${to.toLocaleDateString("en-GB")}`;
+}
 
 export default function IvyReports() {
   const { data: status } = useQuery<{ enabled: boolean }>({
@@ -34,6 +45,10 @@ export default function IvyReports() {
     note?: string;
     executiveSummary?: string;
     topRisks?: string[];
+    countReconciliation?: Record<
+      string,
+      { reconciled: boolean; aggregateCount: number; filteredCount: number; delta: number }
+    >;
   }>({
     queryKey: ["/api/ivy/reports"],
     queryFn: async () => (await apiRequest("GET", "/api/ivy/reports")).json(),
@@ -118,14 +133,34 @@ export default function IvyReports() {
               </CardHeader>
               <CardContent className="space-y-1 text-sm">
                 <p className="text-2xl font-semibold">
-                  {m.value == null ? "N/A" : typeof m.value === "number" ? m.value.toLocaleString() : m.value}
+                  {m.value == null ? "Unknown" : typeof m.value === "number" ? m.value.toLocaleString() : m.value}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  num {m.numerator}
+                  num {m.numerator ?? "unknown"}
                   {m.denominator != null ? ` / den ${m.denominator}` : ""}
                 </p>
                 {m.exclusions ? <p className="text-xs text-muted-foreground">Exclusions: {m.exclusions}</p> : null}
                 {m.freshness ? <p className="text-xs text-muted-foreground">Freshness: {m.freshness}</p> : null}
+                {m.freshnessState ? (
+                  <p className="text-xs text-muted-foreground">
+                    Evidence:{" "}
+                    {m.freshnessState === "fresh"
+                      ? "Up to date"
+                      : m.freshnessState === "stale"
+                        ? "May be outdated"
+                        : "Unknown"}
+                    {formatMetricWindow(m.window) ? ` · ${formatMetricWindow(m.window)}` : ""}
+                  </p>
+                ) : null}
+                {m.sourceLinks?.length ? (
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    {[...new Set(m.sourceLinks)].map((href) => (
+                      <Link key={href} href={href} className="text-xs text-primary underline">
+                        View evidence
+                      </Link>
+                    ))}
+                  </div>
+                ) : null}
                 {m.drillHref ? (
                   <Button size="sm" variant="outline" className="mt-2 h-7 text-xs" asChild>
                     <Link href={m.drillHref}>Drill through</Link>
@@ -136,6 +171,16 @@ export default function IvyReports() {
           ))}
         </div>
       )}
+      {report?.countReconciliation &&
+      Object.values(report.countReconciliation).some((entry) => !entry.reconciled) ? (
+        <p
+          role="alert"
+          className="rounded border border-amber-300 bg-amber-50 p-3 text-sm text-amber-900"
+        >
+          Some headline counts do not match their current filtered records. Refresh the report
+          before making operational decisions.
+        </p>
+      ) : null}
       {report?.note ? <p className="text-xs text-muted-foreground">{report.note}</p> : null}
       {report?.generatedAt ? (
         <p className="text-xs text-muted-foreground">

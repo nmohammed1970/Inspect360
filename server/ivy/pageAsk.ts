@@ -134,7 +134,6 @@ export function formatWatchPageMarkdown(watch: WatchLike, options?: { reason?: s
       : ["- None"];
 
   return [
-    "## Summary",
     options?.reason ||
       "Portfolio Watch shows expiry, unassigned, repeat-defect, blocked, and workload signals for this organisation.",
     "",
@@ -334,6 +333,9 @@ async function loadPageBundle(
     case "inspection_form":
     case "inspection_workflow": {
       const overdue = Array.isArray(orgData?.overdue) ? orgData.overdue : [];
+      const unassigned = Array.isArray(orgData?.unassignedInspections)
+        ? orgData.unassignedInspections
+        : [];
       return {
         label: key.startsWith("inspection") && key !== "inspections" ? "Inspection" : "Inspections",
         data: {
@@ -341,22 +343,30 @@ async function loadPageBundle(
           counts: {
             total: s.totalInspections ?? 0,
             overdue: s.overdueInspections ?? 0,
+            unassigned: s.unassignedInspections ?? 0,
             upcoming: s.upcomingInspections ?? 0,
             inProgress: s.inProgressInspections ?? 0,
             completed: s.completedInspections ?? 0,
           },
           overdueSample: overdue.slice(0, 10),
+          unassignedSample: unassigned.slice(0, 10),
         },
         findings: [
           `- Total inspections: ${s.totalInspections ?? 0}`,
           `- Overdue: ${s.overdueInspections ?? 0}`,
+          `- Unassigned: ${s.unassignedInspections ?? 0}`,
           `- In progress: ${s.inProgressInspections ?? 0}`,
           `- Upcoming: ${s.upcomingInspections ?? 0}`,
           `- Completed: ${s.completedInspections ?? 0}`,
         ],
-        samples: overdue
-          .slice(0, 8)
-          .map((r: any) => `- ${r.title || r.propertyName || r.id || "Inspection"}`),
+        samples: [
+          ...unassigned
+            .slice(0, 5)
+            .map((r: any) => `- Unassigned: ${r.property || r.propertyName || r.id || "Inspection"}`),
+          ...overdue
+            .slice(0, 5)
+            .map((r: any) => `- Overdue: ${r.property || r.propertyName || r.id || "Inspection"}`),
+        ],
       };
     }
 

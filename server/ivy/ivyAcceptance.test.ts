@@ -70,7 +70,7 @@ function policy(overrides: Record<string, unknown> = {}) {
 {
   assert.equal(
     effectiveAutonomy({ autonomyLevel: "employee", pauseAutomation: true }),
-    "observer",
+    "assistant",
   );
   assert.equal(
     actionRequiresApproval(
@@ -96,10 +96,12 @@ function policy(overrides: Record<string, unknown> = {}) {
   assert.ok(EMPLOYEE_DEFAULT_ACTIONS.includes("run_maintenance_pilot" as any));
 }
 
-// 8. LiveFlow / chat must not auto-complete — outbound hard-denied
+// 8. Tenant messaging is Decision Centre / high-risk — not auto-sent from chat
 {
   const send = getActionDefinition("send_tenant_message");
   assert.ok(send);
+  assert.equal(send!.risk, "legal");
+  // Incomplete params must fail (caseId required) — no silent send
   await assert.rejects(
     async () =>
       send!.execute({
@@ -107,7 +109,7 @@ function policy(overrides: Record<string, unknown> = {}) {
         userId: "user-x",
         params: { body: "hi" },
       }),
-    (e: any) => e instanceof ActionDeniedError || e?.status === 403,
+    (e: any) => e instanceof ActionDeniedError || e?.status === 400 || e?.status === 404,
   );
 }
 

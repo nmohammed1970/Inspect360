@@ -32,8 +32,7 @@ type Props = {
   className?: string;
 };
 
-export function buildIvyTools(channelNote?: string | null): IvyToolAction[] {
-  const messageBlocked = !channelNote || /not connected|offline|stub|unavailable/i.test(channelNote);
+export function buildIvyTools(_channelNote?: string | null): IvyToolAction[] {
   return [
     {
       kind: "ask",
@@ -75,23 +74,15 @@ export function buildIvyTools(channelNote?: string | null): IvyToolAction[] {
       href: "/ivy/decisions",
       icon: Scale,
     },
-    messageBlocked
-      ? {
-          kind: "blocked",
-          id: "message-tenant",
-          label: "Message tenant",
-          description: "Outbound messaging",
-          reason: channelNote || "HeyTeam/SMS not connected — connect when API contract verified.",
-          icon: MessageSquare,
-        }
-      : {
-          kind: "instruct",
-          id: "message-tenant",
-          label: "Message tenant",
-          description: "Draft tenant message (preview)",
-          instruction: "Prepare a tenant reminder preview for overdue items",
-          icon: MessageSquare,
-        },
+    {
+      kind: "instruct",
+      id: "message-tenant",
+      label: "Message tenant",
+      description: "Draft tenant reply (communications inbox)",
+      instruction:
+        "Prepare a tenant reminder message for an open communications case (preview only — Decision Centre approval before send)",
+      icon: MessageSquare,
+    },
   ];
 }
 
