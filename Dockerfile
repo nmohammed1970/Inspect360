@@ -69,6 +69,8 @@ RUN npm prune --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY shared ./shared
 COPY migrations ./migrations
+COPY scripts/migrate.mjs ./scripts/migrate.mjs
+COPY scripts/markDrizzleBaselineApplied.mjs ./scripts/markDrizzleBaselineApplied.mjs
 
 RUN mkdir -p /app/storage/private /app/storage/public \
   && chown -R node:node /app

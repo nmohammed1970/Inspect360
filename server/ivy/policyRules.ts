@@ -71,6 +71,12 @@ export const DEFAULT_STAGE1_RULES: IvyStage1Rules = {
   routineFollowUpHours: 24,
 };
 
+export function isMaintenanceAutopilotPipelineEnabled(
+  rulesJson: Record<string, unknown> | null | undefined,
+): boolean {
+  return rulesJson?.maintenance_autopilot_pipeline === true;
+}
+
 export function resolveStage1Rules(
   rulesJson: Record<string, unknown> | null | undefined,
 ): IvyStage1Rules {

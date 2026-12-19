@@ -110,4 +110,32 @@ export function registerPublicWorkOrderAcceptRoutes(app: Express) {
       res.status(500).json({ message: "Failed to accept work order" });
     }
   });
+
+  app.post("/api/public/work-orders/accept/:token/reject", async (req, res: Response) => {
+    try {
+      const loaded = await loadAcceptOfferContext(req.params.token);
+      if (!loaded) {
+        return res.status(404).json({ message: "Link is invalid or expired" });
+      }
+      if (!loaded.canAccept) {
+        return res.status(409).json({
+          message: "This work order is no longer open for this offer.",
+          alreadyAssigned: true,
+        });
+      }
+      const { rejectWorkOrderOffer } = await import("./assignmentOfferService");
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+      const result = await rejectWorkOrderOffer({
+        tokenRow: loaded.tokenRow,
+        reason: reason || null,
+      });
+      if (!result.ok) {
+        return res.status(409).json({ message: "Unable to reject this offer", reason: result.reason });
+      }
+      res.json({ status: "rejected", reoffered: result.reoffered });
+    } catch (error: any) {
+      console.error("[public wo reject POST]", error);
+      res.status(500).json({ message: "Failed to reject work order" });
+    }
+  });
 }

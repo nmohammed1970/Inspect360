@@ -149,11 +149,11 @@ async function llmTriageSuggestion(input: {
 
   try {
     const OpenAI = (await import("openai")).default;
-    const { getChatModel } = await import("../aiModels");
-    const client = new OpenAI({
+    const { getChatModel, wrapOpenAIClient } = await import("../aiModels");
+    const client = wrapOpenAIClient(new OpenAI({
       apiKey,
       baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || undefined,
-    });
+    }));
 
     const completion = await client.chat.completions.create({
       model: getChatModel(),

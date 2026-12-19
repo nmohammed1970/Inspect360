@@ -64,10 +64,21 @@ Edit your `.env` file and configure:
 
 ### 6. Run Database Migrations
 
-Push the schema to your database:
+Local empty databases only:
 ```bash
-npm run db:push
+npm run db:generate
+npm run db:migrate
 ```
+
+`db:migrate` reads `MIGRATION_DATABASE_URL` and `EXPECTED_DATABASE_NAME`. Do **not** run `npm run db:push` against Contabo Dev (`inspect360_dev`) or Production (`inspect360`). Those databases use committed SQL in `migrations/` and the GitHub Actions migrate job.
+
+After `npm run db:generate`, review the SQL and reject any drop/recreate. For every new table, add:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON <table_name> TO inspect360;
+```
+
+On Contabo, migrations run as `creativecloud`, never as `inspect360`.
 
 #### Company module flags (Contabo)
 
@@ -190,10 +201,11 @@ The application will be available at `http://localhost:5000` (or your configured
 | `AI_INTEGRATIONS_OPENAI_BASE_URL` | ❌ No | OpenAI API base URL |
 | `AI_INTEGRATIONS_OPENAI_API_KEY` | ❌ No | OpenAI API key |
 | `AI_INSPECTION_MODEL` | ❌ No | Vision/write-up model (default `gpt-6.1-terra`) |
-| `AI_CHAT_MODEL` | ❌ No | Chat/maintenance model (default `gpt-4o`) |
-| `AI_CHAT_MINI_MODEL` | ❌ No | Lightweight chat titles (default `gpt-4o-mini`) |
-| `AI_WHISPER_MODEL` | ❌ No | Transcription model (default `whisper-1`) |
-| `AI_IMAGE_MODEL` | ❌ No | Image generation model (default `dall-e-3`) |
+| `AI_FLOOR_PLAN_MODEL` | ❌ No | Floor-plan vision model (default `gpt-6.1-terra`) |
+| `AI_CHAT_MODEL` | ❌ No | Chat/maintenance model (default `gpt-6-luna`) |
+| `AI_CHAT_MINI_MODEL` | ❌ No | Lightweight chat titles (default `gpt-6-luna`) |
+| `AI_WHISPER_MODEL` | ❌ No | Transcription model (default `gpt-transcribe`) |
+| `AI_IMAGE_MODEL` | ❌ No | Image generation model (default `gpt-image-2.6-sunburst`) |
 | `LOCAL_STORAGE_DIR` | ❌ No | Directory for local file storage (default: `./storage`) |
 | `PUBLIC_OBJECT_SEARCH_PATHS` | ❌ No | Comma-separated paths for public object search (default: `public`) |
 | `PRIVATE_OBJECT_DIR` | ❌ No | Directory name for private objects (default: `private`) |

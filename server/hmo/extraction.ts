@@ -1,5 +1,6 @@
 import OpenAI from "openai";
 import type { HmoLicenceExtraction } from "@shared/hmo";
+import { getHmoExtractionModel, wrapOpenAIClient } from "../aiModels";
 
 const EXTRACTION_VERSION = "hmo-extract-2.0";
 
@@ -254,12 +255,12 @@ async function openaiExtractLicence(text: string, documentId: string): Promise<H
   const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
 
-  const client = new OpenAI({
+  const client = wrapOpenAIClient(new OpenAI({
     apiKey,
     ...(process.env.AI_INTEGRATIONS_OPENAI_BASE_URL
       ? { baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL }
       : {}),
-  });
+  }));
 
   const system = [
     "You extract structured fields from UK HMO licence document text.",
@@ -284,7 +285,7 @@ async function openaiExtractLicence(text: string, documentId: string): Promise<H
   ].join("\n");
 
   const completion = await client.chat.completions.create({
-    model: process.env.HMO_EXTRACTION_MODEL || "gpt-4o-mini",
+    model: getHmoExtractionModel(),
     temperature: 0,
     response_format: { type: "json_object" },
     messages: [
@@ -428,15 +429,15 @@ async function openaiExtractLicenceAddress(text: string): Promise<string | null>
   const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
   if (!apiKey) return null;
 
-  const client = new OpenAI({
+  const client = wrapOpenAIClient(new OpenAI({
     apiKey,
     ...(process.env.AI_INTEGRATIONS_OPENAI_BASE_URL
       ? { baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL }
       : {}),
-  });
+  }));
 
   const completion = await client.chat.completions.create({
-    model: process.env.HMO_EXTRACTION_MODEL || "gpt-4o-mini",
+    model: getHmoExtractionModel(),
     temperature: 0,
     response_format: { type: "json_object" },
     messages: [

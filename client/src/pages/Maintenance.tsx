@@ -442,6 +442,20 @@ export default function Maintenance() {
     },
   });
 
+  const runPipelineMutation = useMutation({
+    mutationFn: async (requestId: string) => {
+      return apiRequest("POST", `/api/maintenance/${requestId}/run-assignment-pipeline`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/work-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance"] });
+      toast({ title: "Assignment pipeline ran" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not assign", description: error.message, variant: "destructive" });
+    },
+  });
+
   // Work order status update mutation
   const updateWorkOrderStatusMutation = useMutation({
     mutationFn: async ({ id, status }: { id: string; status: string }) => {
@@ -2008,6 +2022,18 @@ export default function Maintenance() {
                               >
                                 <Plus className="mr-1 h-3.5 w-3.5" />
                                 Create WO
+                              </Button>
+                            ) : null}
+                            {canCreateWorkOrder && !linkedWorkOrder ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="ml-1 h-8 rounded-full px-3 text-xs"
+                                disabled={runPipelineMutation.isPending}
+                                onClick={() => runPipelineMutation.mutate(request.id)}
+                                data-testid={`button-auto-assign-${request.id}`}
+                              >
+                                Auto-assign
                               </Button>
                             ) : null}
                             {canManage ? (

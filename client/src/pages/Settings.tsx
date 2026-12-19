@@ -1614,9 +1614,9 @@ function TenantPortalConfiguration({
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border rounded-lg min-w-0">
               <div className="flex-1">
-                <Label className="text-base font-medium">AI Chatbot</Label>
+                <Label className="text-base font-medium">IVY</Label>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Enable the AI chatbot assistant to help tenants with questions and maintenance issues
+                  Enable IVY so tenants can ask about their own property, maintenance, and tenancy
                 </p>
               </div>
               <div className="flex items-center gap-2">

@@ -10,6 +10,16 @@ import os from "os";
 import { spawn } from "child_process";
 import { storage } from "./storage";
 import {
+  buildTenantIvyContextText,
+  buildTenantIvySystemPrompt,
+  detectTenantIvyOutOfScope,
+  filterComparisonReportsForTenantProperty,
+  filterMaintenanceForTenantProperty,
+  pickPreferredTenancy,
+  tenantIvyShouldSearchKnowledgeBase,
+} from "./tenant/tenantIvyScope";
+import { handleTenantIvyMaintenanceChat } from "./tenant/handleTenantIvyMaintenanceChat";
+import {
   buildWorkOrderIdentity,
   canAccessWorkOrder,
   isAllowedWorkOrderStatus,
@@ -23,6 +33,8 @@ import {
   getChatModel,
   getImageModel,
   getInspectionModel,
+  isLegacyDalleModel,
+  wrapOpenAIClient,
 } from "./aiModels";
 import { runSpeechToText, SttError } from "./stt";
 import {
@@ -680,10 +692,10 @@ function getOpenAI(): OpenAI {
     if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
       throw new Error("OpenAI integration not configured. Please set up the AI Integrations.");
     }
-    openai = new OpenAI({
+    openai = wrapOpenAIClient(new OpenAI({
       baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
       apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY
-    });
+    }));
   }
   return openai;
 }
@@ -707,34 +719,45 @@ async function generateGroupBanner(
     const prompt = `Create a professional, abstract banner image for a community discussion group called "${groupName}". ${groupDescription ? `The group is about: ${groupDescription}.` : ''} 
 Style: Modern, clean, gradient colors using teal (#3B7A8C) and cyan (#00D5CC) accents. Abstract geometric patterns or soft gradients. Professional and welcoming. No text, no people, no logos. Suitable as a wide banner header image. Aspect ratio 16:9.`;
 
-    console.log(`[BannerGen] Calling DALL-E with prompt`);
+    const imageModel = getImageModel();
+    console.log(`[BannerGen] Calling image model ${imageModel}`);
 
-    // Generate image using DALL-E 3
-    const response = await client.images.generate({
-      model: getImageModel(),
-      prompt: prompt,
-      n: 1,
-      size: "1792x1024",
-      quality: "standard",
-      style: "vivid",
-    });
+    const response = await client.images.generate(
+      isLegacyDalleModel(imageModel)
+        ? {
+            model: imageModel,
+            prompt: prompt,
+            n: 1,
+            size: "1792x1024",
+            quality: "standard",
+            style: "vivid",
+          }
+        : {
+            model: imageModel,
+            prompt: prompt,
+            n: 1,
+            size: "1536x1024",
+            quality: "high",
+          },
+    );
 
+    const imageB64 = response.data?.[0]?.b64_json;
     const generatedImageUrl = response.data?.[0]?.url;
-    if (!generatedImageUrl) {
-      console.error("[BannerGen] No image URL in DALL-E response");
+    let bannerBuffer: Buffer;
+    if (imageB64) {
+      bannerBuffer = Buffer.from(imageB64, "base64");
+    } else if (generatedImageUrl) {
+      console.log(`[BannerGen] Image generated, fetching...`);
+      const imageResponse = await fetch(generatedImageUrl);
+      if (!imageResponse.ok) {
+        console.error("[BannerGen] Failed to fetch generated image");
+        return null;
+      }
+      bannerBuffer = Buffer.from(await imageResponse.arrayBuffer());
+    } else {
+      console.error("[BannerGen] No image data in generation response");
       return null;
     }
-
-    console.log(`[BannerGen] DALL-E image generated, fetching...`);
-
-    // Fetch the generated image
-    const imageResponse = await fetch(generatedImageUrl);
-    if (!imageResponse.ok) {
-      console.error("[BannerGen] Failed to fetch generated image");
-      return null;
-    }
-
-    let bannerBuffer = Buffer.from(await imageResponse.arrayBuffer());
 
     // Validate the buffer is a valid image
     if (!bannerBuffer || bannerBuffer.length < 100) {
@@ -15814,6 +15837,7 @@ ${optionalNotes || "No details provided."}`;
         priority: priority || "medium",
         photoUrls: photoUrls || null,
         aiSuggestedFixes: aiSuggestedFixes || null,
+        category: category || null,
         aiAnalysisJson: aiAnalysisJson || null,
         source: source || (user.role === "tenant" ? "tenant_portal" : "manual"),
         inspectionId: inspectionId || null,
@@ -32794,8 +32818,8 @@ ${optionalNotes || "No details provided."}`;
         return res.status(400).json({ message: "User must belong to an organization" });
       }
 
-      // Only admins and owners can view teams
-      if (!['admin', 'owner'].includes(user.role)) {
+      // Roles that assign work orders also need to list teams
+      if (!['admin', 'owner', 'clerk', 'maintenance_admin'].includes(user.role)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -33372,6 +33396,33 @@ ${optionalNotes || "No details provided."}`;
     }
   });
 
+  const { registerTeamAvailabilityRoutes } = await import("./maintenance/registerTeamAvailabilityRoutes");
+  registerTeamAvailabilityRoutes(app, isAuthenticated);
+
+  app.post("/api/maintenance/:id/run-assignment-pipeline", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
+    try {
+      const user = await storage.getUser(req.user.id);
+      if (!user?.organizationId) return res.status(400).json({ message: "User must belong to an organization" });
+      if (!["owner", "clerk", "maintenance_admin"].includes(user.role || "")) {
+        return res.status(403).json({ message: "Access denied" });
+      }
+      const request = await storage.getMaintenanceRequest(req.params.id);
+      if (!request || request.organizationId !== user.organizationId) {
+        return res.status(404).json({ message: "Maintenance request not found" });
+      }
+      const { runAssignmentPipeline } = await import("./maintenance/autopilotPipeline");
+      const result = await runAssignmentPipeline({
+        organizationId: user.organizationId,
+        maintenanceRequestId: request.id,
+        createdBy: user.id,
+      });
+      res.json(result);
+    } catch (error: any) {
+      console.error("Error running assignment pipeline:", error);
+      res.status(500).json({ message: error?.message || "Failed to run assignment pipeline" });
+    }
+  });
+
   // Remove team category
   app.delete("/api/teams/:teamId/categories/:categoryId", isAuthenticated, async (req: any, res) => {
     try {
@@ -33550,10 +33601,11 @@ ${optionalNotes || "No details provided."}`;
   app.post("/api/chat/conversations/:id/messages", isAuthenticated, async (req: any, res) => {
     try {
       const { id } = req.params;
-      const { content } = req.body;
+      const content = typeof req.body?.content === "string" ? req.body.content : "";
+      const imageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl : null;
       const user = await storage.getUser(req.user.id);
 
-      if (!content || content.trim().length === 0) {
+      if ((!content || content.trim().length === 0) && !imageUrl) {
         return res.status(400).json({ message: "Message content is required" });
       }
 
@@ -33569,64 +33621,112 @@ ${optionalNotes || "No details provided."}`;
       const userMessage = await storage.createChatMessage({
         conversationId: id,
         role: "user",
-        content,
+        content: (content && String(content).trim()) || "See image",
         sourceDocs: [],
       });
 
       // Get tenant-specific context if user is a tenant
       let tenantContext = '';
+      let tenantAllowedNames: string[] = [];
+      let tenantOtherPropertyNames: string[] = [];
       if (user?.role === 'tenant') {
         try {
-          const tenancy = await storage.getTenancyByTenantId(user.id);
-          if (tenancy) {
-            const property = tenancy.propertyId ? await storage.getProperty(tenancy.propertyId) : null;
+          const assignments = await storage.getTenantAssignmentsByTenantId(user.id);
+          const tenancy = pickPreferredTenancy(assignments);
+          if (tenancy?.propertyId) {
+            const property = await storage.getProperty(tenancy.propertyId);
             const block = tenancy.blockId ? await storage.getBlock(tenancy.blockId) : null;
-            const maintenanceRequests = await storage.getMaintenanceRequestsByReporter(user.id);
-            const comparisonReports = await storage.getComparisonReportsByTenant(user.id);
-
-            // Fetch property info for comparison reports
-            const reportsWithProperty = await Promise.all(
-              comparisonReports.slice(0, 3).map(async (r) => {
-                if (r.propertyId) {
-                  const prop = await storage.getProperty(r.propertyId);
-                  return { ...r, propertyName: prop?.name || 'property' };
-                }
-                return { ...r, propertyName: 'property' };
-              })
+            const maintenanceRequests = filterMaintenanceForTenantProperty(
+              await storage.getMaintenanceRequestsByReporter(user.id),
+              {
+                tenantId: user.id,
+                propertyId: tenancy.propertyId,
+                blockId: tenancy.blockId,
+              },
+            );
+            const comparisonReports = filterComparisonReportsForTenantProperty(
+              await storage.getComparisonReportsByTenant(user.id),
+              { tenantId: user.id, propertyId: tenancy.propertyId },
             );
 
-            tenantContext = `\n\nTENANT CONTEXT:
-- Property: ${property?.name || 'N/A'} (${property?.address || 'N/A'})
-- Block: ${block?.name || 'N/A'} (${block?.address || 'N/A'})
-- Lease Status: ${tenancy.isActive ? 'Active' : 'Inactive'}
-- Lease Period: ${tenancy.leaseStartDate ? new Date(tenancy.leaseStartDate).toLocaleDateString() : 'N/A'} to ${tenancy.leaseEndDate ? new Date(tenancy.leaseEndDate).toLocaleDateString() : 'N/A'}
-- Monthly Rent: ${tenancy.monthlyRent ? `£${parseFloat(tenancy.monthlyRent).toLocaleString()}` : 'N/A'}
-- Maintenance Requests: ${maintenanceRequests.length} total (${maintenanceRequests.filter(r => r.status === 'open').length} open, ${maintenanceRequests.filter(r => r.status === 'in_progress').length} in progress, ${maintenanceRequests.filter(r => r.status === 'completed').length} completed)
-- Comparison Reports: ${comparisonReports.length} total (${comparisonReports.filter(r => r.status === 'under_review' || r.status === 'awaiting_signatures').length} pending signature)
-
-Recent Maintenance Requests:
-${maintenanceRequests.slice(0, 5).map(r => `- ${r.title} (${r.status}, ${r.priority} priority)`).join('\n') || 'None'}
-
-Pending Comparison Reports:
-${reportsWithProperty.filter(r => r.status === 'under_review' || r.status === 'awaiting_signatures').map(r => `- Report for ${r.propertyName} (${r.status}, £${parseFloat(r.totalEstimatedCost || '0').toFixed(2)})`).join('\n') || 'None'}
-
-You can help the tenant with:
-- Questions about their property and tenancy
-- Information about their maintenance requests
-- Help with comparison reports and signing
-- General questions about using the Inspect360 tenant portal
-- Questions about community features`;
+            tenantContext = `\n\n${buildTenantIvyContextText({
+              propertyName: property?.name,
+              propertyAddress: property?.address,
+              blockName: block?.name,
+              blockAddress: block?.address,
+              isActive: tenancy.isActive,
+              leaseStartDate: tenancy.leaseStartDate,
+              leaseEndDate: tenancy.leaseEndDate,
+              monthlyRent: tenancy.monthlyRent,
+              maintenanceRequests,
+              comparisonReports: comparisonReports.map((report) => ({
+                ...report,
+                propertyName: property?.name || "your property",
+              })),
+            })}`;
+            tenantAllowedNames = [property?.name, property?.address, block?.name, block?.address].filter(
+              (value): value is string => Boolean(value),
+            );
+            const organizationId = tenancy.organizationId || user.organizationId;
+            if (organizationId) {
+              const organizationProperties = await storage.getPropertiesByOrganization(organizationId);
+              tenantOtherPropertyNames = organizationProperties
+                .filter((item) => item.id !== tenancy.propertyId)
+                .flatMap((item) => [item.name, item.address].filter((value): value is string => Boolean(value)));
+            }
+          } else {
+            tenantContext = "\n\nTENANT CONTEXT:\n- No assigned property is on file for this tenant.";
           }
         } catch (contextError) {
           console.error("[Chatbot] Error fetching tenant context:", contextError);
           // Continue without tenant context if there's an error
         }
+
+        const refusal = detectTenantIvyOutOfScope(content, tenantAllowedNames, tenantOtherPropertyNames);
+        if (refusal) {
+          const assistantMessage = await storage.createChatMessage({
+            conversationId: id,
+            role: "assistant",
+            content: refusal,
+            sourceDocs: [],
+          });
+          if (!conversation.title || conversation.title === "New Chat") {
+            await storage.updateChatConversation(id, { title: content.substring(0, 50) || "Chat" });
+          }
+          return res.json({ userMessage, assistantMessage });
+        }
+
+        const maintenanceTurn = await handleTenantIvyMaintenanceChat({
+          user,
+          conversation,
+          content: (content && String(content).trim()) || "",
+          imageUrl,
+        });
+        if (maintenanceTurn.handled && maintenanceTurn.reply) {
+          const assistantMessage = await storage.createChatMessage({
+            conversationId: id,
+            role: "assistant",
+            content: maintenanceTurn.reply,
+            sourceDocs: [],
+          });
+          if (!conversation.title || conversation.title === "New Chat") {
+            await storage.updateChatConversation(id, {
+              title: String(content || "Maintenance").substring(0, 50) || "Chat",
+            });
+          }
+          const updatedConversation = await storage.getChatConversation(id);
+          return res.json({ userMessage, assistantMessage, conversation: updatedConversation });
+        }
       }
 
-      const documents = await storage.searchKnowledgeBase(content);
+      const documents = tenantIvyShouldSearchKnowledgeBase(user?.role)
+        ? await storage.searchKnowledgeBase(content)
+        : [];
       const { contextText, usedDocIds } = buildKnowledgeBaseContext(documents, content);
 
-      const systemPrompt = `You are an AI assistant for Inspect360, a building inspection and property management platform. ${user?.role === 'tenant' ? 'You are helping a tenant with their property, maintenance requests, and tenancy-related questions.' : 'You help users with property management, inspections, compliance, and maintenance.'} ${contextText ? 'Use the knowledge base information provided to answer questions accurately.' : 'Answer questions about Inspect360 to the best of your ability.'}${tenantContext}`;
+      const systemPrompt = user?.role === 'tenant'
+        ? buildTenantIvySystemPrompt(tenantContext.trim())
+        : `You are an AI assistant for Inspect360, a building inspection and property management platform. You help users with property management, inspections, compliance, and maintenance. ${contextText ? 'Use the knowledge base information provided to answer questions accurately.' : 'Answer questions about Inspect360 to the best of your ability.'}`;
 
       const openaiClient = getOpenAI();
 
@@ -33890,438 +33990,84 @@ You can help the tenant with:
     }
   });
 
-  // Send message in maintenance chat with AI response
+  // Tenant maintenance chat collector — does not create a request until confirm
   app.post("/api/tenant/maintenance-chat/message", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
     try {
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
-      if (!user || user.role !== "tenant") {
-        return res.status(403).json({ message: "Access denied" });
-      }
-
-      // Get tenant's tenancy to access propertyId
-      const tenancy = await storage.getTenancyByTenantId(userId);
-      if (!tenancy) {
-        return res.status(404).json({ message: "No tenancy found for this tenant" });
-      }
-
-      const { chatId, message, imageUrl } = req.body;
-
-      if (!message && !imageUrl) {
-        return res.status(400).json({ message: "Message or image required" });
-      }
-
-      console.log("[Tenant Maintenance Chat] Received imageUrl:", imageUrl);
-
-      let chat;
-      if (chatId) {
-        chat = await storage.getMaintenanceChatById(chatId);
-        if (!chat || chat.tenantId !== userId) {
-          return res.status(404).json({ message: "Chat not found" });
-        }
-      } else {
-        const title = message.substring(0, 50) + (message.length > 50 ? "..." : "");
-        chat = await storage.createTenantMaintenanceChat({
-          tenantId: userId,
-          organizationId: user.organizationId!,
-          propertyId: tenancy.propertyId,
-          title,
-          status: "active",
-        });
-      }
-
-      const userMessage = await storage.createTenantMaintenanceChatMessage({
-        chatId: chat.id,
-        role: "user",
-        content: message || "See image",
-        imageUrl,
+      const { handleTenantMaintenanceChatMessage } = await import("./maintenance/tenantChatHandler");
+      const result = await handleTenantMaintenanceChatMessage({
+        userId: req.user.id,
+        chatId: req.body?.chatId,
+        message: typeof req.body?.message === "string" ? req.body.message : "",
+        imageUrl: typeof req.body?.imageUrl === "string" ? req.body.imageUrl : null,
       });
-
-      let aiResponse = "";
-      let aiSuggestedFixes = "";
-
-      try {
-        const openaiClient = getOpenAI();
-        let imageUrlForAI: string | null = null;
-
-        // Try to process image if provided
-        if (imageUrl) {
-          // Convert image to base64 if it's a localhost URL or internal path
-          // OpenAI can't access localhost URLs, so we need to convert them to base64
-          // Check if URL is localhost or internal (needs conversion)
-          const isLocalhost = imageUrl.includes('localhost') || imageUrl.includes('127.0.0.1');
-          const isInternalPath = imageUrl.startsWith('/objects/') || (!imageUrl.startsWith('http') && imageUrl.includes('/objects/'));
-          const isLocalhostHttp = imageUrl.startsWith('http://localhost') || imageUrl.startsWith('https://localhost');
-
-          const needsConversion = isLocalhost || isInternalPath || isLocalhostHttp;
-
-          console.log("[Tenant Maintenance Chat] URL check:", {
-            imageUrl,
-            isLocalhost,
-            isInternalPath,
-            isLocalhostHttp,
-            needsConversion
-          });
-
-          // Always convert localhost URLs and internal paths to base64
-          if (needsConversion) {
-            console.log("[Tenant Maintenance Chat] Detected localhost/internal URL, converting to base64:", imageUrl);
-            try {
-              const objectStorageService = new ObjectStorageService();
-
-              // Extract path from URL if it's a full URL
-              let photoPath = imageUrl;
-              if (imageUrl.startsWith('http://') || imageUrl.startsWith('https://')) {
-                try {
-                  const urlObj = new URL(imageUrl);
-                  photoPath = urlObj.pathname;
-                  console.log("[Tenant Maintenance Chat] Extracted pathname from URL:", photoPath);
-                } catch (e) {
-                  // If URL parsing fails, try to extract path manually
-                  const pathMatch = imageUrl.match(/\/objects\/[^?#]+/);
-                  if (pathMatch) {
-                    photoPath = pathMatch[0];
-                    console.log("[Tenant Maintenance Chat] Extracted path using regex:", photoPath);
-                  } else {
-                    throw new Error(`Could not extract path from URL: ${imageUrl}`);
-                  }
-                }
-              }
-
-              // Ensure path starts with /objects/
-              if (!photoPath.startsWith('/objects/')) {
-                // If it's just an object ID, prepend /objects/
-                if (!photoPath.startsWith('/')) {
-                  photoPath = `/objects/${photoPath}`;
-                } else {
-                  photoPath = `/objects${photoPath}`;
-                }
-              }
-
-              console.log("[Tenant Maintenance Chat] Loading file from path:", photoPath);
-              const objectFile = await objectStorageService.getObjectEntityFile(photoPath);
-              const photoBuffer = await fs.readFile(objectFile.name);
-
-              console.log("[Tenant Maintenance Chat] File loaded, size:", photoBuffer.length, "bytes");
-
-              // Detect MIME type from buffer
-              let mimeType = detectImageMimeType(photoBuffer);
-
-              // Ensure we have a valid image MIME type
-              if (!mimeType || !mimeType.startsWith('image/')) {
-                console.warn(`[Tenant Maintenance Chat] Invalid MIME type detected: ${mimeType}, defaulting to image/jpeg`);
-                mimeType = 'image/jpeg';
-              }
-
-              // Convert to base64 data URL
-              const base64Image = photoBuffer.toString('base64');
-              imageUrlForAI = `data:${mimeType};base64,${base64Image}`;
-
-              console.log("[Tenant Maintenance Chat] Successfully converted to base64 data URL, MIME type:", mimeType, "Size:", base64Image.length, "chars");
-            } catch (error: any) {
-              console.error("[Tenant Maintenance Chat] Error converting image to base64, will proceed with text-only:", {
-                imageUrl,
-                message: error?.message || String(error),
-                errorType: error?.constructor?.name,
-              });
-              // Continue with text-only analysis if image conversion fails
-              imageUrlForAI = null;
-            }
-          } else {
-            console.log("[Tenant Maintenance Chat] Using external URL directly:", imageUrl);
-            imageUrlForAI = imageUrl;
-          }
-        }
-
-        // Make AI call with or without image
-        let aiCallSucceeded = false;
-
-        // Try with image first if available
-        if (imageUrlForAI) {
-          console.log("[Tenant Maintenance Chat] Making AI call with image");
-          try {
-            const analysisCompletion = await openaiClient.chat.completions.create({
-              model: getChatModel(),
-              messages: [
-                {
-                  role: "system",
-                  content: `You are a helpful UK maintenance assistant. ${UK_ENGLISH_REPORTING_PROMPT} Analyse the issue and provide simple suggestions on how to fix it.`
-                },
-                {
-                  role: "user",
-                  content: [
-                    { type: "text", text: message || "Please analyse this maintenance issue" },
-                    { type: "image_url", image_url: { url: imageUrlForAI } },
-                  ],
-                },
-              ],
-              max_completion_tokens: 1000,
-            });
-
-            console.log("[Tenant Maintenance Chat] Full OpenAI response with image:", JSON.stringify(analysisCompletion, null, 2));
-
-            const responseContent = analysisCompletion.choices?.[0]?.message?.content;
-            const finishReason = analysisCompletion.choices?.[0]?.finish_reason;
-            const usage = analysisCompletion.usage;
-
-            console.log("[Tenant Maintenance Chat] Extracted content:", {
-              hasChoices: !!analysisCompletion.choices,
-              choicesLength: analysisCompletion.choices?.length,
-              firstChoice: analysisCompletion.choices?.[0],
-              message: analysisCompletion.choices?.[0]?.message,
-              content: responseContent,
-              contentType: typeof responseContent,
-              contentLength: responseContent?.length,
-              finishReason: finishReason,
-              reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
-            });
-
-            if (responseContent && responseContent.trim().length > 0) {
-              aiResponse = "I've analyzed your issue. Here are some suggestions:";
-              aiSuggestedFixes = cleanMarkdownText(responseContent.trim());
-              aiCallSucceeded = true;
-              console.log("[Tenant Maintenance Chat] Successfully got AI response with image, length:", aiSuggestedFixes.length);
-            } else if (finishReason === "length" && usage?.completion_tokens_details?.reasoning_tokens) {
-              console.warn("[Tenant Maintenance Chat] Response hit token limit - all tokens used for reasoning, will try text-only with higher limit");
-              // Retry with text-only and higher token limit
-            } else {
-              console.warn("[Tenant Maintenance Chat] OpenAI returned empty or whitespace-only response with image, will try text-only");
-            }
-          } catch (imageError: any) {
-            console.error("[Tenant Maintenance Chat] Error with image analysis, will try text-only:", imageError?.message);
-          }
-        }
-
-        // If image analysis failed or no image, try text-only
-        if (!aiCallSucceeded) {
-          // Text-only message - no image or image conversion failed
-          console.log("[Tenant Maintenance Chat] Processing text-only message:", message);
-          const completion = await openaiClient.chat.completions.create({
-            model: getChatModel(),
-            messages: [
-              {
-                role: "system",
-                content: `You are a helpful UK maintenance assistant. ${UK_ENGLISH_REPORTING_PROMPT} Analyse the issue and provide simple suggestions on how to fix it.`
-              },
-              { role: "user", content: message },
-            ],
-            max_completion_tokens: 1000,
-          });
-
-          console.log("[Tenant Maintenance Chat] Full OpenAI response (text-only):", JSON.stringify(completion, null, 2));
-
-          const responseContent = completion.choices?.[0]?.message?.content;
-          const finishReason = completion.choices?.[0]?.finish_reason;
-          const usage = completion.usage;
-
-          console.log("[Tenant Maintenance Chat] Extracted content (text-only):", {
-            hasChoices: !!completion.choices,
-            choicesLength: completion.choices?.length,
-            firstChoice: completion.choices?.[0],
-            message: completion.choices?.[0]?.message,
-            content: responseContent,
-            contentType: typeof responseContent,
-            contentLength: responseContent?.length,
-            finishReason: finishReason,
-            reasoningTokens: usage?.completion_tokens_details?.reasoning_tokens,
-            totalTokens: usage?.total_tokens,
-          });
-
-          if (responseContent && responseContent.trim().length > 0) {
-            aiResponse = "I've analyzed your issue. Here are some suggestions:";
-            aiSuggestedFixes = cleanMarkdownText(responseContent.trim());
-            console.log("[Tenant Maintenance Chat] Successfully got AI response, length:", aiSuggestedFixes.length);
-          } else if (finishReason === "length" && usage?.completion_tokens_details?.reasoning_tokens) {
-            // All tokens were used for reasoning, provide a helpful message
-            console.error("[Tenant Maintenance Chat] Response hit token limit - all tokens used for reasoning");
-            aiResponse = "I'm analyzing your issue, but I need more information.";
-            aiSuggestedFixes = "Could you provide more details about the problem, such as what exactly is broken, when it started, and what you've already tried?";
-            aiCallSucceeded = true; // Mark as succeeded so we don't throw error
-          } else {
-            console.error("[Tenant Maintenance Chat] OpenAI returned empty or whitespace-only response");
-            throw new Error("OpenAI returned empty response");
-          }
-        }
-      } catch (error: any) {
-        console.error("[Tenant Maintenance Chat] AI analysis error:", {
-          error: error,
-          message: error?.message,
-          stack: error?.stack,
-          code: error?.code,
-          status: error?.status,
-          imageUrl: imageUrl || 'none',
-          hasMessage: !!message,
-        });
-
-        // Provide more specific error messages based on error type
-        if (error?.code === 'invalid_image_url' || error?.message?.includes('downloading')) {
-          aiResponse = "I'm having trouble accessing the image you uploaded. Please try uploading the image again or describe the issue in text.";
-          aiSuggestedFixes = "";
-        } else if (error?.message?.includes('base64')) {
-          aiResponse = "I'm having trouble processing the image. Please try uploading it again or describe the issue in text.";
-          aiSuggestedFixes = "";
-        } else if (error?.message?.includes('OpenAI') || error?.message?.includes('empty response')) {
-          aiResponse = "I'm having trouble connecting to the AI service. Please try again in a moment or create a maintenance request directly.";
-          aiSuggestedFixes = "";
-        } else if (error?.message) {
-          aiResponse = "I encountered an error while analyzing your issue.";
-          aiSuggestedFixes = cleanMarkdownText(error.message);
-        } else {
-          aiResponse = "I'm having trouble analyzing this right now. You may want to create a maintenance request directly.";
-          aiSuggestedFixes = "";
-        }
-      }
-
-      const assistantMessage = await storage.createTenantMaintenanceChatMessage({
-        chatId: chat.id,
-        role: "assistant",
-        content: aiResponse,
-        aiSuggestedFixes,
-      });
-
-      if (!chat.maintenanceRequestId) {
-        const maintenanceRequest = await storage.createMaintenanceRequest({
-          title: chat.title,
-          description: (message || "Maintenance issue reported via tenant portal").trim(),
-          priority: "medium",
-          status: "open",
-          propertyId: tenancy.propertyId,
-          blockId: tenancy.blockId || null,
-          reportedBy: userId,
-          organizationId: user.organizationId!,
-          photoUrls: imageUrl ? [imageUrl] : [],
-          aiSuggestedFixes: aiSuggestedFixes || null,
-          source: "tenant_portal",
-        });
-
-        await storage.updateTenantMaintenanceChat(chat.id, {
-          maintenanceRequestId: maintenanceRequest.id,
-        });
-
-        void import("./maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-          notifyMaintenanceAdminsOfNewRequest({
-            organizationId: maintenanceRequest.organizationId,
-            requestId: maintenanceRequest.id,
-            title: maintenanceRequest.title,
-            priority: maintenanceRequest.priority,
-            description: maintenanceRequest.description,
-            propertyId: maintenanceRequest.propertyId,
-            blockId: maintenanceRequest.blockId,
-            reportedByUserId: maintenanceRequest.reportedBy,
-            source: maintenanceRequest.source,
-          }),
-        );
-
-        void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
-          scheduleEnsureMaintenanceDiscussion({
-            organizationId: maintenanceRequest.organizationId,
-            maintenanceRequestId: maintenanceRequest.id,
-            createdById: userId,
-            actorRole: user.role || "tenant",
-          }),
-        );
-      }
-
-      res.json({ chatId: chat.id, userMessage, assistantMessage });
-    } catch (error) {
-      console.error("Error sending maintenance chat message:", error);
-      res.status(500).json({ message: "Failed to send message" });
+      res.json(result);
+    } catch (error: any) {
+      const status = error?.status || 500;
+      if (status >= 500) console.error("Error sending maintenance chat message:", error);
+      res.status(status).json({ message: error?.message || "Failed to send message" });
     }
   });
 
-  // Create maintenance request from chat
-  app.post("/api/tenant/maintenance-chat/create-request", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
+  app.get("/api/tenant/maintenance-categories", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
     try {
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
+      const user = await storage.getUser(req.user.id);
       if (!user || user.role !== "tenant" || !user.organizationId) {
         return res.status(403).json({ message: "Access denied" });
       }
-
-      const { chatId } = req.body;
-      const chat = await storage.getMaintenanceChatById(chatId);
-
-      if (!chat || chat.tenantId !== userId) {
-        return res.status(404).json({ message: "Chat not found" });
-      }
-
-      if (chat.maintenanceRequestId) {
-        return res.status(400).json({ message: "Maintenance request already created for this chat" });
-      }
-
-      const messages = await storage.getTenantMaintenanceChatMessages(chatId);
-      const tenancy = await storage.getTenancyByTenantId(userId);
-
-      if (!tenancy) {
-        return res.status(400).json({ message: "No tenancy found" });
-      }
-
-      let description = "";
-      let photoUrls: string[] = [];
-      let aiSuggestedFixes = "";
-
-      for (const msg of messages) {
-        if (msg.role === "user") {
-          description += msg.content + "\n\n";
-          if (msg.imageUrl) {
-            photoUrls.push(msg.imageUrl);
-          }
-        } else if (msg.role === "assistant" && msg.aiSuggestedFixes) {
-          aiSuggestedFixes = msg.aiSuggestedFixes;
-        }
-      }
-
-      const maintenanceRequest = await storage.createMaintenanceRequest({
-        title: chat.title,
-        description: description.trim(),
-        priority: "medium",
-        status: "open",
-        propertyId: tenancy.propertyId,
-        reportedBy: userId,
-        organizationId: user.organizationId,
-        photoUrls,
-        aiSuggestedFixes,
-        source: "tenant_portal",
-      });
-
-      void import("./maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-        notifyMaintenanceAdminsOfNewRequest({
-          organizationId: maintenanceRequest.organizationId,
-          requestId: maintenanceRequest.id,
-          title: maintenanceRequest.title,
-          priority: maintenanceRequest.priority,
-          description: maintenanceRequest.description,
-          propertyId: maintenanceRequest.propertyId,
-          blockId: maintenanceRequest.blockId,
-          reportedByUserId: maintenanceRequest.reportedBy,
-          source: maintenanceRequest.source,
-        }),
-      );
-
-      void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
-        scheduleEnsureMaintenanceDiscussion({
-          organizationId: maintenanceRequest.organizationId,
-          maintenanceRequestId: maintenanceRequest.id,
-          createdById: userId,
-          actorRole: user.role || "tenant",
-        }),
-      );
-
-      await storage.updateTenantMaintenanceChat(chatId, {
-        maintenanceRequestId: maintenanceRequest.id,
-        status: "resolved",
-      });
-
-      res.json(maintenanceRequest);
+      const { listOrgMaintenanceCategories } = await import("./maintenance/tenantConfirmService");
+      const categories = await listOrgMaintenanceCategories(user.organizationId);
+      res.json(categories.map((name) => ({ name })));
     } catch (error) {
-      console.error("Error creating maintenance request from chat:", error);
-      res.status(500).json({ message: "Failed to create maintenance request" });
+      console.error("Error listing tenant maintenance categories:", error);
+      res.status(500).json({ message: "Failed to list categories" });
     }
   });
 
-  // Get tenant's maintenance requests
+  app.post("/api/tenant/maintenance-chat/confirm", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
+    try {
+      const { confirmTenantMaintenanceChat } = await import("./maintenance/tenantConfirmService");
+      const submitId = typeof req.body?.submitId === "string" && req.body.submitId.trim()
+        ? req.body.submitId.trim()
+        : String(req.body?.chatId || "");
+      const result = await confirmTenantMaintenanceChat({
+        userId: req.user.id,
+        chatId: req.body?.chatId,
+        submitId,
+      });
+      if (!result.request) {
+        return res.status(500).json({ message: "Failed to create maintenance request" });
+      }
+      res.status(result.duplicate ? 200 : 201).json(result.request);
+    } catch (error: any) {
+      const status = error?.status || 500;
+      if (status >= 500) console.error("Error confirming maintenance chat:", error);
+      res.status(status).json({ message: error?.message || "Failed to create maintenance request" });
+    }
+  });
+
+  // Create maintenance request from chat (confirm alias, idempotent)
+  app.post("/api/tenant/maintenance-chat/create-request", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
+    try {
+      const { confirmTenantMaintenanceChat } = await import("./maintenance/tenantConfirmService");
+      const submitId = typeof req.body?.submitId === "string" && req.body.submitId.trim()
+        ? req.body.submitId.trim()
+        : String(req.body?.chatId || "");
+      const result = await confirmTenantMaintenanceChat({
+        userId: req.user.id,
+        chatId: req.body?.chatId,
+        submitId,
+      });
+      if (!result.request) {
+        return res.status(500).json({ message: "Failed to create maintenance request" });
+      }
+      res.json(result.request);
+    } catch (error: any) {
+      const status = error?.status || 500;
+      if (status >= 500) console.error("Error creating maintenance request from chat:", error);
+      res.status(status).json({ message: error?.message || "Failed to create maintenance request" });
+    }
+  });
+
   app.get("/api/tenant/maintenance-requests", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
     try {
       const userId = req.user.id;
@@ -34352,6 +34098,7 @@ You can help the tenant with:
 
       const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
       const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
+      const category = typeof req.body?.category === "string" ? req.body.category.trim() : "";
       const priorityRaw = typeof req.body?.priority === "string" ? req.body.priority : "medium";
       const photoUrls = Array.isArray(req.body?.photoUrls)
         ? req.body.photoUrls.filter((url: unknown) => typeof url === "string" && url.length > 0)
@@ -34367,8 +34114,15 @@ You can help the tenant with:
 
       const allowedPriorities = ["low", "medium", "high"];
       const priority = allowedPriorities.includes(priorityRaw) ? priorityRaw : "medium";
+      if (category) {
+        const orgCategories = await storage.getInspectionCategories(user.organizationId);
+        const allowed = orgCategories.map((row) => row.name.toLowerCase());
+        if (allowed.length && !allowed.includes(category.toLowerCase())) {
+          return res.status(400).json({ message: "Category is not valid for this organisation" });
+        }
+      }
 
-      const tenancy = await storage.getTenancyByTenantId(userId);
+      const tenancy = pickPreferredTenancy(await storage.getTenantAssignmentsByTenantId(userId));
       if (!tenancy?.propertyId) {
         return res.status(400).json({ message: "No tenancy found. Contact your property manager." });
       }
@@ -34389,6 +34143,7 @@ You can help the tenant with:
       const maintenanceRequest = await storage.createMaintenanceRequest({
         title,
         description: description || null,
+        category: category || null,
         priority,
         status: "open",
         propertyId: property.id,
@@ -34431,6 +34186,16 @@ You can help the tenant with:
         }),
       ).catch((error) =>
         console.error("[ivy] failed to load tenant coordination", error),
+      );
+
+      void import("./maintenance/autopilotPipeline").then(({ scheduleMaintenancePipelineAfterConfirm }) =>
+        scheduleMaintenancePipelineAfterConfirm({
+          organizationId: maintenanceRequest.organizationId,
+          maintenanceRequestId: maintenanceRequest.id,
+          reportedByUserId: userId,
+        }),
+      ).catch((error) =>
+        console.error("[maintenance-pipeline] failed to schedule", error),
       );
 
       res.status(201).json(maintenanceRequest);
@@ -35100,7 +34865,7 @@ The repair/replacement cost has been calculated using the asset's depreciated va
         try {
           const openaiApiKey = process.env.OPENAI_API_KEY || process.env.AI_INTEGRATIONS_OPENAI_API_KEY;
           if (openaiApiKey) {
-            const openai = new OpenAI({ apiKey: openaiApiKey });
+            const openai = wrapOpenAIClient(new OpenAI({ apiKey: openaiApiKey }));
 
             const searchPrompt = `You are a property maintenance cost estimator. Based on the location and issue described, provide an estimated cost range for repair in the UK market.
 

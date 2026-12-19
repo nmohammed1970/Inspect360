@@ -404,13 +404,16 @@ export const actionDefinitions: ActionDefinition[] = [
       };
       const mr = await requireMaintenanceInOrg(p.maintenanceId, ctx.organizationId);
       if (p.assignedToId) await requireUserInOrg(p.assignedToId, ctx.organizationId);
+      if (!p.teamId) {
+        throw new ActionDeniedError("A maintenance team is required to create a work order", 400);
+      }
       const wo = await storage.createWorkOrder({
         organizationId: ctx.organizationId,
         maintenanceRequestId: mr.id,
         assignedToId: p.assignedToId || null,
         contractorId: p.contractorId || null,
-        teamId: p.teamId || null,
-        status: "assigned",
+        teamId: p.teamId,
+        status: p.assignedToId ? "assigned" : "pending_acceptance",
         createdBy: ctx.userId,
         authorisationStatus: "quote_required",
       } as any);

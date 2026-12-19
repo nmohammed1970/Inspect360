@@ -186,6 +186,20 @@ export async function acceptWorkOrderOffer(input: {
     );
   }
 
+  void import("./assignmentOfferService").then(({ markAttemptAccepted }) =>
+    markAttemptAccepted(input.tokenRow.workOrderId, input.member.id),
+  );
+  void import("./assignmentNotifications").then(({ notifyAssignmentEvent }) =>
+    notifyAssignmentEvent({
+      organizationId: input.tokenRow.organizationId,
+      event: "assignment_accepted",
+      workOrderId: workOrder.id,
+      maintenanceRequestId: workOrder.maintenanceRequestId,
+      title: "Work order accepted",
+      detail: "A team member accepted the assignment.",
+    }),
+  );
+
   return { ok: true, workOrder };
 }
 

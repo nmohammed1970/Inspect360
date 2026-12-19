@@ -315,6 +315,7 @@ export async function sendWorkOrderAcceptOfferSms(input: {
   teamMemberId: string;
   phone: string;
   text: string;
+  attemptId?: string;
 }): Promise<void> {
   try {
     if (!isSmsEnabled()) {

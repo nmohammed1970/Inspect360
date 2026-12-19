@@ -51,6 +51,8 @@ type Props = {
   items: DockAttentionItem[];
   onAsk?: (prompt: string) => void;
   className?: string;
+  /** Cap visible cards (default 8). */
+  maxItems?: number;
 };
 
 /** Prompt that passes Ask guardrails and grounds the finding in org ops. */
@@ -76,7 +78,7 @@ export function buildAskAboutFindingPrompt(item: DockAttentionItem): string {
  * Charlie-style priority cards shown when the Digital Employee panel opens.
  * Ask IVY = send a chat prompt about that finding (explain / next steps).
  */
-export function IvyLivePriorities({ items, onAsk, className }: Props) {
+export function IvyLivePriorities({ items, onAsk, className, maxItems = 8 }: Props) {
   const { toast } = useToast();
   const snoozePresets = buildSnoozePresets();
   const [hidden, setHidden] = useState<Set<string>>(() => readHidden());
@@ -86,6 +88,7 @@ export function IvyLivePriorities({ items, onAsk, className }: Props) {
     const s = String(i.severity || "").toLowerCase();
     return s !== "info" && s !== "low";
   });
+  const visibleCap = Math.max(1, maxItems);
 
   const hideLocally = (id: string) => {
     const next = new Set(hidden);
@@ -140,7 +143,7 @@ export function IvyLivePriorities({ items, onAsk, className }: Props) {
   return (
     <div className={cn("w-full text-left space-y-2.5", className)} data-testid="ivy-live-priorities">
       <ul className="space-y-2.5">
-        {reviewItems.slice(0, 8).map((item) => {
+        {reviewItems.slice(0, visibleCap).map((item) => {
           const isAlert = item.source === "alert";
           return (
             <li

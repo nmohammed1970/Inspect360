@@ -13,7 +13,8 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Plus, Edit2, Trash2, Users, Mail, X } from "lucide-react";
+import { Plus, Edit2, Trash2, Users, Mail, X, Clock } from "lucide-react";
+import { TeamMemberAvailabilityDialog } from "@/components/TeamMemberAvailabilityDialog";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { z } from "zod";
 import type { InspectionCategory } from "@shared/schema";
@@ -91,6 +92,23 @@ export default function SettingsTeamsPanel() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
   const [deletingTeam, setDeletingTeam] = useState<Team | null>(null);
+  const [availabilityTarget, setAvailabilityTarget] = useState<{
+    teamId: string;
+    memberId: string;
+    memberName: string;
+  } | null>(null);
+
+  const { data: teamAvailability = [] } = useQuery<
+    Array<{
+      team: { id: string };
+      members: Array<{
+        member: TeamMember;
+        availability: unknown[];
+      }>;
+    }>
+  >({
+    queryKey: ["/api/team-availability"],
+  });
 
   // Fetch teams
   const { data: teams = [], isLoading: teamsLoading } = useQuery<Team[]>({
@@ -327,6 +345,34 @@ export default function SettingsTeamsPanel() {
                         </span>
                       </div>
                     </div>
+                    <div className="mt-3 space-y-1">
+                      {(teamAvailability.find((row) => row.team.id === team.id)?.members || []).map((row) => {
+                        const person = row.member.user || row.member.contact;
+                        const name = person
+                          ? `${person.firstName || ""} ${person.lastName || ""}`.trim() || person.email
+                          : "Team member";
+                        return (
+                          <div key={row.member.id} className="flex items-center justify-between text-sm">
+                            <span>{name}</span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setAvailabilityTarget({
+                                  teamId: team.id,
+                                  memberId: row.member.id,
+                                  memberName: name,
+                                })
+                              }
+                            >
+                              <Clock className="h-3.5 w-3.5 mr-1" />
+                              Availability
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -351,6 +397,16 @@ export default function SettingsTeamsPanel() {
             </Card>
           ))}
         </div>
+      )}
+
+      {availabilityTarget && (
+        <TeamMemberAvailabilityDialog
+          open={!!availabilityTarget}
+          onOpenChange={(open) => !open && setAvailabilityTarget(null)}
+          teamId={availabilityTarget.teamId}
+          memberId={availabilityTarget.memberId}
+          memberName={availabilityTarget.memberName}
+        />
       )}
 
       {/* Create Team Dialog */}

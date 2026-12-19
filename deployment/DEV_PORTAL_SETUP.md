@@ -28,6 +28,8 @@ Do **not** use the production database name `inspect360`.
 mkdir -p /opt/inspect360-dev
 # Start from template: deployment/env.contabo-dev.template
 nano /opt/inspect360-dev/.env
+# Migrate job only: deployment/env.contabo-dev.migrate.template
+nano /opt/inspect360-dev/.env.migrate
 ```
 
 Required differences from prod:
@@ -91,7 +93,7 @@ git checkout -b develop
 git push -u origin develop
 ```
 
-Pushing to `develop` builds `:dev`, copies compose to `/opt/inspect360-dev/`, and recreates `inspect360-dev`.
+Pushing to `develop` builds `:dev`, copies compose to `/opt/inspect360-dev/`, dumps `inspect360_dev`, runs pending Drizzle migrations as `creativecloud`, then recreates `inspect360-dev` only if migrate succeeds.
 
 ### Manual deploy (optional)
 ```bash
@@ -128,3 +130,5 @@ Optional: protect `main` so merges require a PR from `develop`.
 - [ ] Dev webhook = `dev.inspect360.ai/api/billing/webhook`
 - [ ] Prod webhook = `portal.inspect360.ai/api/billing/webhook`
 - [ ] Separate `SESSION_SECRET` and Docker volumes
+- [ ] `/opt/inspect360-dev/.env.migrate` targets `inspect360_dev` only
+- [ ] `/opt/inspect360/.env.migrate` targets `inspect360` only

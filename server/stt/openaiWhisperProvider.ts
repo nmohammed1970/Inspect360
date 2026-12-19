@@ -1,5 +1,5 @@
 import OpenAI, { toFile } from "openai";
-import { getWhisperModel } from "../aiModels";
+import { getWhisperModel, isLegacyWhisperModel } from "../aiModels";
 import { SttError, type SpeechToTextProvider, type SttRequest, type SttResult } from "./types";
 
 function getOpenAIClient(): OpenAI {
@@ -41,9 +41,13 @@ export class OpenAIWhisperProvider implements SpeechToTextProvider {
       const transcription = await client.audio.transcriptions.create({
         file,
         model,
-        ...(language ? { language } : {}),
-        response_format: "text",
-      });
+        ...(language
+          ? isLegacyWhisperModel(model)
+            ? { language }
+            : { languages: [language] }
+          : {}),
+        response_format: isLegacyWhisperModel(model) ? "text" : "json",
+      } as Parameters<typeof client.audio.transcriptions.create>[0]);
       const text =
         typeof transcription === "string"
           ? transcription

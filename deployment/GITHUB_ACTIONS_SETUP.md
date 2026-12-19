@@ -7,10 +7,11 @@ After this, every push to `main` (or **Run workflow** in GitHub) builds the imag
 1. Builds Docker image on GitHub
 2. Pushes to **GHCR** (`ghcr.io/<your-org>/<repo>:latest`)
 3. Copies `docker-compose.contabo.yml` → `/opt/inspect360/` on Contabo
-4. SSHs in, pulls image, runs `docker compose up -d --force-recreate`
-5. Waits for container health check
+4. SSHs in, pulls image, waits for Postgres, dumps `inspect360`, then runs pending Drizzle migrations as `creativecloud`
+5. Recreates the app container only if migrate succeeds
+6. Waits for container health check
 
-You still create **`/opt/inspect360/.env` once** on the server (secrets never go in GitHub for the app env).
+You still create **`/opt/inspect360/.env`** and **`/opt/inspect360/.env.migrate` once** on the server (secrets never go in GitHub).
 
 ---
 
@@ -31,6 +32,16 @@ nano /opt/inspect360/.env
 ```
 
 Required: `DATABASE_URL` (host = `postgres`), `SESSION_SECRET`, `BASE_URL=https://portal.inspect360.ai`, Stripe, Resend, OpenAI, etc.
+
+Create the migrate env from `deployment/env.contabo.migrate.template`:
+
+```bash
+nano /opt/inspect360/.env.migrate
+```
+
+`MIGRATION_DATABASE_URL` must use `creativecloud` and database `inspect360`. The workflow fails closed if this file is missing or migrate exits non-zero.
+
+The live Contabo databases are already baselined. A new empty database can run the baseline SQL through migrate. An existing database with tables must have that baseline marked as applied first, using `node scripts/markDrizzleBaselineApplied.mjs` as `creativecloud`. Do not execute the baseline `CREATE TABLE` statements against live data.
 
 ---
 
@@ -150,6 +161,8 @@ docker logs --tail 50 inspect360
 | Problem | Fix |
 |---------|-----|
 | Missing `.env` | Create `/opt/inspect360/.env` on server |
+| Missing `.env.migrate` | Create `/opt/inspect360/.env.migrate` from `deployment/env.contabo.migrate.template` |
+| Migration failed | Current app container stays up. Inspect migrate logs, restore from `/opt/inspect360/backups/` if needed |
 | DB connection error | `DATABASE_URL` host must be `postgres`, both containers on network `caddy` |
 | `network caddy not found` | `docker network create caddy` + `docker network connect caddy postgres` |
 | Health check fails | `docker logs inspect360` — often DB password or missing env var |

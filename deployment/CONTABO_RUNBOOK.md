@@ -36,8 +36,9 @@ docker network create caddy
 docker network connect caddy postgres
 
 # 4) Create DB
+docker exec -it postgres psql -U postgres -c "CREATE USER creativecloud WITH PASSWORD '...';"
 docker exec -it postgres psql -U postgres -c "CREATE USER inspect360 WITH PASSWORD '...';"
-docker exec -it postgres psql -U postgres -c "CREATE DATABASE inspect360 OWNER inspect360;"
+docker exec -it postgres psql -U postgres -c "CREATE DATABASE inspect360 OWNER creativecloud;"
 
 # 5) Env + compose on server
 mkdir -p /opt/inspect360

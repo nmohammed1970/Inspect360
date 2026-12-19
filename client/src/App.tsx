@@ -686,7 +686,7 @@ function AppContent() {
         </SidebarProvider>
         <NotificationSystem />
         <MessagingDockHost />
-        {/* Show AI Chatbot for tenants only if enabled */}
+        {/* Tenant IVY — property-scoped chat, not staff IVY Ask/Act */}
         {showChatbot && <AIChatbot />}
         <Toaster />
       </TooltipProvider>

@@ -46,12 +46,17 @@ export function TenantLogRequestDialog({
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [category, setCategory] = useState("");
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [aiSuggestions, setAiSuggestions] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   const { data: tenancyData } = useQuery<any>({
     queryKey: ["/api/tenant/tenancy"],
+    enabled: open,
+  });
+  const { data: categories = [] } = useQuery<Array<{ name: string }>>({
+    queryKey: ["/api/tenant/maintenance-categories"],
     enabled: open,
   });
 
@@ -62,6 +67,7 @@ export function TenantLogRequestDialog({
     setTitle("");
     setDescription("");
     setPriority("medium");
+    setCategory("");
     setPhotoUrls([]);
     setAiSuggestions("");
     setIsAnalyzing(false);
@@ -105,6 +111,7 @@ export function TenantLogRequestDialog({
         title: title.trim(),
         description: description.trim() || undefined,
         priority,
+        category: category || undefined,
         photoUrls: photoUrls.length > 0 ? photoUrls : undefined,
         aiSuggestedFixes: aiSuggestions || undefined,
       });
@@ -229,6 +236,24 @@ export function TenantLogRequestDialog({
               data-testid="input-request-title"
             />
           </div>
+
+          {categories.length > 0 && (
+            <div className="space-y-2 min-w-0">
+              <Label htmlFor="log-request-category">Category</Label>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger id="log-request-category" className="w-full min-w-0">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categories.map((item) => (
+                    <SelectItem key={item.name} value={item.name}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           <div className="space-y-2 min-w-0">
             <Label htmlFor="log-request-priority">Priority</Label>

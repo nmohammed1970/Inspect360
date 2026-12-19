@@ -5,22 +5,8 @@
     {
       "idx": 0,
       "version": "7",
-      "when": 1765916591457,
-      "tag": "0000_empty_iceman",
-      "breakpoints": true
-    },
-    {
-      "idx": 1,
-      "version": "7",
-      "when": 1766930634217,
-      "tag": "0001_freezing_titania",
-      "breakpoints": true
-    },
-    {
-      "idx": 2,
-      "version": "7",
-      "when": 1735689600000,
-      "tag": "0002_quotation_system",
+      "when": 1797705501467,
+      "tag": "0000_inspect360_baseline",
       "breakpoints": true
     }
   ]

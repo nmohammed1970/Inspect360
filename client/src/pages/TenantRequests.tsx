@@ -245,7 +245,7 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
               </Button>
               <Button variant="outline" onClick={() => navigate("/tenant/maintenance")} data-testid="button-ai-help">
                 <MessageSquare className="h-4 w-4 mr-2" />
-                Get AI Help
+                Report with IVY
               </Button>
             </div>
           </CardContent>

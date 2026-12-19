@@ -841,6 +841,7 @@ export interface IStorage {
 
   // Tenant operations
   getTenancyByTenantId(tenantId: string): Promise<any>;
+  getTenantAssignmentsByTenantId(tenantId: string): Promise<any[]>;
   getTenantMaintenanceChats(tenantId: string): Promise<any[]>;
   getMaintenanceChatById(chatId: string): Promise<any>;
   getTenantMaintenanceChatMessages(chatId: string): Promise<any[]>;
@@ -5637,6 +5638,28 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(tenantAssignments.createdAt))
       .limit(1);
     return tenancy;
+  }
+
+  async getTenantAssignmentsByTenantId(tenantId: string): Promise<any[]> {
+    return await db
+      .select({
+        id: tenantAssignments.id,
+        tenantId: tenantAssignments.tenantId,
+        propertyId: tenantAssignments.propertyId,
+        organizationId: tenantAssignments.organizationId,
+        leaseStartDate: tenantAssignments.leaseStartDate,
+        leaseEndDate: tenantAssignments.leaseEndDate,
+        monthlyRent: tenantAssignments.monthlyRent,
+        depositAmount: tenantAssignments.depositAmount,
+        isActive: tenantAssignments.isActive,
+        createdAt: tenantAssignments.createdAt,
+        updatedAt: tenantAssignments.updatedAt,
+        blockId: properties.blockId,
+      })
+      .from(tenantAssignments)
+      .leftJoin(properties, eq(tenantAssignments.propertyId, properties.id))
+      .where(eq(tenantAssignments.tenantId, tenantId))
+      .orderBy(desc(tenantAssignments.createdAt));
   }
 
   async getTenantMaintenanceChats(tenantId: string): Promise<any[]> {

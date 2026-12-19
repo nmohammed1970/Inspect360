@@ -9,6 +9,10 @@ permissions:
   contents: read
   packages: write
 
+concurrency:
+  group: inspect360-dev-deploy
+  cancel-in-progress: false
+
 jobs:
   build-and-deploy:
     runs-on: ubuntu-latest
@@ -56,10 +60,11 @@ jobs:
           host: ${{ secrets.SSH_HOST }}
           username: ${{ secrets.SSH_USER }}
           key: ${{ secrets.SSH_KEY }}
+          command_timeout: 30m
           envs: IMAGE,GHCR_USER,GHCR_TOKEN
           script: |
             set -euo pipefail
-            mkdir -p /opt/inspect360-dev
+            mkdir -p /opt/inspect360-dev /opt/inspect360-dev/backups
 
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
             docker pull "$IMAGE"
@@ -72,10 +77,43 @@ jobs:
               echo "ERROR: Missing /opt/inspect360-dev/.env — create it once on the server (see deployment/env.contabo-dev.template)"
               exit 1
             fi
+            if [ ! -f /opt/inspect360-dev/.env.migrate ]; then
+              echo "ERROR: Missing /opt/inspect360-dev/.env.migrate — create it once on the server (see deployment/env.contabo-dev.migrate.template)"
+              exit 1
+            fi
 
+            echo "=== Waiting for Postgres ==="
+            ready=0
+            for i in $(seq 1 20); do
+              if docker exec postgres pg_isready -U creativecloud -d inspect360_dev >/dev/null 2>&1; then
+                ready=1
+                break
+              fi
+              echo "  attempt $i: postgres not ready"
+              sleep 3
+            done
+            if [ "$ready" -ne 1 ]; then
+              echo "ERROR: inspect360_dev is not ready"
+              exit 1
+            fi
+
+            stamp=$(date -u +%Y%m%dT%H%M%SZ)
+            dump_name="inspect360_dev_pre_migrate_${stamp}.dump"
+            trap 'docker exec postgres rm -f "/tmp/${dump_name}" >/dev/null 2>&1 || true' EXIT
+            echo "=== Backing up inspect360_dev ==="
+            docker exec postgres pg_dump -U creativecloud -Fc -d inspect360_dev -f "/tmp/${dump_name}"
+            docker cp "postgres:/tmp/${dump_name}" "/opt/inspect360-dev/backups/${dump_name}"
+
+            echo "=== Running pending Drizzle migrations ==="
             cd /opt/inspect360-dev
             export IMAGE
-            docker compose -f docker-compose.contabo-dev.yml up -d --force-recreate
+            if ! docker compose -f docker-compose.contabo-dev.yml --profile migrate run --rm migrate; then
+              echo "ERROR: Migration failed — leaving the current inspect360-dev container running"
+              exit 1
+            fi
+
+            echo "=== Recreating inspect360-dev ==="
+            docker compose -f docker-compose.contabo-dev.yml up -d --force-recreate inspect360-dev
             docker image prune -f
 
             echo "=== Container status ==="

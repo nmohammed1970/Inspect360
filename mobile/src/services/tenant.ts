@@ -171,6 +171,7 @@ export type TenantChatConversation = {
   title?: string | null;
   createdAt?: string;
   updatedAt?: string;
+  ivyMaintenanceStatus?: string | null;
 };
 
 export type TenantChatMessage = {
@@ -359,8 +360,9 @@ export const tenantService = {
   },
 
   createMaintenanceRequestFromChat(chatId: string): Promise<TenantMaintenanceRequest> {
-    return apiRequestJson<TenantMaintenanceRequest>('POST', '/api/tenant/maintenance-chat/create-request', {
+    return apiRequestJson<TenantMaintenanceRequest>('POST', '/api/tenant/maintenance-chat/confirm', {
       chatId,
+      submitId: `${chatId}-${Date.now()}`,
     });
   },
 
@@ -452,11 +454,15 @@ export const tenantService = {
     );
   },
 
-  sendChatMessage(conversationId: string, content: string): Promise<TenantChatMessage> {
-    return apiRequestJson<TenantChatMessage>(
+  sendChatMessage(
+    conversationId: string,
+    content: string,
+    imageUrl?: string | null,
+  ): Promise<{ conversation?: TenantChatConversation }> {
+    return apiRequestJson<{ conversation?: TenantChatConversation }>(
       'POST',
       `/api/chat/conversations/${conversationId}/messages`,
-      { content },
+      { content, imageUrl: imageUrl || undefined },
     );
   },
 

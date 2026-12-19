@@ -72,7 +72,7 @@ export function TenantSidebar() {
       enabled: true,
     },
     {
-      title: "AI Maintenance Help",
+      title: "Report with IVY",
       url: "/tenant/maintenance",
       icon: MessageSquare,
       enabled:

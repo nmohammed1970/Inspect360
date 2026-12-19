@@ -87,7 +87,7 @@ export default function TenantMaintenanceRequestsScreen() {
           style={{ flex: 1, minHeight: getButtonHeight() }}
         />
         <Button
-          title="AI Help"
+          title="Report with IVY"
           variant="outline"
           icon={<MessageSquare size={16} color={themeColors.primary?.DEFAULT} />}
           onPress={() => navigation.navigate('TenantAiMaintenanceHelp')}
@@ -108,7 +108,7 @@ export default function TenantMaintenanceRequestsScreen() {
         ListEmptyComponent={
           <EmptyState
             title="No maintenance requests yet"
-            message="Log a request or ask AI Maintenance Help for guidance."
+            message="Log a request or open IVY to report an issue."
             icon={<Wrench size={moderateScale(40)} color={themeColors.text?.secondary} />}
           />
         }

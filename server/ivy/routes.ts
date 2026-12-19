@@ -1,5 +1,6 @@
 import type { Express, Request, Response, NextFunction } from "express";
 import OpenAI from "openai";
+import { wrapOpenAIClient } from "../aiModels";
 import { z } from "zod";
 import { and, eq, desc, gte, sql } from "drizzle-orm";
 import { db } from "../db";
@@ -71,10 +72,10 @@ function getOpenAI(): OpenAI {
   if (!apiKey) {
     throw new Error("OpenAI API key not configured");
   }
-  openaiClient = new OpenAI({
+  openaiClient = wrapOpenAIClient(new OpenAI({
     apiKey,
     baseURL: baseURL || undefined,
-  });
+  }));
   return openaiClient;
 }
 

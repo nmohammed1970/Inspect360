@@ -12,7 +12,7 @@
 
 | Location | Role |
 |----------|------|
-| [`server/aiModels.ts`](../../server/aiModels.ts) | `getWhisperModel()` → `AI_WHISPER_MODEL` (default `whisper-1`) |
+| [`server/aiModels.ts`](../../server/aiModels.ts) | `getWhisperModel()` → `AI_WHISPER_MODEL` (default `gpt-transcribe`) |
 | [`server/routes.ts`](../../server/routes.ts) | All OpenAI `audio.transcriptions.create` calls |
 
 No other packages call Whisper.
@@ -216,7 +216,7 @@ Do **not** treat any figure as factual until taken from OpenAI billing or Contab
 
 ### Rollback
 
-1. Set `STT_PROVIDER=openai` (and keep `AI_WHISPER_MODEL=whisper-1`).
+1. Set `STT_PROVIDER=openai` (and keep `AI_WHISPER_MODEL=gpt-transcribe`).
 2. Restart app.
 3. No schema migration required.
 

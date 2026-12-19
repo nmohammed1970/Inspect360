@@ -16,7 +16,7 @@ import { db } from "./db";
 import { properties, type Property } from "@shared/schema";
 import { ObjectStorageService } from "./objectStorage";
 import { toFloorPlanImageDataUrl } from "./imageForAi";
-import { getFloorPlanModel } from "./aiModels";
+import { getFloorPlanModel, wrapOpenAIClient } from "./aiModels";
 import { extractTextFromFile } from "./documentProcessor";
 import {
   FLOOR_PLAN_MAX_BYTES,
@@ -164,10 +164,10 @@ function getOpenAI(): OpenAI {
   if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
     throw Object.assign(new Error("AI is not configured"), { status: 503 });
   }
-  return new OpenAI({
+  return wrapOpenAIClient(new OpenAI({
     baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
     apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-  });
+  }));
 }
 
 function httpError(message: string, status: number) {

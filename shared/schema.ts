@@ -73,6 +73,7 @@ export const maintenanceSourceEnum = pgEnum("maintenance_source", [
   "tenant_portal",
   "routine",
   "hmo_finding",
+  "ivy",
 ]);
 export const comparisonReportStatusEnum = pgEnum("comparison_report_status", ["draft", "under_review", "awaiting_signatures", "signed", "filed"]);
 export const comparisonItemStatusEnum = pgEnum("comparison_item_status", ["pending", "reviewed", "disputed", "resolved", "waived"]);
@@ -1939,6 +1940,9 @@ export const tenantMaintenanceChats = pgTable("tenant_maintenance_chats", {
   maintenanceRequestId: varchar("maintenance_request_id"), // Linked if tenant creates request after chat
   title: varchar("title").notNull(), // Auto-generated from first message
   status: varchar("status").notNull().default("active"), // active, resolved, escalated
+  draftJson: jsonb("draft_json"),
+  confirmedAt: timestamp("confirmed_at"),
+  clientSubmitId: varchar("client_submit_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -2672,6 +2676,90 @@ export const insertTeamCategorySchema = createInsertSchema(teamCategories).omit(
 });
 export type TeamCategory = typeof teamCategories.$inferSelect;
 export type InsertTeamCategory = z.infer<typeof insertTeamCategorySchema>;
+
+/** Weekly working hours for a maintenance team member. Membership alone is not availability. */
+export const teamMemberAvailability = pgTable("team_member_availability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  weekday: integer("weekday").notNull(), // 0 = Sunday … 6 = Saturday
+  startTime: varchar("start_time", { length: 8 }).notNull(), // HH:MM
+  endTime: varchar("end_time", { length: 8 }).notNull(),
+  isAvailable: boolean("is_available").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("team_member_availability_member_idx").on(table.teamMemberId),
+  index("team_member_availability_org_idx").on(table.organizationId),
+  uniqueIndex("team_member_availability_member_weekday_uidx").on(table.teamMemberId, table.weekday),
+]);
+
+export const insertTeamMemberAvailabilitySchema = createInsertSchema(teamMemberAvailability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type TeamMemberAvailability = typeof teamMemberAvailability.$inferSelect;
+export type InsertTeamMemberAvailability = z.infer<typeof insertTeamMemberAvailabilitySchema>;
+
+/** Temporary leave or recurring exception that blocks assignment offers. */
+export const teamMemberUnavailability = pgTable("team_member_unavailability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  startsAt: timestamp("starts_at").notNull(),
+  endsAt: timestamp("ends_at").notNull(),
+  fullDay: boolean("full_day").notNull().default(false),
+  reason: text("reason"),
+  kind: varchar("kind", { length: 32 }).notNull().default("temporary"), // temporary | recurring
+  weekday: integer("weekday"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("team_member_unavailability_member_idx").on(table.teamMemberId),
+  index("team_member_unavailability_org_idx").on(table.organizationId),
+]);
+
+export const insertTeamMemberUnavailabilitySchema = createInsertSchema(teamMemberUnavailability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type TeamMemberUnavailability = typeof teamMemberUnavailability.$inferSelect;
+export type InsertTeamMemberUnavailability = z.infer<typeof insertTeamMemberUnavailabilitySchema>;
+
+/** Idempotent tenant confirm of a collected maintenance chat. */
+export const tenantMaintenanceConfirmations = pgTable("tenant_maintenance_confirmations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  chatId: varchar("chat_id").notNull(),
+  submitId: varchar("submit_id").notNull(),
+  maintenanceRequestId: varchar("maintenance_request_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  uniqueIndex("tenant_maintenance_confirmations_chat_uidx").on(table.chatId),
+  uniqueIndex("tenant_maintenance_confirmations_submit_uidx").on(table.organizationId, table.submitId),
+]);
+
+export type TenantMaintenanceConfirmation = typeof tenantMaintenanceConfirmations.$inferSelect;
+
+/** Single-member assignment offers and reject/reassign history. */
+export const workOrderAssignmentAttempts = pgTable("work_order_assignment_attempts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  workOrderId: varchar("work_order_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  assignedToId: varchar("assigned_to_id"),
+  status: varchar("status", { length: 32 }).notNull().default("offered"), // offered | accepted | rejected | skipped
+  rejectReason: text("reject_reason"),
+  createdAt: timestamp("created_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+}, (table) => [
+  index("work_order_assignment_attempts_wo_idx").on(table.workOrderId),
+  index("work_order_assignment_attempts_member_idx").on(table.teamMemberId),
+]);
+
+export type WorkOrderAssignmentAttempt = typeof workOrderAssignmentAttempts.$inferSelect;
 
 // Relations
 export const usersRelations = relations(users, ({ one }) => ({
@@ -3619,6 +3707,12 @@ export const chatConversations = pgTable("chat_conversations", {
   userId: varchar("user_id").notNull(), // User who started the conversation
   title: varchar("title", { length: 500 }), // Auto-generated from first message
   isActive: boolean("is_active").notNull().default(true),
+  ivyMaintenanceStatus: varchar("ivy_maintenance_status", { length: 32 }),
+  ivyMaintenanceIssue: text("ivy_maintenance_issue"),
+  ivySuggestedFixes: text("ivy_suggested_fixes"),
+  ivyIntakeDraft: jsonb("ivy_intake_draft"),
+  ivyMaintenanceChatId: varchar("ivy_maintenance_chat_id"),
+  ivyMaintenanceRequestId: varchar("ivy_maintenance_request_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [

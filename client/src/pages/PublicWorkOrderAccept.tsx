@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { PreviewableImage } from "@/components/ImagePreview";
+import { Input } from "@/components/ui/input";
 
 type AcceptPayload = {
   workOrderId: string;
@@ -25,6 +26,8 @@ const PublicWorkOrderAccept = () => {
   const params = useParams<{ token: string }>();
   const token = params.token;
   const [done, setDone] = useState(false);
+  const [rejected, setRejected] = useState(false);
+  const [rejectReason, setRejectReason] = useState("");
 
   const { data, isLoading, error, refetch } = useQuery<AcceptPayload>({
     queryKey: ["/api/public/work-orders/accept", token],

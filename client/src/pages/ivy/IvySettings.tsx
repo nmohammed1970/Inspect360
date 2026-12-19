@@ -172,6 +172,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
   const [notifyCriticalInApp, setNotifyCriticalInApp] = useState(true);
   const [notifyBriefingInApp, setNotifyBriefingInApp] = useState(true);
   const [emailDigestsEnabled, setEmailDigestsEnabled] = useState(false);
+  const [maintenanceAutopilotPipeline, setMaintenanceAutopilotPipeline] = useState(false);
   const [morningEnabled, setMorningEnabled] = useState(false);
   const [urgentEnabled, setUrgentEnabled] = useState(false);
   const [morningHourEmail, setMorningHourEmail] = useState(8);
