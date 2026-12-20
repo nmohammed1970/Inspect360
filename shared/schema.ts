@@ -3735,6 +3735,7 @@ export const chatMessages = pgTable("chat_messages", {
   conversationId: varchar("conversation_id").notNull(),
   role: varchar("role", { length: 50 }).notNull(), // "user" or "assistant"
   content: text("content").notNull(),
+  imageUrl: varchar("image_url"), // If user uploaded image
   sourceDocs: text("source_docs").array(), // IDs of knowledge base docs used
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [

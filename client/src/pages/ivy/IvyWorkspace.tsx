@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
@@ -19,6 +19,11 @@ import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { IvyEntityCards } from "@/components/ivy/IvyEntityCards";
 import { IvySuggestionChips } from "@/components/ivy/IvySuggestionChips";
 import { defaultAskChips } from "@/components/ivy/IvyPageContext";
+import { IvyOperatorMaintenanceIntake } from "@/components/ivy/IvyOperatorMaintenanceIntake";
+import {
+  displayOperatorMaintenanceMessage,
+  type OperatorMaintenanceIntakeUi,
+} from "@/lib/operatorIvyMaintenance";
 import { IvyWatchPanel } from "@/pages/ivy/IvyWatch";
 import { ivyShellCard, ivyShellHeader, ivySoftPanel } from "@/components/ivy/ivyChrome";
 import { pagePad } from "@/lib/responsive";
@@ -49,6 +54,9 @@ export default function IvyWorkspace() {
   const [askInput, setAskInput] = useState("");
   const [messages, setMessages] = useState<Msg[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
+  const [maintenanceIntake, setMaintenanceIntake] = useState<OperatorMaintenanceIntakeUi | null>(null);
+  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
+  const askEndRef = useRef<HTMLDivElement>(null);
   const [instruct, setInstruct] = useState("");
   const [preview, setPreview] = useState<any>(null);
 
@@ -63,6 +71,10 @@ export default function IvyWorkspace() {
   const setView = (next: IvyView) => {
     setLocation(next === "watch" ? "/ivy?view=watch" : "/ivy");
   };
+
+  useEffect(() => {
+    askEndRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+  }, [messages, maintenanceIntake]);
 
   const { data: status } = useQuery<{ enabled: boolean; policy?: any }>({
     queryKey: ["/api/ivy/status"],
@@ -82,10 +94,13 @@ export default function IvyWorkspace() {
   });
 
   const askMut = useMutation({
-    mutationFn: async (message: string) =>
-      (
+    mutationFn: async (input: string | { text: string; imageUrl?: string | null }) => {
+      const message = typeof input === "string" ? input : input.text;
+      const imageUrl = typeof input === "string" ? uploadedImage : input.imageUrl ?? uploadedImage;
+      return (
         await apiRequest("POST", "/api/ivy/query", {
           message,
+          imageUrl: imageUrl || undefined,
           conversationId,
           history: messages.slice(-10).map((m) => ({ role: m.role, content: m.content })),
           pageLabel: "IVY Workspace",
@@ -93,12 +108,20 @@ export default function IvyWorkspace() {
           pageKey: "workspace",
           location: "/ivy",
         })
-      ).json(),
-    onSuccess: (data, message) => {
+      ).json();
+    },
+    onSuccess: (data, input) => {
+      const message = typeof input === "string" ? input : input.text;
       setConversationId(data.conversationId || conversationId);
+      setMaintenanceIntake(data.maintenanceIntake || null);
+      setUploadedImage(null);
       setMessages((prev) => [
         ...prev,
-        { id: `${Date.now()}-u`, role: "user", content: message },
+        {
+          id: `${Date.now()}-u`,
+          role: "user",
+          content: displayOperatorMaintenanceMessage(message, data.maintenanceIntake),
+        },
         {
           id: `${Date.now()}-a`,
           role: "assistant",
@@ -325,9 +348,17 @@ export default function IvyWorkspace() {
                             ) : null}
                           </div>
                         ))}
+                        <div ref={askEndRef} />
                       </div>
                     )}
                   </ScrollArea>
+                  <IvyOperatorMaintenanceIntake
+                    intake={maintenanceIntake}
+                    disabled={askMut.isPending}
+                    uploadedImage={uploadedImage}
+                    onUploadedImage={setUploadedImage}
+                    onSend={(text, imageUrl) => askMut.mutate({ text, imageUrl })}
+                  />
                   <form
                     className="flex gap-2"
                     onSubmit={(e) => {
@@ -339,7 +370,11 @@ export default function IvyWorkspace() {
                     <Input
                       value={askInput}
                       onChange={(e) => setAskInput(e.target.value)}
-                      placeholder="Ask IVY anything in plain English…"
+                      placeholder={
+                        maintenanceIntake?.needsProperty
+                          ? "Type the property name…"
+                          : "Ask IVY anything in plain English…"
+                      }
                       className="rounded-full"
                       data-testid="input-ivy-ask"
                     />

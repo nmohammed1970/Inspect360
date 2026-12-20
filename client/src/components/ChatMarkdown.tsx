@@ -1,5 +1,6 @@
 import { Fragment, type ReactNode } from "react";
 import { cn } from "@/lib/utils";
+import { isChatFollowUpPrompt } from "@/lib/chatFollowUp";
 
 type ChatMarkdownProps = {
   content: string;
@@ -68,11 +69,18 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
           listBuf.ordered ? "list-decimal" : "list-disc",
         )}
       >
-        {listBuf.items.map((item, idx) => (
-          <li key={idx} className="leading-relaxed">
-            {renderInline(item, inverted)}
-          </li>
-        ))}
+        {listBuf.items.map((item, idx) => {
+          const followUp = !inverted && isChatFollowUpPrompt(item);
+          return (
+            <li
+              key={idx}
+              className={cn("leading-relaxed", followUp && "ivy-follow-up")}
+              data-follow-up={followUp ? "true" : undefined}
+            >
+              {renderInline(item, inverted)}
+            </li>
+          );
+        })}
       </Tag>,
     );
     listBuf = null;
@@ -135,8 +143,16 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
       continue;
     }
 
+    const followUp = !inverted && isChatFollowUpPrompt(trimmed);
     blocks.push(
-      <p key={`p-${i}`} className="my-0.5 leading-relaxed">
+      <p
+        key={`p-${i}`}
+        className={cn(
+          "my-0.5 leading-relaxed",
+          followUp && "ivy-follow-up",
+        )}
+        data-follow-up={followUp ? "true" : undefined}
+      >
         {renderInline(trimmed, inverted)}
       </p>,
     );

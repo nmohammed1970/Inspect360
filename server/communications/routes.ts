@@ -38,10 +38,7 @@ import {
   resolveCase,
   toPublicCase,
 } from "./service";
-import {
-  linkWorkOrderFromCase,
-  scheduleMaintenanceCaseBridge,
-} from "./maintenanceBridge";
+import { linkWorkOrderFromCase, scheduleMaintenanceCaseBridge } from "./maintenanceBridge";
 import { generateTriageSuggestion, shouldForceHumanTriage } from "./ai";
 import { getCommunicationsAnalytics } from "./analytics";
 import {
@@ -1273,19 +1270,7 @@ export function registerCommunicationsRoutes(app: Express) {
             source: "tenant_portal",
           } as any);
 
-          scheduleMaintenanceCaseBridge({
-            organizationId: user.organizationId!,
-            maintenanceRequestId: request.id,
-            title: request.title,
-            description: request.description,
-            priority: request.priority,
-            propertyId: request.propertyId,
-            blockId: request.blockId,
-            reportedByUserId: user.id,
-            source: "tenant_portal",
-          });
-
-          // Wait briefly for bridge so tenant gets a case reference
+          // Await the bridge so the tenant gets exactly one case reference.
           const bridged = await (
             await import("./maintenanceBridge")
           ).ensureCaseLinkedToMaintenanceRequest({

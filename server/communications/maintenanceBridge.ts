@@ -1,9 +1,19 @@
 import { eq, and } from "drizzle-orm";
 import { isCompanyModuleEnabled } from "@shared/companyModules";
-import { communicationCaseLinks, organizations } from "@shared/schema";
+import { communicationCaseLinks, communicationCases, organizations } from "@shared/schema";
 import { db } from "../db";
 import { storage } from "../storage";
 import { createCase, findLinkByEntity, getCaseById, linkEntity } from "./service";
+
+async function resolveTenantId(params: {
+  tenantId?: string | null;
+  reportedByUserId?: string | null;
+}): Promise<string | null> {
+  if (params.tenantId) return params.tenantId;
+  if (!params.reportedByUserId) return null;
+  const reporter = await storage.getUser(params.reportedByUserId);
+  return reporter?.role === "tenant" ? reporter.id : null;
+}
 
 /**
  * Idempotent: ensure a Maintenance-category case is linked to a maintenance request.
@@ -31,6 +41,8 @@ export async function ensureCaseLinkedToMaintenanceRequest(params: {
     return null;
   }
 
+  const tenantId = await resolveTenantId(params);
+
   const existingLink = await findLinkByEntity({
     organizationId: params.organizationId,
     entityType: "maintenance_request",
@@ -40,6 +52,19 @@ export async function ensureCaseLinkedToMaintenanceRequest(params: {
 
   if (existingLink) {
     const existingCase = await getCaseById(params.organizationId, existingLink.caseId);
+    if (existingCase && !existingCase.tenantId && tenantId) {
+      const [updated] = await db
+        .update(communicationCases)
+        .set({ tenantId, updatedAt: new Date() })
+        .where(
+          and(
+            eq(communicationCases.id, existingCase.id),
+            eq(communicationCases.organizationId, params.organizationId),
+          ),
+        )
+        .returning();
+      return { case: updated || { ...existingCase, tenantId }, link: existingLink, created: false };
+    }
     return existingCase ? { case: existingCase, link: existingLink, created: false } : null;
   }
 
@@ -52,7 +77,7 @@ export async function ensureCaseLinkedToMaintenanceRequest(params: {
     source: params.source === "tenant_portal" ? "tenant_portal" : "maintenance",
     propertyId: params.propertyId,
     blockId: params.blockId,
-    tenantId: params.tenantId,
+    tenantId,
     createdByUserId: params.actorUserId || params.reportedByUserId,
     actorType: "system",
     runAiSuggest: false,
@@ -132,6 +157,7 @@ export function scheduleMaintenanceCaseBridge(params: {
   propertyId?: string | null;
   blockId?: string | null;
   reportedByUserId?: string | null;
+  tenantId?: string | null;
   source?: string | null;
 }) {
   void ensureCaseLinkedToMaintenanceRequest(params).catch((err) => {

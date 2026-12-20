@@ -2,15 +2,14 @@ import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
 import { format } from "date-fns";
-import { MessageSquare } from "lucide-react";
-import { PageHeader } from "@/components/PageHeader";
 import { StatusBadge } from "@/components/StatusBadge";
 import { Button } from "@/components/ui/button";
 import { Textarea } from "@/components/ui/textarea";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
-import { pagePad } from "@/lib/responsive";
+import { TenantBand, TenantEmpty, TenantLoading, TenantPage, TenantPageHeader } from "@/components/tenant/tenantUi";
+import { FileText, MessageSquare } from "lucide-react";
 import { priorityTone, publicCaseStatusTone } from "@shared/statusPriorityStyles";
 
 type PublicCase = {
@@ -73,88 +72,95 @@ export default function TenantCaseDetail() {
   const c = query.data;
 
   if (query.isLoading) {
-    return (
-      <div className={cn(pagePad, "min-w-0")}>
-        <p className="text-sm text-muted-foreground">Loading…</p>
-      </div>
-    );
+    return <TenantLoading variant="form" onRetry={() => query.refetch()} />;
   }
 
   if (!c) {
     return (
-      <div className={cn(pagePad, "min-w-0")}>
-        <p className="text-sm text-muted-foreground">Request not found</p>
-        <Button asChild variant="outline" className="mt-4">
-          <Link href="/tenant/requests">Back</Link>
-        </Button>
-      </div>
+      <TenantPage>
+        <TenantEmpty
+          title="Request not found"
+          description="This request could not be found."
+          action={
+            <Button asChild variant="outline">
+              <Link href="/tenant/requests">All requests</Link>
+            </Button>
+          }
+        />
+      </TenantPage>
     );
   }
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-      <PageHeader
-        icon={MessageSquare}
+    <TenantPage>
+      <TenantPageHeader
         title={c.subject}
-        description={c.reference}
+        subtitle={c.reference}
+        icon={<FileText className="h-5 w-5" />}
         actions={
           <Button variant="outline" asChild>
             <Link href="/tenant/requests">All requests</Link>
           </Button>
         }
       />
-      <div className="flex gap-2">
+      <div className="mt-4 flex flex-wrap gap-2">
         <StatusBadge tone={publicCaseStatusTone(c.publicStatus)}>{c.publicStatus}</StatusBadge>
         <StatusBadge tone={priorityTone(c.priority)}>{c.priority}</StatusBadge>
       </div>
-      <p className="text-xs text-muted-foreground rounded-md border border-border/60 bg-muted/30 px-3 py-2">
-        Responses may be assisted by IVY AI. A human reviews before anything is sent as a final decision.
-      </p>
-      <div className="rounded-lg border border-border/80 bg-card p-3 space-y-3 max-h-[24rem] overflow-y-auto">
-        {(c.messages || []).map((m) => (
-          <div
-            key={m.id}
-            className={cn(
-              "rounded-md border px-3 py-2 text-sm",
-              m.direction === "inbound" ? "bg-muted/40" : "bg-primary/5",
-            )}
-          >
-            <div className="text-xs text-muted-foreground mb-1">
-              {m.authorNameSnapshot || m.direction}
-              {m.createdAt
-                ? ` · ${format(new Date(m.createdAt), "dd MMM yyyy HH:mm")}`
-                : ""}
-            </div>
-            <p className="whitespace-pre-wrap">{m.body}</p>
+      <TenantBand
+        icon={<MessageSquare className="h-5 w-5" />}
+        title="Conversation"
+        subtitle="Messages with your property manager"
+      >
+        <div className="tp-card">
+          <div className="space-y-3 max-h-[24rem] overflow-y-auto">
+            {(c.messages || []).map((m) => (
+              <div
+                key={m.id}
+                className={cn(
+                  "rounded-[12px] border px-3 py-2 text-sm",
+                  m.direction === "inbound" ? "border-[#E1E8EF] bg-[#F4F7FA]" : "border-[#9FE6E1] bg-[#CFF4F1]",
+                )}
+              >
+                <div className="mb-1 text-xs" style={{ color: "#4B5D75" }}>
+                  {m.authorNameSnapshot || m.direction}
+                  {m.createdAt
+                    ? ` · ${format(new Date(m.createdAt), "dd MMM yyyy HH:mm")}`
+                    : ""}
+                </div>
+                <p className="whitespace-pre-wrap">{m.body}</p>
+              </div>
+            ))}
+            {!c.messages?.length ? (
+              <p className="text-sm" style={{ color: "#4B5D75" }}>{c.summary || "No messages yet."}</p>
+            ) : null}
           </div>
-        ))}
-        {!c.messages?.length ? (
-          <p className="text-sm text-muted-foreground">{c.summary || "No messages yet."}</p>
-        ) : null}
-      </div>
-      <Textarea
-        placeholder="Add a reply or upload evidence notes…"
-        value={reply}
-        onChange={(e) => setReply(e.target.value)}
-        rows={3}
-      />
-      <div className="flex flex-wrap gap-2">
-        <Button
-          variant="brand"
-          disabled={!reply.trim() || replyMutation.isPending}
-          onClick={() => replyMutation.mutate(reply)}
-        >
-          Send reply
-        </Button>
-        <Button
-          variant="outline"
-          disabled={replyMutation.isPending}
-          onClick={issuePersists}
-          data-testid="button-issue-persists"
-        >
-          Issue still persists
-        </Button>
-      </div>
-    </div>
+          <div className="tp-fld">
+            <Textarea
+              placeholder="Add a reply or upload evidence notes…"
+              value={reply}
+              onChange={(e) => setReply(e.target.value)}
+              rows={3}
+            />
+          </div>
+          <div className="tp-form-foot">
+            <Button
+              variant="outline"
+              disabled={replyMutation.isPending}
+              onClick={issuePersists}
+              data-testid="button-issue-persists"
+            >
+              Issue still persists
+            </Button>
+            <Button
+              disabled={!reply.trim() || replyMutation.isPending}
+              onClick={() => replyMutation.mutate(reply)}
+            >
+              Send reply
+            </Button>
+          </div>
+        </div>
+      </TenantBand>
+    </TenantPage>
   );
 }

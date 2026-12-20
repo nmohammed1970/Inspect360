@@ -6,7 +6,6 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { Label } from "@/components/ui/label";
@@ -24,15 +23,14 @@ import { Trash2, Flag, Loader2 } from "lucide-react";
 import { 
   FileText, 
   ArrowLeft, 
-  MessageSquare, 
   Pen, 
   TrendingDown, 
   Calculator,
+  PoundSterling,
   Image as ImageIcon,
   AlertCircle,
   Check,
   User,
-  Building2,
   Send,
   Download
 } from "lucide-react";
@@ -51,7 +49,8 @@ import {
   BreadcrumbPage,
 } from "@/components/ui/breadcrumb";
 import { cn } from "@/lib/utils";
-import { pagePad, textBreak, textTruncate, dialogContentBase } from "@/lib/responsive";
+import { textBreak, dialogContentBase } from "@/lib/responsive";
+import { TenantBand, TenantKpi, TenantLoading, TenantPageHeader } from "@/components/tenant/tenantUi";
 
 interface ComparisonReport {
   id: string;
@@ -312,18 +311,12 @@ export default function TenantComparisonReportDetail() {
   };
 
   if (isLoading) {
-    return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-        <Skeleton className="h-12 w-2/3" />
-        <Skeleton className="h-64 w-full" />
-        <Skeleton className="h-96 w-full" />
-      </div>
-    );
+    return <TenantLoading variant="list" />;
   }
 
   if (!report) {
     return (
-      <div className={cn(pagePad, "min-w-0")}>
+      <div className="tp-page min-w-0">
         <Card>
           <CardContent className="flex flex-col items-center justify-center py-16">
             <AlertCircle className="w-16 h-16 text-muted-foreground/50 mb-4" />
@@ -344,102 +337,96 @@ export default function TenantComparisonReportDetail() {
   const canSign = (report.status === "awaiting_signatures" || report.status === "under_review") && !report.tenantSignature;
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")} data-testid="page-tenant-comparison-detail">
-      <Breadcrumb className="mb-4">
-        <BreadcrumbList className="flex-wrap">
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <Link href="/tenant/home">Home</Link>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <Link href="/tenant/comparison-reports">Comparison Reports</Link>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage>Report Detail</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between min-w-0">
-        <div className="space-y-1 min-w-0">
-          <Button variant="ghost" size="sm" onClick={() => navigate("/tenant/comparison-reports")} data-testid="button-back">
-            <ArrowLeft className="w-4 h-4 mr-2" />
-            Back to Reports
-          </Button>
-          <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-3">
-            <FileText className="w-7 h-7 sm:w-8 sm:h-8 text-primary shrink-0" />
-            <span className={textTruncate}>Comparison Report</span>
-          </h1>
-          <div className="flex items-start gap-2 text-muted-foreground min-w-0">
-            <Building2 className="h-4 w-4 shrink-0 mt-0.5" />
-            <span className={textBreak}>{report.property?.name || "Property"} - {report.property?.address}</span>
-          </div>
-          <p className="text-sm text-muted-foreground">
-            Generated on {format(new Date(report.createdAt), "MMMM d, yyyy 'at' h:mm a")}
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 shrink-0">
-          <PdfActionButton
-            variant="outline"
-            onClick={handleDownloadPdf}
-            pending={isDownloadingPdf}
-            data-testid="button-download-pdf"
-            className="w-full sm:w-auto"
-          >
-            <Download className="w-4 h-4 mr-2" />
-            Download PDF
-          </PdfActionButton>
-          <StatusBadge
-            tone={comparisonReportStatusTone(report.status)}
-            appearance="solid"
-            className="text-sm sm:text-lg px-3 sm:px-4 py-1.5 sm:py-2"
-          >
-            {statusInfo.label}
-          </StatusBadge>
-        </div>
-      </div>
+    <div className="tp-page space-y-4 md:space-y-6 min-w-0" data-testid="page-tenant-comparison-detail">
+      <Button variant="ghost" size="sm" onClick={() => navigate("/tenant/comparison-reports")} data-testid="button-back">
+        <ArrowLeft className="w-4 h-4 mr-2" />
+        Back to Reports
+      </Button>
+      <TenantPageHeader
+        title="Comparison report"
+        subtitle={`${report.property?.name || "Property"} · ${report.property?.address || ""}`}
+        icon={<FileText className="h-5 w-5" />}
+        actions={
+          <>
+            <PdfActionButton
+              variant="outline"
+              onClick={handleDownloadPdf}
+              pending={isDownloadingPdf}
+              data-testid="button-download-pdf"
+            >
+              <Download className="w-4 h-4 mr-2" />
+              Download PDF
+            </PdfActionButton>
+            <StatusBadge
+              tone={comparisonReportStatusTone(report.status)}
+              appearance="solid"
+            >
+              {statusInfo.label}
+            </StatusBadge>
+          </>
+        }
+      />
+      <p className="tp-subtitle">
+        Generated on {format(new Date(report.createdAt), "MMMM d, yyyy 'at' h:mm a")}
+      </p>
 
       {canSign && (
-        <Card className="border-amber-500 bg-amber-50 dark:bg-amber-950">
-          <CardContent className="p-4">
-            <div className="flex items-center gap-3">
-              <Pen className="h-6 w-6 text-amber-600" />
-              <div>
-                <p className="font-semibold text-amber-800 dark:text-amber-200">Action Required</p>
-                <p className="text-sm text-amber-700 dark:text-amber-300">
-                  Please review this report and provide your signature at the bottom of the page.
-                </p>
-              </div>
-            </div>
-          </CardContent>
-        </Card>
+        <div className="tp-warn" role="note">
+          <div className="tp-warn-icon">
+            <Pen className="h-4 w-4" />
+          </div>
+          <div className="min-w-0 flex-1">
+            <p className="text-sm font-semibold" style={{ color: "#5C3600" }}>Action required</p>
+            <p className="mt-1 text-sm">
+              Please review this report and provide your signature at the bottom of the page.
+            </p>
+          </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            onClick={() => document.getElementById("tenant-comparison-sign")?.scrollIntoView({ behavior: "smooth" })}
+          >
+            Go to signature
+          </Button>
+        </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Total Liability Summary</CardTitle>
-          <CardDescription>Your estimated liability after depreciation adjustments</CardDescription>
-        </CardHeader>
-        <CardContent>
-          <div className="text-4xl font-bold text-primary" data-testid="text-total-cost">
-            {locale.formatCurrency(totalCost, false)}
-          </div>
-          <p className="text-sm text-muted-foreground mt-2">
-            Based on {report.items.length} item{report.items.length !== 1 ? "s" : ""} marked for review
-          </p>
-        </CardContent>
-      </Card>
+      <TenantBand
+        icon={<PoundSterling className="h-5 w-5" />}
+        title="Total liability summary"
+        subtitle="Your estimated liability after depreciation adjustments"
+      >
+        <div className="tp-kgrid">
+          <TenantKpi
+            label="Your total liability"
+            value={
+              <span data-testid="text-total-cost">{locale.formatCurrency(totalCost, false)}</span>
+            }
+            hint={`Based on ${report.items.length} item${report.items.length !== 1 ? "s" : ""} marked for review`}
+            icon={<PoundSterling className="h-4 w-4" />}
+          />
+          <TenantKpi
+            label="Items for review"
+            value={String(report.items.length)}
+            hint="Each item is listed below"
+            icon={<FileText className="h-4 w-4" />}
+          />
+          <TenantKpi
+            label="Signatures"
+            value={`${(report.tenantSignature ? 1 : 0) + (report.operatorSignature ? 1 : 0)} of 2`}
+            hint="Both parties must sign"
+            icon={<Pen className="h-4 w-4" />}
+          />
+        </div>
+      </TenantBand>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Item-by-Item Analysis</CardTitle>
-          <CardDescription>Detailed comparison of each item with condition changes</CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
+      <TenantBand
+        icon={<FileText className="h-5 w-5" />}
+        title="Item-by-item analysis"
+        subtitle="Detailed comparison of each item with condition changes"
+      >
+      <div className="tp-card space-y-6">
           {report.items.map((item, index) => {
             const aiAnalysis = item.aiComparisonJson || {};
             const estimatedCost = parseFloat(item.estimatedCost || "0");
@@ -632,20 +619,18 @@ export default function TenantComparisonReportDetail() {
               </div>
             );
           })}
-        </CardContent>
-      </Card>
+      </div>
+      </TenantBand>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <MessageSquare className="w-5 h-5" />
-            Discussion with Property Manager
-          </CardTitle>
-          <CardDescription>
-            Communicate with your property manager about this report
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <TenantBand
+        id="tenant-comparison-sign"
+        icon={<Pen className="h-5 w-5" />}
+        title="Discuss and sign"
+        subtitle="Ask questions, then sign to finalise the report"
+      >
+      <div className="tp-card space-y-4">
+          <p className="tp-card-title">Discussion with property manager</p>
+          <p className="tp-subtitle">Communicate with your property manager about this report</p>
           <div className="space-y-3 max-h-96 overflow-y-auto">
             {comments.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-8">
@@ -707,20 +692,11 @@ export default function TenantComparisonReportDetail() {
               </Button>
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Pen className="w-5 h-5" />
-            Electronic Signatures
-          </CardTitle>
-          <CardDescription>
-            Both parties must sign to finalize the report
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
+      <div className="tp-card space-y-6">
+          <p className="tp-card-title">Electronic signatures</p>
+          <p className="tp-subtitle">Both parties must sign to finalize the report</p>
           <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between p-4 border rounded-lg">
             <div className="space-y-1 min-w-0">
               <div className="font-medium flex items-center gap-2">
@@ -853,7 +829,6 @@ export default function TenantComparisonReportDetail() {
                               className: "w-full h-40 cursor-crosshair",
                               width: 800,
                               height: 200,
-                              "data-testid": "canvas-signature",
                               style: { 
                                 touchAction: 'none', 
                                 width: '100%', 
@@ -938,8 +913,8 @@ export default function TenantComparisonReportDetail() {
               </p>
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
+      </TenantBand>
 
       {/* Dispute Dialog */}
       <Dialog open={disputeDialogOpen} onOpenChange={setDisputeDialogOpen}>

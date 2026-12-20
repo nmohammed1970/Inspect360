@@ -1,10 +1,8 @@
 import {
   Home,
-  MessageSquare,
   FileText,
   FileCheck,
   Users,
-  ClipboardList,
   ClipboardCheck,
   PoundSterling,
 } from "lucide-react";
@@ -52,146 +50,125 @@ export function TenantSidebar() {
   const logoSrc = getLogoSrc();
   const companyName = organization?.brandingName || organization?.name || "Inspect360";
 
-  const menuItems = [
+  const menuGroups = [
     {
-      title: "Home",
-      url: "/dashboard",
-      icon: Home,
-      enabled: true, // Always enabled
+      label: "MY HOME",
+      first: true,
+      items: [
+        { title: "Home", url: "/dashboard", icon: Home, enabled: true },
+        {
+          title: "My Rent",
+          url: "/tenant/rent",
+          icon: PoundSterling,
+          enabled: isCompanyModuleEnabled(organization, "rentals"),
+        },
+        { title: "My Inspections", url: "/tenant/inspections", icon: ClipboardCheck, enabled: true },
+      ].filter((item) => item.enabled),
     },
     {
-      title: "My Rent",
-      url: "/tenant/rent",
-      icon: PoundSterling,
-      enabled: isCompanyModuleEnabled(organization, "rentals"),
+      label: "REPAIRS",
+      items: [
+        {
+          title: "My Requests",
+          url: "/tenant/requests",
+          icon: FileText,
+          enabled:
+            isCompanyModuleEnabled(organization, "communications") ||
+            ((organization?.tenantPortalMaintenanceEnabled ?? true) &&
+              isCompanyModuleEnabled(organization, "maintenance")),
+        },
+      ].filter((item) => item.enabled),
     },
     {
-      title: "My Inspections",
-      url: "/tenant/inspections",
-      icon: ClipboardCheck,
-      enabled: true,
+      label: "REPORTS & COMMUNITY",
+      items: [
+        {
+          title: "Comparison Reports",
+          url: "/tenant/comparison-reports",
+          icon: FileCheck,
+          enabled: organization?.tenantPortalComparisonEnabled ?? true,
+        },
+        {
+          title: "Community",
+          url: "/tenant/community",
+          icon: Users,
+          enabled:
+            (organization?.tenantPortalCommunityEnabled ?? true) &&
+            isCompanyModuleEnabled(organization, "tenancies"),
+        },
+      ].filter((item) => item.enabled),
     },
-    {
-      title: "Report with IVY",
-      url: "/tenant/maintenance",
-      icon: MessageSquare,
-      enabled:
-        (organization?.tenantPortalMaintenanceEnabled ?? true) &&
-        isCompanyModuleEnabled(organization, "maintenance"),
-    },
-    {
-      title: isCompanyModuleEnabled(organization, "communications")
-        ? "New request"
-        : "Log a Maintenance Request",
-      url: isCompanyModuleEnabled(organization, "communications")
-        ? "/tenant/requests/new"
-        : "/tenant/log-request",
-      icon: ClipboardList,
-      enabled:
-        isCompanyModuleEnabled(organization, "communications") ||
-        ((organization?.tenantPortalMaintenanceEnabled ?? true) &&
-          isCompanyModuleEnabled(organization, "maintenance")),
-    },
-    {
-      title: "My Requests",
-      url: "/tenant/requests",
-      icon: FileText,
-      enabled:
-        isCompanyModuleEnabled(organization, "communications") ||
-        ((organization?.tenantPortalMaintenanceEnabled ?? true) &&
-          isCompanyModuleEnabled(organization, "maintenance")),
-    },
-    {
-      title: "Comparison Reports",
-      url: "/tenant/comparison-reports",
-      icon: FileCheck,
-      enabled: organization?.tenantPortalComparisonEnabled ?? true,
-    },
-    {
-      title: "Community",
-      url: "/tenant/community",
-      icon: Users,
-      enabled:
-        (organization?.tenantPortalCommunityEnabled ?? true) &&
-        isCompanyModuleEnabled(organization, "tenancies"),
-    },
-  ].filter(item => item.enabled);
+  ].filter((group) => group.items.length > 0);
 
   const { data: entitlement } = useEntitlement();
 
-  // Dynamic active state styling based on organization's brand color
-  const getActiveStyle = (isActive: boolean) => {
-    if (!isActive) return undefined;
-    if (organization?.brandingPrimaryColor) {
-      return {
-        backgroundColor: `${organization.brandingPrimaryColor}20`, // 20% opacity tint
-        borderLeft: `3px solid ${organization.brandingPrimaryColor}`,
-      };
-    }
-    return undefined; // Fall back to CSS class
-  };
-
   return (
-    <Sidebar data-testid="sidebar-tenant">
-      <SidebarHeader className="p-4 border-b">
-        <div className="flex items-center gap-2 min-w-0">
-          <img 
-            key={organization?.logoUrl || 'default'}
+    <Sidebar data-testid="sidebar-tenant" className="tenant-sidebar">
+      <SidebarHeader className="h-16 px-4 border-b flex items-center">
+        <div className="tenant-nav-brand">
+          <img
+            key={organization?.logoUrl || "default"}
             src={logoSrc}
-            alt={companyName} 
-            className="h-8 w-auto max-w-full object-contain" 
+            alt={companyName}
             data-testid="img-sidebar-logo"
             onError={(e) => {
-              // Fallback to default logo if image fails to load
               if (e.currentTarget.src !== BRAND_LOGO_MASTER) {
                 e.currentTarget.src = BRAND_LOGO_MASTER;
               }
             }}
           />
+          <div className="tenant-nav-logo">
+            <span className="tenant-nav-pill">Tenant</span>
+          </div>
         </div>
       </SidebarHeader>
       <SidebarContent>
-        <SidebarGroup>
-          <SidebarGroupContent>
-            <SidebarMenu>
-              {menuItems.map((item) => {
-                const isActive = location === item.url ||
-                  location.startsWith(item.url + "/") ||
-                  (item.url === "/dashboard" && (location === "/" || location === "/tenant/home"));
-                const itemLocked = !!entitlement?.locked && isLockedAppPath(item.url);
-                return (
-                  <SidebarMenuItem key={item.title}>
-                    <SidebarMenuButton
-                      asChild
-                      data-active={isActive}
-                      className={!organization?.brandingPrimaryColor ? "data-[active=true]:bg-sidebar-accent" : ""}
-                      style={getActiveStyle(isActive)}
-                      data-testid={`link-${item.title.toLowerCase().replace(/\s+/g, '-')}`}
-                    >
-                      <Link
-                        href={item.url}
-                        className={itemLocked ? "opacity-50" : undefined}
-                        onClick={(event) => {
-                          if (itemLocked && (entitlement?.code === "TRIAL_EXPIRED" || entitlement?.code === "CREDITS_EXPIRED")) {
-                            event.preventDefault();
-                            notifyEntitlementLock(entitlement.code);
-                            return;
-                          }
-                          if (isMobile) {
-                            setOpenMobile(false);
-                          }
-                        }}
+        {menuGroups.map((group) => (
+          <SidebarGroup key={group.label}>
+            <p className={group.first ? "tenant-nav-grp is-first" : "tenant-nav-grp"}>{group.label}</p>
+            <SidebarGroupContent>
+              <SidebarMenu>
+                {group.items.map((item) => {
+                  const isActive =
+                    location === item.url ||
+                    location.startsWith(item.url + "/") ||
+                    (item.url === "/dashboard" && (location === "/" || location === "/tenant/home"));
+                  const itemLocked = !!entitlement?.locked && isLockedAppPath(item.url);
+                  return (
+                    <SidebarMenuItem key={item.title}>
+                      <SidebarMenuButton
+                        asChild
+                        data-active={isActive}
+                        data-testid={`link-${item.title.toLowerCase().replace(/\s+/g, "-")}`}
                       >
-                        <item.icon className="w-4 h-4 shrink-0" />
-                        <span className="truncate">{item.title}</span>
-                      </Link>
-                    </SidebarMenuButton>
-                  </SidebarMenuItem>
-                );
-              })}
-            </SidebarMenu>
-          </SidebarGroupContent>
-        </SidebarGroup>
+                        <Link
+                          href={item.url}
+                          className={itemLocked ? "opacity-50" : undefined}
+                          onClick={(event) => {
+                            if (
+                              itemLocked &&
+                              (entitlement?.code === "TRIAL_EXPIRED" || entitlement?.code === "CREDITS_EXPIRED")
+                            ) {
+                              event.preventDefault();
+                              notifyEntitlementLock(entitlement.code);
+                              return;
+                            }
+                            if (isMobile) {
+                              setOpenMobile(false);
+                            }
+                          }}
+                        >
+                          <item.icon className="w-4 h-4 shrink-0" />
+                          <span className="truncate">{item.title}</span>
+                        </Link>
+                      </SidebarMenuButton>
+                    </SidebarMenuItem>
+                  );
+                })}
+              </SidebarMenu>
+            </SidebarGroupContent>
+          </SidebarGroup>
+        ))}
       </SidebarContent>
     </Sidebar>
   );

@@ -151,9 +151,9 @@ export function registerIvyRoutes(app: Express) {
           return res.status(400).json({ message: "User must belong to an organization" });
         }
         // Allow chat even if ivyEnabled is false for legacy FAB, but prefer enabled orgs
-        const { message, history = [], pageLabel, contextType, contextId, location, pageKey } =
+        const { message, history = [], pageLabel, contextType, contextId, location, pageKey, imageUrl } =
           req.body || {};
-        if (!message?.trim()) return res.status(400).json({ message: "Message is required" });
+        if (!message?.trim() && !imageUrl) return res.status(400).json({ message: "Message is required" });
         const page = {
           pageLabel: pageLabel ? String(pageLabel) : null,
           contextType: contextType ? String(contextType) : null,
@@ -161,6 +161,28 @@ export function registerIvyRoutes(app: Express) {
           location: location ? String(location) : null,
           pageKey: pageKey ? String(pageKey) : null,
         };
+        const { handleOperatorIvyMaintenanceChat } = await import("./handleOperatorIvyMaintenanceChat");
+        const maintenanceTurn = await handleOperatorIvyMaintenanceChat({
+          organizationId: user.organizationId,
+          userId: user.id,
+          role: user.role,
+          conversationId: req.body?.conversationId,
+          message: String(message || ""),
+          imageUrl: imageUrl ? String(imageUrl) : null,
+          contextType: page.contextType,
+          contextId: page.contextId,
+        });
+        if (maintenanceTurn.handled) {
+          return res.json({
+            response: maintenanceTurn.response,
+            sources: maintenanceTurn.sources || [],
+            conversationId: maintenanceTurn.conversationId,
+            snapshotAt: null,
+            summary: null,
+            gaps: [],
+            maintenanceIntake: maintenanceTurn.maintenanceIntake || null,
+          });
+        }
         let openai: OpenAI | null = null;
         try {
           openai = getOpenAI();
@@ -187,6 +209,7 @@ export function registerIvyRoutes(app: Express) {
           gaps: result.gaps,
           askPlan: (result as any).askPlan || null,
           ambiguous: (result as any).ambiguous || null,
+          maintenanceIntake: null,
         });
       } catch (e: any) {
         console.error("[ivy] chat failed", e);
@@ -211,8 +234,9 @@ export function registerIvyRoutes(app: Express) {
           contextId,
           location,
           pageKey,
+          imageUrl,
         } = req.body || {};
-        if (!message?.trim()) return res.status(400).json({ message: "Message is required" });
+        if (!message?.trim() && !imageUrl) return res.status(400).json({ message: "Message is required" });
         const page = {
           pageLabel: pageLabel ? String(pageLabel) : null,
           contextType: contextType ? String(contextType) : null,
@@ -220,6 +244,30 @@ export function registerIvyRoutes(app: Express) {
           location: location ? String(location) : null,
           pageKey: pageKey ? String(pageKey) : null,
         };
+        const { handleOperatorIvyMaintenanceChat } = await import("./handleOperatorIvyMaintenanceChat");
+        const maintenanceTurn = await handleOperatorIvyMaintenanceChat({
+          organizationId: req.ivyUser.organizationId,
+          userId: req.ivyUser.id,
+          role: req.ivyUser.role,
+          conversationId,
+          message: String(message || ""),
+          imageUrl: imageUrl ? String(imageUrl) : null,
+          contextType: page.contextType,
+          contextId: page.contextId,
+        });
+        if (maintenanceTurn.handled) {
+          return res.json({
+            conversationId: maintenanceTurn.conversationId,
+            response: maintenanceTurn.response,
+            sources: maintenanceTurn.sources || [],
+            snapshotAt: null,
+            summary: null,
+            gaps: [],
+            refused: false,
+            refuseReason: null,
+            maintenanceIntake: maintenanceTurn.maintenanceIntake || null,
+          });
+        }
         let openai: OpenAI | null = null;
         try {
           openai = getOpenAI();
@@ -237,9 +285,29 @@ export function registerIvyRoutes(app: Express) {
           page,
           viewerRole: req.ivyUser.role,
         });
-        res.json(result);
+        res.json({ ...result, maintenanceIntake: null });
       } catch (e: any) {
         res.status(e.status || 500).json({ message: e.message || "Query failed" });
+      }
+    },
+  );
+
+  app.get(
+    "/api/ivy/maintenance-properties",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    async (req: any, res) => {
+      try {
+        const user = await storage.getUser(req.user.id);
+        if (!user?.organizationId) {
+          return res.status(400).json({ message: "User must belong to an organization" });
+        }
+        const { listOperatorMaintenanceProperties } = await import("./handleOperatorIvyMaintenanceChat");
+        const properties = await listOperatorMaintenanceProperties(user.organizationId);
+        res.json(properties);
+      } catch (e: any) {
+        console.error("[ivy] maintenance properties failed", e);
+        res.status(500).json({ message: "Failed to load properties" });
       }
     },
   );
@@ -253,10 +321,15 @@ export function registerIvyRoutes(app: Express) {
       const rows = await db
         .select()
         .from(ivyConversations)
-        .where(eq(ivyConversations.organizationId, req.ivyUser.organizationId))
+        .where(
+          and(
+            eq(ivyConversations.organizationId, req.ivyUser.organizationId),
+            eq(ivyConversations.userId, req.ivyUser.id),
+          ),
+        )
         .orderBy(desc(ivyConversations.updatedAt))
         .limit(50);
-      res.json(rows.filter((c) => c.userId === req.ivyUser.id));
+      res.json(rows);
     },
   );
 

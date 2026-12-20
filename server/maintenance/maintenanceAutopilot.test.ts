@@ -216,19 +216,19 @@ assert.equal(skillMatchesCategory([], "plumbing"), true);
   draft = step.draft;
   assert.equal(draft.title?.includes("Kitchen tap") || draft.description?.includes("Kitchen tap"), true);
 
-  if (!draft.description) {
-    step = advanceIntakeDraft({ draft, message: "Water is dripping under the sink", categories });
-    draft = step.draft;
-  }
   if (!draft.category) {
     step = advanceIntakeDraft({ draft, message: "Plumbing", categories });
     draft = step.draft;
   }
-  if (!draft.photosAsked) {
-    step = advanceIntakeDraft({ draft, message: "skip", categories });
+  if (!draft.priorityAsked) {
+    step = advanceIntakeDraft({ draft, message: "medium", categories });
     draft = step.draft;
   }
-  if (!draft.commentsAsked) {
+  if (!draft.description) {
+    step = advanceIntakeDraft({ draft, message: "Water is dripping under the sink", categories });
+    draft = step.draft;
+  }
+  if (!draft.photosAsked) {
     step = advanceIntakeDraft({ draft, message: "skip", categories });
     draft = step.draft;
   }

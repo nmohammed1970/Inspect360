@@ -1,24 +1,25 @@
 import { PreviewableImage } from "@/components/ImagePreview";
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowLeft, MessageSquare, ClipboardList, Plus, Loader2 } from "lucide-react";
-import { useLocation, Link, useSearch } from "wouter";
-import { format } from "date-fns";
 import {
-  Breadcrumb,
-  BreadcrumbList,
-  BreadcrumbItem,
-  BreadcrumbLink,
-  BreadcrumbSeparator,
-  BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
+  ChevronRight,
+  ClipboardList,
+  FileText,
+  Inbox,
+  List,
+  MessageSquare,
+  Plus,
+  Loader2,
+  PoundSterling,
+  Wrench,
+} from "lucide-react";
+import { useLocation, useSearch } from "wouter";
+import { format } from "date-fns";
 import { TenantLogRequestDialog } from "@/components/TenantLogRequestDialog";
 import { cn } from "@/lib/utils";
-import { pagePad, textBreak } from "@/lib/responsive";
+import { textBreak } from "@/lib/responsive";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
   maintenanceRequestStatusTone,
@@ -29,11 +30,28 @@ import { formatMaintenanceStatus } from "@shared/inspectionLabels";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-
+import {
+  TenantBand,
+  TenantEmpty,
+  TenantFilterTiles,
+  TenantFlow,
+  TenantLoading,
+  TenantPage,
+  TenantPageHeader,
+} from "@/components/tenant/tenantUi";
 
 interface TenantRequestsProps {
-  /** When true (e.g. /tenant/log-request), open the create dialog on mount */
   openCreateOnMount?: boolean;
+}
+
+const CLOSED = new Set(["resolved", "closed"]);
+
+function caseCategory(item: any): string {
+  const key = String(item.categoryKey || item.shortcut || item.category || "").toLowerCase();
+  if (key.includes("maint") || key.includes("repair")) return "repair";
+  if (key.includes("rent")) return "rent";
+  if (key.includes("tenanc")) return "tenancy";
+  return "general";
 }
 
 export default function TenantRequests({ openCreateOnMount = false }: TenantRequestsProps) {
@@ -46,11 +64,13 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
   const { toast } = useToast();
   const [isCreateOpen, setIsCreateOpen] = useState(openCreateOnMount || shouldCreate);
   const [openingDiscussionId, setOpeningDiscussionId] = useState<string | null>(null);
+  const [filter, setFilter] = useState("all");
 
-  const { data: requests = [], isLoading } = useQuery<any[]>({
+  const requestsQuery = useQuery<any[]>({
     queryKey: ["/api/tenant/maintenance-requests"],
     enabled: !communicationsEnabled,
   });
+  const requests = requestsQuery.data || [];
 
   const casesQuery = useQuery<{ items: any[] }>({
     queryKey: ["/api/communications/tenant/cases"],
@@ -120,238 +140,261 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
     }
   };
 
-  if (isLoading || (communicationsEnabled && casesQuery.isLoading)) {
+  const isLoading = communicationsEnabled
+    ? casesQuery.isLoading
+    : requestsQuery.isLoading;
+
+  if (isLoading) {
     return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-32" />
-        <Skeleton className="h-32" />
-      </div>
+      <TenantLoading
+        variant="list"
+        onRetry={() => (communicationsEnabled ? casesQuery.refetch() : requestsQuery.refetch())}
+      />
     );
   }
 
   const caseItems = casesQuery.data?.items || [];
+  const openCreate = () =>
+    communicationsEnabled ? navigate("/tenant/requests/new") : setIsCreateOpen(true);
+
+  const filteredCases = caseItems.filter((c) => filter === "all" || caseCategory(c) === filter);
+  const filteredRequests =
+    filter === "all" || filter === "repair" ? requests : [];
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-      <Breadcrumb className="mb-4">
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink asChild>
-              <Link href="/tenant/home">Home</Link>
-            </BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage>Requests</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div className="flex items-start sm:items-center gap-3 sm:gap-4 min-w-0">
-          <Button
-            variant="ghost"
-            onClick={() => navigate("/tenant/home")}
-            data-testid="button-back-home"
-            className="shrink-0"
-          >
-            <ArrowLeft className="h-4 w-4 mr-2" />
-            Back
+    <TenantPage>
+      <TenantPageHeader
+        title={communicationsEnabled ? "My Requests" : "My Maintenance Requests"}
+        subtitle={
+          communicationsEnabled
+            ? "Track repairs, rent, tenancy, and other requests"
+            : "Track your submitted maintenance requests"
+        }
+        actions={
+          <Button onClick={openCreate} data-testid="button-log-new-request">
+            <Plus className="h-4 w-4" />
+            {communicationsEnabled ? "New Request" : "Log a Maintenance Request"}
           </Button>
-          <div className="min-w-0">
-            <h1 className="text-xl md:text-2xl font-bold">
-              {communicationsEnabled ? "My requests" : "My Maintenance Requests"}
-            </h1>
-            <p className="text-muted-foreground text-sm">
-              {communicationsEnabled
-                ? "Track repairs, rent, tenancy, and other requests"
-                : "Track your submitted maintenance requests"}
-            </p>
-          </div>
-        </div>
-        <Button
-          onClick={() =>
-            communicationsEnabled
-              ? navigate("/tenant/requests/new")
-              : setIsCreateOpen(true)
-          }
-          data-testid="button-log-new-request"
-          className="w-full sm:w-auto shrink-0"
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          {communicationsEnabled ? "New request" : "Log a Maintenance Request"}
-        </Button>
-      </div>
-
-      {communicationsEnabled ? (
-        caseItems.length === 0 ? (
-          <Card>
-            <CardHeader>
-              <CardTitle>No requests yet</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <Button onClick={() => navigate("/tenant/requests/new")}>
-                <Plus className="h-4 w-4 mr-2" />
-                New request
-              </Button>
-            </CardContent>
-          </Card>
-        ) : (
-          <div className="space-y-3">
-            {caseItems.map((c) => (
-              <Card
-                key={c.id}
-                className="cursor-pointer hover:border-primary/40 transition-colors"
-                onClick={() => navigate(`/tenant/requests/${c.id}`)}
-                data-testid={`case-${c.id}`}
-              >
-                <CardHeader>
-                  <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="text-xs text-muted-foreground tabular-nums">
-                        {c.reference}
-                      </div>
-                      <CardTitle className="text-lg">{c.subject}</CardTitle>
-                    </div>
-                    <div className="flex flex-wrap gap-2 shrink-0">
-                      <StatusBadge tone={publicCaseStatusTone(c.publicStatus)} appearance="soft">
-                        {c.publicStatus}
-                      </StatusBadge>
-                      <StatusBadge tone={priorityTone(c.priority)} appearance="soft" className="capitalize">
-                        {c.priority}
-                      </StatusBadge>
-                    </div>
-                  </div>
-                </CardHeader>
-              </Card>
-            ))}
-          </div>
-        )
-      ) : null}
-
-      {!communicationsEnabled && requests.length === 0 ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>No Requests Yet</CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <p className="text-muted-foreground">
-              You haven't submitted any maintenance requests yet.
-            </p>
-            <div className="flex flex-col sm:flex-row gap-2">
-              <Button onClick={() => setIsCreateOpen(true)} data-testid="button-new-request">
-                <ClipboardList className="h-4 w-4 mr-2" />
-                Log a Maintenance Request
-              </Button>
-              <Button variant="outline" onClick={() => navigate("/tenant/maintenance")} data-testid="button-ai-help">
-                <MessageSquare className="h-4 w-4 mr-2" />
-                Report with IVY
-              </Button>
-            </div>
-          </CardContent>
-        </Card>
-      ) : !communicationsEnabled ? (
-        <div className="space-y-4">
-          {requests.map((request) => (
-            <Card key={request.id} className="surface-glass surface-glass-hover" data-testid={`request-${request.id}`}>
-              <CardHeader>
-                <div className="flex flex-col sm:flex-row sm:items-start justify-between gap-3">
-                  <div className={cn("flex-1 min-w-0", textBreak)}>
-                    <CardTitle className="text-lg">{request.title}</CardTitle>
-                    {request.description && (
-                      <p className="text-sm text-muted-foreground mt-2">
-                        {request.description}
-                      </p>
-                    )}
-                  </div>
-                  <div className="flex flex-wrap gap-2 shrink-0">
-                    <StatusBadge
-                      tone={maintenanceRequestStatusTone(request.status)}
-                      appearance="soft"
-                      className="capitalize"
-                    >
-                      {formatMaintenanceStatus(request.status)}
-                    </StatusBadge>
-                    <StatusBadge
-                      tone={priorityTone(request.priority)}
-                      appearance="soft"
-                      className="capitalize"
-                    >
-                      {request.priority}
-                    </StatusBadge>
-                  </div>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-4 min-w-0">
-                {request.photoUrls && request.photoUrls.length > 0 && (
-                  <div className="flex gap-2 overflow-x-auto max-w-full">
-                    {request.photoUrls.map((url: string, index: number) => (
-                      <PreviewableImage
-                        key={index}
-                        src={url}
-                        alt={`Maintenance photo ${index + 1}`}
-                        title={request.title || "Maintenance request"}
-                        caption={`Photo ${index + 1}`}
-                        gallery={request.photoUrls.map((src: string, photoIndex: number) => ({
-                          src,
-                          alt: `Maintenance photo ${photoIndex + 1}`,
-                          title: request.title || "Maintenance request",
-                          caption: `Photo ${photoIndex + 1}`,
-                        }))}
-                        index={index}
-                        className="h-24 w-24 object-cover rounded-lg shrink-0"
-                      />
-                    ))}
-                  </div>
-                )}
-                {request.aiSuggestedFixes && (
-                  <div className={cn("p-3 bg-muted rounded-lg", textBreak)}>
-                    <div className="text-sm font-semibold mb-1">AI Suggested Fixes:</div>
-                    <div className="text-sm text-muted-foreground whitespace-pre-wrap">
-                      {request.aiSuggestedFixes}
-                    </div>
-                  </div>
-                )}
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-muted-foreground">
-                  <span>
-                    Submitted: {format(new Date(request.createdAt), "MMM dd, yyyy HH:mm")}
-                  </span>
-                  <div className="flex items-center gap-2">
-                    {request.assignedTo && (
-                      <span>Assigned to maintenance team</span>
-                    )}
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="h-8"
-                      disabled={openingDiscussionId === request.id}
-                      onClick={() => openMaintenanceDiscussion(request.id)}
-                      data-testid={`button-discussion-${request.id}`}
-                    >
-                      {openingDiscussionId === request.id ? (
-                        <Loader2 className="h-3.5 w-3.5 mr-1.5 animate-spin" />
-                      ) : (
-                        <MessageSquare className="h-3.5 w-3.5 mr-1.5" />
-                      )}
-                      Discussion
-                      {(discussionUnreadByRequestId.get(request.id) || 0) > 0 && (
-                        <Badge className="ml-1.5 h-4 min-w-4 rounded-full px-1 text-[10px]">
-                          {discussionUnreadByRequestId.get(request.id)}
-                        </Badge>
-                      )}
-                    </Button>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      ) : null}
-
-      <TenantLogRequestDialog
-        open={isCreateOpen}
-        onOpenChange={handleDialogChange}
+        }
       />
-    </div>
+
+      <TenantBand
+        icon={<List className="h-5 w-5" />}
+        title="Your requests"
+        subtitle="Everything you've sent to your property manager"
+        tone="navy"
+      >
+        {communicationsEnabled ? (
+          <TenantFilterTiles
+            value={filter}
+            onChange={setFilter}
+            tiles={[
+              { id: "all", label: "All", sub: `${caseItems.filter((c) => !CLOSED.has(String(c.publicStatus || "").toLowerCase())).length} open`, count: caseItems.length, icon: <Inbox className="h-4 w-4" />, tone: "teal" },
+              { id: "repair", label: "Repair / maintenance", sub: `${caseItems.filter((c) => caseCategory(c) === "repair" && !CLOSED.has(String(c.publicStatus || "").toLowerCase())).length} open`, count: caseItems.filter((c) => caseCategory(c) === "repair").length, icon: <Wrench className="h-4 w-4" />, tone: "navy" },
+              { id: "rent", label: "Rent & payments", sub: `${caseItems.filter((c) => caseCategory(c) === "rent" && !CLOSED.has(String(c.publicStatus || "").toLowerCase())).length} open`, count: caseItems.filter((c) => caseCategory(c) === "rent").length, icon: <PoundSterling className="h-4 w-4" />, tone: "pink" },
+              { id: "tenancy", label: "Tenancy", sub: `${caseItems.filter((c) => caseCategory(c) === "tenancy" && !CLOSED.has(String(c.publicStatus || "").toLowerCase())).length} open`, count: caseItems.filter((c) => caseCategory(c) === "tenancy").length, icon: <FileText className="h-4 w-4" />, tone: "amber" },
+              { id: "general", label: "General", sub: `${caseItems.filter((c) => caseCategory(c) === "general" && !CLOSED.has(String(c.publicStatus || "").toLowerCase())).length} open`, count: caseItems.filter((c) => caseCategory(c) === "general").length, icon: <MessageSquare className="h-4 w-4" />, tone: "slate" },
+            ]}
+          />
+        ) : null}
+
+        <div className="tp-card">
+          {communicationsEnabled ? (
+            <>
+              <div className="tp-card-head">
+                <div className="tp-card-icon tone-navy">
+                  <Inbox className="h-4 w-4" />
+                </div>
+                <div className="min-w-0 flex-1">
+                  <p className="tp-card-title">
+                    {filter === "repair"
+                      ? "Repair / maintenance"
+                      : filter === "rent"
+                        ? "Rent & payments"
+                        : filter === "tenancy"
+                          ? "Tenancy"
+                          : filter === "general"
+                            ? "General"
+                            : "All requests"}
+                  </p>
+                  <p className="tp-subtitle">Open first, then most recent</p>
+                </div>
+                <span className="tp-pill tp-pill-navy">
+                  {filteredCases.length} request{filteredCases.length === 1 ? "" : "s"}
+                </span>
+              </div>
+              {filteredCases.length === 0 ? (
+              <TenantEmpty
+                icon={<Inbox className="h-5 w-5" />}
+                title="No requests yet"
+                description="When you send a request, you can track it here."
+                action={
+                  <Button onClick={openCreate}>
+                    <Plus className="h-4 w-4" />
+                    New Request
+                  </Button>
+                }
+              >
+                <TenantFlow
+                  steps={[
+                    { title: "Send a request", detail: "Repair, rent, tenancy or general" },
+                    { title: "Manager replies", detail: "You’ll get a notification" },
+                    { title: "Track progress", detail: "See every update here" },
+                    { title: "Resolved", detail: "Closed once it’s sorted" },
+                  ]}
+                />
+              </TenantEmpty>
+            ) : (
+              <div className="tp-table tp-req-table">
+                <div className="tp-req-row is-head">
+                  <span>Request</span>
+                  <span className="ccat">Category</span>
+                  <span className="cupd">Updated</span>
+                  <span className="cstat">Status</span>
+                  <span />
+                </div>
+                {filteredCases.map((c) => {
+                  const category = caseCategory(c);
+                  const tone =
+                    category === "repair"
+                      ? { bg: "#DCE5F0", fg: "#013765", label: "Repair / maintenance", Icon: Wrench }
+                      : category === "rent"
+                        ? { bg: "#FCDDDF", fg: "#B91C22", label: "Rent & payments", Icon: PoundSterling }
+                        : category === "tenancy"
+                          ? { bg: "#E5E2FC", fg: "#433AA8", label: "Tenancy", Icon: FileText }
+                          : { bg: "#E3E8EF", fg: "#3E5372", label: "General", Icon: MessageSquare };
+                  const Icon = tone.Icon;
+                  const updated = c.updatedAt || c.lastMessageAt || c.createdAt;
+                  return (
+                    <button
+                      key={c.id}
+                      type="button"
+                      className="tp-req-row"
+                      onClick={() => navigate(`/tenant/requests/${c.id}`)}
+                      data-testid={`case-${c.id}`}
+                    >
+                      <div className="tp-charge">
+                        <div className="tp-charge-icon" style={{ background: tone.bg, color: tone.fg }}>
+                          <Icon className="h-4 w-4" />
+                        </div>
+                        <div className="min-w-0">
+                          <p className="truncate text-sm font-semibold">{c.subject}</p>
+                          <p className="tp-subtitle">{c.reference}</p>
+                        </div>
+                      </div>
+                      <span className="ccat text-sm" style={{ color: "#4B5D75" }}>
+                        {tone.label}
+                      </span>
+                      <span className="cupd text-sm" style={{ color: "#4B5D75" }}>
+                        {updated ? format(new Date(updated), "d MMM yyyy") : "—"}
+                      </span>
+                      <div className="cstat">
+                        <StatusBadge tone={publicCaseStatusTone(c.publicStatus)} appearance="soft">
+                          {c.publicStatus}
+                        </StatusBadge>
+                      </div>
+                      <ChevronRight className="h-4 w-4" style={{ color: "#4B5D75" }} />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+            </>
+          ) : filteredRequests.length === 0 ? (
+            <TenantEmpty
+              icon={<ClipboardList className="h-5 w-5" />}
+              title="No Requests Yet"
+              description="You haven't submitted any maintenance requests yet."
+              action={
+                <Button onClick={() => setIsCreateOpen(true)} data-testid="button-new-request">
+                  <ClipboardList className="h-4 w-4" />
+                  Log a Maintenance Request
+                </Button>
+              }
+            />
+          ) : (
+            <div className="space-y-3">
+              {filteredRequests.map((request) => (
+                <div key={request.id} className="rounded-lg border p-4" data-testid={`request-${request.id}`}>
+                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+                    <div className={cn("min-w-0 flex-1", textBreak)}>
+                      <p className="text-base font-semibold">{request.title}</p>
+                      {request.description ? (
+                        <p className="mt-2 text-sm text-muted-foreground">{request.description}</p>
+                      ) : null}
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      <StatusBadge tone={maintenanceRequestStatusTone(request.status)} appearance="soft" className="capitalize">
+                        {formatMaintenanceStatus(request.status)}
+                      </StatusBadge>
+                      <StatusBadge tone={priorityTone(request.priority)} appearance="soft" className="capitalize">
+                        {request.priority}
+                      </StatusBadge>
+                    </div>
+                  </div>
+                  {request.photoUrls && request.photoUrls.length > 0 ? (
+                    <div className="mt-3 flex max-w-full gap-2 overflow-x-auto">
+                      {request.photoUrls.map((url: string, index: number) => (
+                        <PreviewableImage
+                          key={index}
+                          src={url}
+                          alt={`Maintenance photo ${index + 1}`}
+                          title={request.title || "Maintenance request"}
+                          caption={`Photo ${index + 1}`}
+                          gallery={request.photoUrls.map((src: string, photoIndex: number) => ({
+                            src,
+                            alt: `Maintenance photo ${photoIndex + 1}`,
+                            title: request.title || "Maintenance request",
+                            caption: `Photo ${photoIndex + 1}`,
+                          }))}
+                          index={index}
+                          className="h-24 w-24 shrink-0 rounded-lg object-cover"
+                        />
+                      ))}
+                    </div>
+                  ) : null}
+                  {request.aiSuggestedFixes ? (
+                    <div className={cn("mt-3 rounded-lg bg-muted p-3", textBreak)}>
+                      <div className="text-sm font-semibold">AI Suggested Fixes:</div>
+                      <div className="whitespace-pre-wrap text-sm text-muted-foreground">
+                        {request.aiSuggestedFixes}
+                      </div>
+                    </div>
+                  ) : null}
+                  <div className="mt-3 flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
+                    <span>Submitted: {format(new Date(request.createdAt), "MMM dd, yyyy HH:mm")}</span>
+                    <div className="flex items-center gap-2">
+                      {request.assignedTo ? <span>Assigned to maintenance team</span> : null}
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="h-8"
+                        disabled={openingDiscussionId === request.id}
+                        onClick={() => openMaintenanceDiscussion(request.id)}
+                        data-testid={`button-discussion-${request.id}`}
+                      >
+                        {openingDiscussionId === request.id ? (
+                          <Loader2 className="h-3.5 w-3.5" />
+                        ) : (
+                          <MessageSquare className="h-3.5 w-3.5" />
+                        )}
+                        Discussion
+                        {(discussionUnreadByRequestId.get(request.id) || 0) > 0 ? (
+                          <Badge className="ml-1.5 h-4 min-w-4 rounded-full px-1 text-[10px]">
+                            {discussionUnreadByRequestId.get(request.id)}
+                          </Badge>
+                        ) : null}
+                      </Button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      </TenantBand>
+
+      <TenantLogRequestDialog open={isCreateOpen} onOpenChange={handleDialogChange} />
+    </TenantPage>
   );
 }

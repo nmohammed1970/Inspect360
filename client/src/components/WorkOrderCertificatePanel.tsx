@@ -31,6 +31,7 @@ type Props = {
   workOrderId: string;
   propertyId?: string | null;
   blockId?: string | null;
+  className?: string;
 };
 
 function statusLabel(status: string): string {
@@ -85,7 +86,7 @@ async function finalizeUpload(uploadURL: string): Promise<string> {
   return (data.objectPath as string) || objectPath;
 }
 
-export function WorkOrderCertificatePanel({ workOrderId, propertyId, blockId }: Props) {
+export function WorkOrderCertificatePanel({ workOrderId, propertyId, blockId, className }: Props) {
   const { toast } = useToast();
   const [activeId, setActiveId] = useState<string | null>(null);
   const [manualType, setManualType] = useState("");
@@ -182,11 +183,11 @@ export function WorkOrderCertificatePanel({ workOrderId, propertyId, blockId }: 
       active.extractionStatus === "failed");
 
   return (
-    <div className="space-y-3 border-t pt-4">
-      <Label className="flex items-center gap-2">
+    <div className={className ?? "space-y-3 border-t pt-4"}>
+      <h2 className="flex items-center gap-2 text-sm font-medium">
         <FileText className="h-4 w-4" />
         Certificate / Compliance Document
-      </Label>
+      </h2>
       <p className="text-xs text-muted-foreground">
         Upload a certificate related to this work order. We will try to read the type and expiry date, then you confirm
         before it is added to Compliance.
@@ -280,9 +281,9 @@ export function WorkOrderCertificatePanel({ workOrderId, propertyId, blockId }: 
                 <p className="text-xs text-muted-foreground">Certificate analysed — confirm details to add to Compliance.</p>
               )}
               <div className="space-y-2">
-                <Label required>Certificate Type</Label>
+                <Label htmlFor="wo-certificate-type" required>Certificate Type</Label>
                 <Select value={manualType} onValueChange={setManualType}>
-                  <SelectTrigger>
+                  <SelectTrigger id="wo-certificate-type">
                     <SelectValue placeholder="Select type" />
                   </SelectTrigger>
                   <SelectContent>
@@ -298,8 +299,9 @@ export function WorkOrderCertificatePanel({ workOrderId, propertyId, blockId }: 
                 </Select>
               </div>
               <div className="space-y-2">
-                <Label required>Expiry Date</Label>
+                <Label htmlFor="wo-certificate-expiry" required>Expiry Date</Label>
                 <LocaleDateInput
+                  id="wo-certificate-expiry"
                   value={manualExpiry || null}
                   onChange={(ymd) => setManualExpiry(ymd || "")}
                   disablePast

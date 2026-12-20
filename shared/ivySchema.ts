@@ -331,6 +331,7 @@ export const ivyConversations = pgTable(
     // ask | instruct | monitor | act
     mode: varchar("mode", { length: 32 }).notNull().default("ask"),
     title: varchar("title", { length: 255 }),
+    maintenanceIntakeJson: jsonb("maintenance_intake_json").$type<Record<string, unknown> | null>(),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },

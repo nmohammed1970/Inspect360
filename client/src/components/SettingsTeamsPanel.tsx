@@ -15,7 +15,16 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, Edit2, Trash2, Users, Mail, X, Clock } from "lucide-react";
 import { TeamMemberAvailabilityDialog } from "@/components/TeamMemberAvailabilityDialog";
+import {
+  MaintenanceTeamMemberSheets,
+  type SelectedMaintenanceMember,
+} from "@/components/MaintenanceTeamMemberSheets";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import {
+  maintenanceMemberDisplayName,
+  resolveMaintenanceMemberUserId,
+} from "@/lib/maintenanceTeamMember";
+import { cn } from "@/lib/utils";
 import { z } from "zod";
 import type { InspectionCategory } from "@shared/schema";
 
@@ -62,6 +71,7 @@ interface TeamMember {
     lastName: string;
     email: string;
     type: string;
+    linkedUserId?: string | null;
   } | null;
 }
 
@@ -97,6 +107,7 @@ export default function SettingsTeamsPanel() {
     memberId: string;
     memberName: string;
   } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<SelectedMaintenanceMember>(null);
 
   const { data: teamAvailability = [] } = useQuery<
     Array<{
@@ -131,6 +142,15 @@ export default function SettingsTeamsPanel() {
   const { data: contacts = [] } = useQuery<Contact[]>({
     queryKey: ['/api/contacts'],
   });
+
+  const openMemberDetail = (member: TeamMember) => {
+    const userId = resolveMaintenanceMemberUserId(member, staffUsers);
+    setSelectedMember({
+      userId,
+      contactId: member.contactId,
+      email: member.user?.email || member.contact?.email || null,
+    });
+  };
 
   // Fetch inspection categories
   const { data: inspectionCategories = [] } = useQuery<InspectionCategory[]>({
@@ -347,24 +367,33 @@ export default function SettingsTeamsPanel() {
                     </div>
                     <div className="mt-3 space-y-1">
                       {(teamAvailability.find((row) => row.team.id === team.id)?.members || []).map((row) => {
-                        const person = row.member.user || row.member.contact;
-                        const name = person
-                          ? `${person.firstName || ""} ${person.lastName || ""}`.trim() || person.email
-                          : "Team member";
+                        const name = maintenanceMemberDisplayName(row.member);
+                        const isSelected =
+                          selectedMember?.userId === resolveMaintenanceMemberUserId(row.member, staffUsers) ||
+                          (!!row.member.contactId && selectedMember?.contactId === row.member.contactId);
                         return (
-                          <div key={row.member.id} className="flex items-center justify-between text-sm">
+                          <div
+                            key={row.member.id}
+                            className={cn(
+                              "flex items-center justify-between text-sm rounded-md px-2 py-1.5 cursor-pointer transition-colors hover:bg-muted/70",
+                              isSelected && "bg-muted",
+                            )}
+                            data-testid={`row-maintenance-member-${row.member.id}`}
+                            onClick={() => openMemberDetail(row.member)}
+                          >
                             <span>{name}</span>
                             <Button
                               type="button"
                               variant="ghost"
                               size="sm"
-                              onClick={() =>
+                              onClick={(event) => {
+                                event.stopPropagation();
                                 setAvailabilityTarget({
                                   teamId: team.id,
                                   memberId: row.member.id,
                                   memberName: name,
-                                })
-                              }
+                                });
+                              }}
                             >
                               <Clock className="h-3.5 w-3.5 mr-1" />
                               Availability
@@ -408,6 +437,11 @@ export default function SettingsTeamsPanel() {
           memberName={availabilityTarget.memberName}
         />
       )}
+
+      <MaintenanceTeamMemberSheets
+        selectedMember={selectedMember}
+        onSelectedMemberChange={setSelectedMember}
+      />
 
       {/* Create Team Dialog */}
       <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>

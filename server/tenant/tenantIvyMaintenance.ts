@@ -82,9 +82,10 @@ export function seedIntakeFromIssue(issue: string, categories: string[]): Intake
   const draft = emptyIntakeDraft();
   return {
     ...draft,
-    title: text.slice(0, 120),
+    title: text.slice(0, 200),
     description: text,
-    category: inferCategory(text, categories) || (categories.length ? undefined : "general"),
+    category: inferCategory(text, categories),
+    categoryAsked: !categories.length,
     pendingField: null,
   };
 }
@@ -93,8 +94,11 @@ export function startIntakeReply(draft: IntakeDraft, categories: string[]) {
   const advanced = advanceIntakeDraft({
     draft: {
       ...draft,
-      photosAsked: false,
+      photosAsked: draft.photosAsked === true || draft.photoUrls.length > 0,
       commentsAsked: false,
+      priorityAsked: false,
+      categoryAsked: Boolean(draft.category?.trim()) || !categories.length,
+      descriptionAsked: Boolean(draft.description?.trim()),
       summaryShown: false,
     },
     message: "",

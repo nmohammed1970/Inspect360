@@ -10,6 +10,9 @@ export type IntakeDraft = {
   accessNotes?: string;
   photosAsked: boolean;
   commentsAsked: boolean;
+  priorityAsked: boolean;
+  categoryAsked: boolean;
+  descriptionAsked: boolean;
   summaryShown: boolean;
   safetyEscalated: boolean;
   safetyMatches: string[];
@@ -25,13 +28,17 @@ export type IntakeAdvanceResult = {
 
 const SKIP_RE = /^(skip|no|none|n\/a|na|not now)$/i;
 const CONFIRM_RE = /^(confirm|yes|submit|ok|okay)$/i;
-const PRIORITIES = ["low", "medium", "high", "urgent"];
+const PRIORITIES = ["low", "medium", "high"];
+const OPTIONAL_SKIP = "If you don't want to add anything here, just skip it.";
 
 export function emptyIntakeDraft(): IntakeDraft {
   return {
     photoUrls: [],
     photosAsked: false,
     commentsAsked: false,
+    priorityAsked: false,
+    categoryAsked: false,
+    descriptionAsked: false,
     summaryShown: false,
     safetyEscalated: false,
     safetyMatches: [],
@@ -44,20 +51,30 @@ export function parseIntakeDraft(raw: unknown): IntakeDraft {
   const base = emptyIntakeDraft();
   if (!raw || typeof raw !== "object") return base;
   const value = raw as Record<string, unknown>;
+  const photosAsked = value.photosAsked === true;
+  const commentsAsked = value.commentsAsked === true;
+  const summaryShown = value.summaryShown === true;
+  const legacyReady = commentsAsked && photosAsked;
+  const title = typeof value.title === "string" ? value.title : undefined;
+  const description = typeof value.description === "string" ? value.description : undefined;
+  const category = typeof value.category === "string" ? value.category : undefined;
   return {
     ...base,
-    title: typeof value.title === "string" ? value.title : undefined,
-    description: typeof value.description === "string" ? value.description : undefined,
-    category: typeof value.category === "string" ? value.category : undefined,
+    title,
+    description,
+    category,
     priority: typeof value.priority === "string" ? value.priority : "medium",
     photoUrls: Array.isArray(value.photoUrls)
       ? value.photoUrls.filter((u): u is string => typeof u === "string" && u.length > 0)
       : [],
     extraComments: typeof value.extraComments === "string" ? value.extraComments : undefined,
     accessNotes: typeof value.accessNotes === "string" ? value.accessNotes : undefined,
-    photosAsked: value.photosAsked === true,
-    commentsAsked: value.commentsAsked === true,
-    summaryShown: value.summaryShown === true,
+    photosAsked,
+    commentsAsked,
+    priorityAsked: value.priorityAsked === true || legacyReady || summaryShown,
+    categoryAsked: value.categoryAsked === true || Boolean(category?.trim()) || legacyReady || summaryShown,
+    descriptionAsked: value.descriptionAsked === true || Boolean(description?.trim()) || legacyReady || summaryShown,
+    summaryShown,
     safetyEscalated: value.safetyEscalated === true,
     safetyMatches: Array.isArray(value.safetyMatches)
       ? value.safetyMatches.filter((s): s is string => typeof s === "string")
@@ -69,13 +86,14 @@ export function parseIntakeDraft(raw: unknown): IntakeDraft {
 export function requiredFieldsMissing(draft: IntakeDraft, categories: string[]): string[] {
   const missing: string[] = [];
   if (!draft.title?.trim()) missing.push("title");
-  if (!draft.description?.trim()) missing.push("description");
-  if (categories.length && !draft.category?.trim()) missing.push("category");
+  if (categories.length && !draft.categoryAsked && !draft.category?.trim()) missing.push("category");
+  if (!draft.priorityAsked) missing.push("priority");
+  if (!draft.descriptionAsked && !draft.description?.trim()) missing.push("description");
   return missing;
 }
 
 export function isReadyToConfirm(draft: IntakeDraft, categories: string[]): boolean {
-  return requiredFieldsMissing(draft, categories).length === 0 && draft.photosAsked && draft.commentsAsked;
+  return requiredFieldsMissing(draft, categories).length === 0 && draft.photosAsked;
 }
 
 function matchCategory(text: string, categories: string[]): string | null {
@@ -84,6 +102,11 @@ function matchCategory(text: string, categories: string[]): string | null {
   if (exact) return exact;
   const partial = categories.find((c) => lower.includes(c.toLowerCase()) || c.toLowerCase().includes(lower));
   return partial || null;
+}
+
+function matchPriority(text: string): string | null {
+  const lower = text.trim().toLowerCase();
+  return PRIORITIES.find((priority) => new RegExp(`\\b${priority}\\b`, "i").test(lower)) || null;
 }
 
 function applyCorrection(draft: IntakeDraft, text: string, categories: string[]): IntakeDraft | null {
@@ -95,64 +118,97 @@ function applyCorrection(draft: IntakeDraft, text: string, categories: string[])
   }
   if (lower.startsWith("change description") || lower.startsWith("description:")) {
     next.description = text.replace(/^(change description( to)?|description:)\s*/i, "").trim() || next.description;
+    next.descriptionAsked = true;
     return next;
   }
   if (lower.startsWith("change category") || lower.startsWith("category:")) {
     const raw = text.replace(/^(change category( to)?|category:)\s*/i, "").trim();
     const matched = matchCategory(raw, categories);
-    if (matched) next.category = matched;
+    if (matched) {
+      next.category = matched;
+      next.categoryAsked = true;
+    }
     return next;
   }
   if (lower.startsWith("change priority") || lower.startsWith("priority:")) {
-    const raw = text.replace(/^(change priority( to)?|priority:)\s*/i, "").trim().toLowerCase();
-    if (PRIORITIES.includes(raw)) next.priority = raw;
+    const raw = text.replace(/^(change priority( to)?|priority:)\s*/i, "").trim();
+    const matched = matchPriority(raw);
+    if (matched) {
+      next.priority = matched;
+      next.priorityAsked = true;
+    }
     return next;
   }
   return null;
 }
 
-function summaryText(draft: IntakeDraft): string {
+function summaryText(draft: IntakeDraft, categories: string[] = []): string {
   const lines = [
     "Please check this summary before we submit:",
     `Issue: ${draft.title}`,
-    `Description: ${draft.description}`,
-    draft.category ? `Category: ${draft.category}` : null,
+    categories.length ? (draft.category ? `Category: ${draft.category}` : "Category: skipped") : null,
     `Priority: ${draft.priority || "medium"}`,
+    `Description: ${draft.description || "skipped"}`,
     draft.photoUrls.length ? `Photos: ${draft.photoUrls.length} attached` : "Photos: skipped",
-    draft.extraComments ? `Comments: ${draft.extraComments}` : "Comments: none",
+    draft.extraComments ? `Comments: ${draft.extraComments}` : null,
+    draft.accessNotes ? `Access notes: ${draft.accessNotes}` : null,
     "Press Confirm to submit, or tell me what to change (for example: change category to Plumbing).",
   ];
   return lines.filter(Boolean).join("\n");
 }
 
+function nextPendingField(draft: IntakeDraft, categories: string[]): string {
+  if (!draft.title?.trim()) return "title";
+  if (categories.length && !draft.categoryAsked && !draft.category?.trim()) return "category";
+  if (!draft.priorityAsked) return "priority";
+  if (!draft.descriptionAsked && !draft.description?.trim()) return "description";
+  if (!draft.photosAsked) return "photos";
+  return "confirm";
+}
+
 function nextQuestion(draft: IntakeDraft, categories: string[]): { draft: IntakeDraft; reply: string } {
   const next = { ...draft };
-  if (!next.title?.trim()) {
-    next.pendingField = "title";
+  const field = nextPendingField(next, categories);
+  next.pendingField = field;
+  if (field === "title") {
     return { draft: next, reply: "What is the issue? A short title is enough. This is required." };
   }
-  if (!next.description?.trim()) {
-    next.pendingField = "description";
-    return { draft: next, reply: "Please describe what is happening. This is required." };
-  }
-  if (categories.length && !next.category?.trim()) {
-    next.pendingField = "category";
+  if (field === "category") {
     return {
       draft: next,
-      reply: `Which category fits best? ${categories.join(", ")}. This is required.`,
+      reply: `Which category fits best? ${categories.join(", ")}. ${OPTIONAL_SKIP}`,
     };
   }
-  if (!next.photosAsked) {
-    next.pendingField = "photos";
-    return { draft: next, reply: "You can attach a photo, or type skip. Photos are optional." };
+  if (field === "priority") {
+    return {
+      draft: next,
+      reply: `What priority should this request have? Reply low, medium, or high. The default is medium. ${OPTIONAL_SKIP}`,
+    };
   }
-  if (!next.commentsAsked) {
-    next.pendingField = "comments";
-    return { draft: next, reply: "Any extra comments or access notes? Or type skip. This is optional." };
+  if (field === "description") {
+    return { draft: next, reply: `Please describe what is happening. ${OPTIONAL_SKIP}` };
   }
-  next.pendingField = "confirm";
+  if (field === "photos") {
+    return {
+      draft: next,
+      reply: `You can attach a photo. ${OPTIONAL_SKIP}`,
+    };
+  }
   next.summaryShown = true;
-  return { draft: next, reply: summaryText(next) };
+  return { draft: next, reply: summaryText(next, categories) };
+}
+
+function cloneDraft(draft: IntakeDraft): IntakeDraft {
+  return {
+    ...draft,
+    photoUrls: [...draft.photoUrls],
+    safetyMatches: [...draft.safetyMatches],
+    priorityAsked: draft.priorityAsked === true,
+    commentsAsked: draft.commentsAsked === true,
+    categoryAsked: draft.categoryAsked === true || Boolean(draft.category?.trim()),
+    descriptionAsked: draft.descriptionAsked === true || Boolean(draft.description?.trim()),
+    photosAsked: draft.photosAsked === true,
+  };
 }
 
 export function advanceIntakeDraft(input: {
@@ -162,11 +218,7 @@ export function advanceIntakeDraft(input: {
   categories: string[];
 }): IntakeAdvanceResult {
   const categories = input.categories;
-  let draft: IntakeDraft = {
-    ...input.draft,
-    photoUrls: [...input.draft.photoUrls],
-    safetyMatches: [...input.draft.safetyMatches],
-  };
+  let draft = cloneDraft(input.draft);
   const text = (input.message || "").trim();
   const safety = detectSafetyKeywords(`${draft.title || ""} ${draft.description || ""} ${text}`);
   if (safety.length) {
@@ -182,7 +234,7 @@ export function advanceIntakeDraft(input: {
   if (text) {
     const corrected = applyCorrection(draft, text, categories);
     if (corrected) {
-      draft = { ...corrected, summaryShown: false };
+      draft = cloneDraft({ ...corrected, summaryShown: false });
     } else if (CONFIRM_RE.test(text) && isReadyToConfirm(draft, categories)) {
       draft.summaryShown = true;
       draft.pendingField = "confirm";
@@ -191,47 +243,82 @@ export function advanceIntakeDraft(input: {
         : "";
       return {
         draft,
-        reply: `${summaryText(draft)}${safetyNote}\nNothing is submitted until you press Confirm.`,
+        reply: `${summaryText(draft, categories)}${safetyNote}\nNothing is submitted until you press Confirm.`,
         readyToConfirm: true,
         safetyEscalated: draft.safetyEscalated,
       };
     } else {
-      const field = draft.pendingField || requiredFieldsMissing(draft, categories)[0] || (!draft.photosAsked ? "photos" : !draft.commentsAsked ? "comments" : "confirm");
-      if (field === "title" && !draft.title) {
-        draft.title = text.slice(0, 120);
-        if (!draft.description) draft.description = text;
-      } else if (field === "description") {
-        draft.description = text;
-      } else if (field === "category") {
-        const matched = matchCategory(text, categories);
-        if (!matched) {
+      const field = draft.pendingField && draft.pendingField !== "comments"
+        ? draft.pendingField
+        : nextPendingField(draft, categories);
+      if (field === "title") {
+        if (SKIP_RE.test(text) || !text) {
           return {
-            draft: { ...draft, pendingField: "category" },
-            reply: `Please pick one of: ${categories.join(", ")}.`,
+            draft: { ...draft, pendingField: "title" },
+            reply: "What is the issue? A short title is enough. This is required.",
             readyToConfirm: false,
             safetyEscalated: draft.safetyEscalated,
           };
         }
-        draft.category = matched;
-      } else if (field === "photos") {
-        draft.photosAsked = true;
-        if (!SKIP_RE.test(text) && !input.imageUrl) {
-          draft.extraComments = draft.extraComments || text;
+        draft.title = text.slice(0, 200);
+      } else if (field === "description") {
+        draft.descriptionAsked = true;
+        if (!SKIP_RE.test(text)) draft.description = text;
+        else if (!draft.description?.trim() && draft.title?.trim()) draft.description = draft.title;
+      } else if (field === "category") {
+        if (SKIP_RE.test(text)) {
+          draft.categoryAsked = true;
+        } else {
+          const matched = matchCategory(text, categories);
+          if (!matched) {
+            return {
+              draft: { ...draft, pendingField: "category" },
+              reply: `Please pick one of: ${categories.join(", ")}. ${OPTIONAL_SKIP}`,
+              readyToConfirm: false,
+              safetyEscalated: draft.safetyEscalated,
+            };
+          }
+          draft.category = matched;
+          draft.categoryAsked = true;
         }
-      } else if (field === "comments") {
-        draft.commentsAsked = true;
-        if (!SKIP_RE.test(text)) draft.extraComments = text;
+      } else if (field === "priority") {
+        if (SKIP_RE.test(text)) {
+          draft.priority = draft.priority || "medium";
+          draft.priorityAsked = true;
+        } else {
+          const matched = matchPriority(text);
+          if (!matched) {
+            return {
+              draft: { ...draft, pendingField: "priority" },
+              reply: `Please reply with low, medium, or high. ${OPTIONAL_SKIP}`,
+              readyToConfirm: false,
+              safetyEscalated: draft.safetyEscalated,
+            };
+          }
+          draft.priority = matched;
+          draft.priorityAsked = true;
+        }
+      } else if (field === "photos") {
+        if (input.imageUrl || SKIP_RE.test(text)) {
+          draft.photosAsked = true;
+        } else {
+          return {
+            draft: { ...draft, pendingField: "photos" },
+            reply: `Please attach a photo. ${OPTIONAL_SKIP}`,
+            readyToConfirm: false,
+            safetyEscalated: draft.safetyEscalated,
+          };
+        }
       } else if (field === "confirm") {
         draft.summaryShown = true;
       } else if (!draft.title) {
-        draft.title = text.slice(0, 120);
-        draft.description = draft.description || text;
+        draft.title = text.slice(0, 200);
       }
     }
   }
 
-  if (!categories.length && !draft.category) {
-    draft.category = "general";
+  if (!categories.length) {
+    draft.categoryAsked = true;
   }
 
   const prompted = nextQuestion(draft, categories);

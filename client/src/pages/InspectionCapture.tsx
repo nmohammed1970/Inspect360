@@ -31,6 +31,7 @@ import { useAuth } from "@/hooks/useAuth";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
 import { pagePad } from "@/lib/responsive";
+import { TenantLoading, TenantPageHeader } from "@/components/tenant/tenantUi";
 import type { Inspection } from "@shared/schema";
 import { FieldWidget } from "@/components/FieldWidget";
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from "@/components/ui/collapsible";
@@ -2460,7 +2461,9 @@ export default function InspectionCapture() {
   };
 
   if (isLoading) {
-    return (
+    return isTenantPerformer ? (
+      <TenantLoading variant="form" />
+    ) : (
       <div className="container mx-auto px-4 py-8 space-y-6">
         <Skeleton className="h-12 w-full" />
         <Skeleton className="h-[500px] w-full" />
@@ -2507,9 +2510,19 @@ export default function InspectionCapture() {
   }
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-4 sm:space-y-6", pagePad)}>
+    <div className={cn("container mx-auto min-w-0 space-y-4 sm:space-y-6", pagePad, isTenantPerformer && "tp-page")}>
       {/* Header */}
+      {isTenantPerformer ? (
+        <TenantPageHeader
+          title="Inspection Capture"
+          subtitle={`${inspection.propertyId ? "Property" : "Block"} inspection`}
+          testId="text-inspection-title"
+        />
+      ) : null}
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 sm:gap-4 min-w-0">
+        {isTenantPerformer ? (
+          <div className="flex-1" />
+        ) : (
         <div className="min-w-0">
           <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight font-heading mb-1 sm:mb-2 break-words" data-testid="text-inspection-title">
             Inspection Capture
@@ -2518,6 +2531,7 @@ export default function InspectionCapture() {
             {inspection.propertyId ? "Property" : "Block"} Inspection
           </p>
         </div>
+        )}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 md:gap-4 min-w-0">
           {/* Only show connectivity when offline — Online badge was noisy in the header */}
           {!isOnline && (

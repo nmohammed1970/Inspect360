@@ -179,6 +179,7 @@ export type TenantChatMessage = {
   conversationId: string;
   role: 'user' | 'assistant' | 'system' | string;
   content: string;
+  imageUrl?: string | null;
   createdAt: string;
 };
 

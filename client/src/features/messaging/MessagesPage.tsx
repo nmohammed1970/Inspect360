@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation, useParams } from "wouter";
-import { MessageSquare } from "lucide-react";
+import { MessageSquare, MessagesSquare } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { Button } from "@/components/ui/button";
@@ -95,8 +95,27 @@ export default function MessagesPage() {
     [isMaintenanceThread, activeConversationDetail, user?.role],
   );
 
+  const isTenant = user?.role === "tenant";
+
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] min-h-0 w-full overflow-hidden bg-background">
+    <div
+      className={cn(
+        "flex min-h-0 w-full overflow-hidden bg-background",
+        isTenant ? "tp-messages" : "h-[calc(100vh-3.5rem)]",
+      )}
+    >
+      {isTenant ? (
+        <div className="mb-4 tp-phd">
+          <div className="tp-phd-icon" aria-hidden>
+            <MessagesSquare className="h-5 w-5" />
+          </div>
+          <div>
+            <h1 className="tp-title">Messages</h1>
+            <p className="tp-subtitle">Chat with your property manager and maintenance team</p>
+          </div>
+        </div>
+      ) : null}
+      <div className={cn(isTenant && "tp-messages-frame")}>
       <aside
         className={cn(
           "flex w-full flex-col border-r md:w-80 lg:w-96",
@@ -124,6 +143,14 @@ export default function MessagesPage() {
           <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
             <MessageSquare className="h-10 w-10 opacity-40" />
             <p className="text-sm">Select a conversation or start a new one</p>
+            {isTenant ? (
+              <>
+                <p className="text-xs">Your messages with the property team appear here.</p>
+                <Button variant="outline" onClick={() => setNewOpen(true)}>
+                  New message
+                </Button>
+              </>
+            ) : null}
           </div>
         ) : (
           <ChatThread
@@ -144,6 +171,7 @@ export default function MessagesPage() {
           setLocation(`/messages/${conv.id}`);
         }}
       />
+      </div>
     </div>
   );
 }

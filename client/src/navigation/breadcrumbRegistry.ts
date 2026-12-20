@@ -159,7 +159,6 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/tenant/inspections", shell: "tenant" },
   { pattern: "/tenant/inspection-review/:inspectionId", shell: "tenant" },
   { pattern: "/tenant/check-in-review/:inspectionId", shell: "tenant" },
-  { pattern: "/tenant/maintenance", shell: "tenant" },
   { pattern: "/tenant/log-request", shell: "tenant" },
   { pattern: "/tenant/requests/new", shell: "tenant" },
   { pattern: "/tenant/requests/:caseId", shell: "tenant" },
@@ -648,11 +647,16 @@ function buildTenantHierarchy(
   if (parts.length === 0 || (parts.length === 1 && parts[0] === "home")) {
     return [{ label: "Home", current: true }];
   }
+  const tenantSegmentLabels: Record<string, string> = {
+    rent: "My Rent",
+    requests: "My Requests",
+    inspections: "My Inspections",
+  };
   parts.forEach((seg, i) => {
     const href = "/tenant/" + parts.slice(0, i + 1).join("/");
     const isLast = i === parts.length - 1;
     crumbs.push({
-      label: segmentLabel(seg),
+      label: tenantSegmentLabels[seg] || segmentLabel(seg),
       href: isLast ? undefined : href,
       current: isLast,
     });

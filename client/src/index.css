@@ -1,3 +1,5 @@
+@import "./styles/tenant-portal.css";
+
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
@@ -518,6 +520,89 @@
 
   .ivy-de-sidebar {
     transition: width 0.22s ease;
+  }
+
+  .ivy-follow-up {
+    margin-top: 0.5rem;
+    border-radius: 0.5rem;
+    border: 1px solid #b7d0e6;
+    background: #e8f2fa;
+    padding: 0.5rem 0.65rem;
+    font-weight: 600;
+    color: #1B4F80;
+  }
+
+  .ivy-de-sidebar .ivy-intake-confirm {
+    min-height: 2.85rem;
+    width: 100%;
+    border: 0;
+    border-radius: 0.95rem;
+    background: linear-gradient(135deg, #2de0c5 0%, #04c6bd 48%, #009688 100%);
+    color: #fff;
+    font-weight: 700;
+    letter-spacing: 0.01em;
+    box-shadow: 0 10px 22px rgba(0, 150, 136, 0.28);
+  }
+
+  .ivy-de-sidebar .ivy-intake-confirm:hover {
+    filter: brightness(1.05);
+    box-shadow: 0 12px 24px rgba(0, 150, 136, 0.34);
+  }
+
+  .ivy-de-sidebar .ivy-intake-attach {
+    min-height: 2.85rem;
+    width: 100%;
+    border-radius: 0.95rem;
+    border: 1.5px solid #04c6bd;
+    border-color: #04c6bd;
+    background: linear-gradient(180deg, #ffffff 0%, #e7faf8 100%);
+    color: #0b6f6a;
+    font-weight: 700;
+    box-shadow: 0 1px 0 rgba(255, 255, 255, 0.9) inset, 0 4px 12px rgba(4, 198, 189, 0.12);
+  }
+
+  .ivy-de-sidebar .ivy-intake-attach:hover {
+    background: #ddf7f4;
+    border-color: #009688;
+    color: #075e5a;
+  }
+
+  .ivy-de-sidebar .ivy-intake-skip {
+    min-height: 2.85rem;
+    width: 100%;
+    border-radius: 0.95rem;
+    border: 1.5px solid rgba(1, 55, 101, 0.22);
+    background: #ffffff;
+    color: #013765;
+    font-weight: 700;
+    box-shadow: 0 4px 12px rgba(1, 55, 101, 0.08);
+  }
+
+  .ivy-de-sidebar .ivy-intake-skip:hover {
+    background: #eef4f7;
+    border-color: #013765;
+  }
+
+  .dark .ivy-de-sidebar .ivy-intake-confirm {
+    background: linear-gradient(135deg, #3aead0 0%, #12cfc5 48%, #00a89a 100%);
+    color: #042422;
+  }
+
+  .dark .ivy-de-sidebar .ivy-intake-attach {
+    background: linear-gradient(180deg, #0d2a2a 0%, #0a2222 100%);
+    color: #7ee8e1;
+    border-color: #04c6bd;
+  }
+
+  .dark .ivy-de-sidebar .ivy-intake-skip {
+    background: #102433;
+    color: #d7e6f2;
+    border-color: rgba(215, 230, 242, 0.28);
+  }
+
+  .dark .ivy-follow-up {
+    background: color-mix(in srgb, var(--brand-info) 22%, transparent);
+    color: #8ec4ea;
   }
 
   @media (prefers-reduced-motion: reduce) {

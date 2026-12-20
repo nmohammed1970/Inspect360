@@ -2,12 +2,10 @@ import { PreviewableImage } from "@/components/ImagePreview";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState, useEffect, useRef } from "react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Label } from "@/components/ui/label";
-import { Skeleton } from "@/components/ui/skeleton";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import {
@@ -19,7 +17,7 @@ import {
   Wrench,
   ArrowLeft,
   Trash2,
-  Pen,
+  ClipboardCheck,
 } from "lucide-react";
 import { format } from "date-fns";
 import SignatureCanvas from "react-signature-canvas";
@@ -31,7 +29,8 @@ import {
 } from "@shared/signature";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { pagePad, textBreak } from "@/lib/responsive";
+import { textBreak } from "@/lib/responsive";
+import { TenantBand, TenantEmpty, TenantLoading, TenantPage, TenantPageHeader } from "@/components/tenant/tenantUi";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { CompletionChecklistPanel } from "@/components/CompletionChecklistPanel";
 import { COMPLETION_CHECKLIST_INSPECTION_UI_VISIBLE } from "@shared/completionChecklist";
@@ -188,24 +187,17 @@ export default function TenantCheckInReview() {
   };
 
   if (inspectionLoading || entriesLoading) {
-    return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-        <Skeleton className="h-12 w-64" />
-        <Skeleton className="h-96" />
-      </div>
-    );
+    return <TenantLoading variant="list" />;
   }
 
   if (!inspection) {
     return (
-      <div className={cn(pagePad, "min-w-0")}>
-        <Card>
-          <CardHeader>
-            <CardTitle>Inspection Not Found</CardTitle>
-            <CardDescription>The inspection could not be found.</CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
+      <TenantPage>
+        <TenantEmpty
+          title="Inspection not found"
+          description="The inspection could not be found."
+        />
+      </TenantPage>
     );
   }
 
@@ -233,31 +225,30 @@ export default function TenantCheckInReview() {
   const existingSignature = parseSignatureValue(tenantSignatureEntry?.valueJson);
 
   return (
-    <div className={cn(pagePad, "space-y-4 sm:space-y-6 max-w-6xl mx-auto min-w-0")}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-        <div className="min-w-0">
-          <Button
-            variant="ghost"
-            onClick={() => navigate("/dashboard")}
-            className="mb-3 sm:mb-4 min-h-11 -ml-2"
-          >
-            <ArrowLeft className="w-4 h-4 mr-2 shrink-0" />
-            Back to Home
-          </Button>
-          <h1 className={cn("text-2xl sm:text-3xl font-bold", textBreak)}>{typeLabel} Inspection Review</h1>
-          <p className={cn("text-sm sm:text-base text-muted-foreground mt-1", textBreak)}>
-            Review the inspection details, add comments if needed, and provide your signature.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          {isSigned && <Badge className="bg-green-500">Signed</Badge>}
-          {isPending && (
-            <Badge variant="outline" className="border-orange-500 text-orange-600">
-              Signature Required
-            </Badge>
-          )}
-        </div>
-      </div>
+    <TenantPage className="space-y-4 sm:space-y-6">
+      <Button
+        variant="ghost"
+        onClick={() => navigate("/dashboard")}
+        className="min-h-11 -ml-2"
+      >
+        <ArrowLeft className="w-4 h-4 mr-2 shrink-0" />
+        Back to Home
+      </Button>
+      <TenantPageHeader
+        title={`${typeLabel} Inspection Review`}
+        subtitle="Review the inspection details, add comments if needed, and provide your signature."
+        icon={<ClipboardCheck className="h-5 w-5" />}
+        actions={
+          <>
+            {isSigned && <Badge className="bg-green-500">Signed</Badge>}
+            {isPending && (
+              <Badge variant="outline" className="border-orange-500 text-orange-600">
+                Signature Required
+              </Badge>
+            )}
+          </>
+        }
+      />
 
       {id && (
         <div
@@ -269,11 +260,9 @@ export default function TenantCheckInReview() {
         </div>
       )}
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Inspection Details</CardTitle>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <TenantBand title="Inspection details" subtitle="Property and inspector">
+      <div className="tp-card">
+        <div className="space-y-4">
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4 min-w-0">
             {inspection.property && (
               <div className="min-w-0">
@@ -309,17 +298,19 @@ export default function TenantCheckInReview() {
               </div>
             )}
           </div>
-        </CardContent>
-      </Card>
+        </div>
+      </div>
+      </TenantBand>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Inspection Entries</CardTitle>
-          <CardDescription>
-            All fields are read-only.{maintenanceEnabled ? " You can log a maintenance request if something needs attention." : ""}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-6">
+      <TenantBand
+        title="Inspection entries"
+        subtitle={
+          maintenanceEnabled
+            ? "All fields are read-only. You can log a maintenance request if something needs attention."
+            : "All fields are read-only."
+        }
+      >
+      <div className="tp-card space-y-6">
           {sections.map((section) => {
             const sectionEntries = entriesBySection[section.id] || [];
             if (sectionEntries.length === 0) return null;
@@ -428,17 +419,11 @@ export default function TenantCheckInReview() {
               </div>
             );
           })}
-        </CardContent>
-      </Card>
+      </div>
+      </TenantBand>
 
-      <Card>
-        <CardHeader>
-          <CardTitle>Your Comments</CardTitle>
-          <CardDescription>
-            Optional comments about this inspection. You can save them before signing.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <TenantBand title="Your comments" subtitle="Optional comments about this inspection. You can save them before signing.">
+      <div className="tp-card space-y-4">
           <div>
             <Label htmlFor="comments">Comments</Label>
             <Textarea
@@ -460,22 +445,18 @@ export default function TenantCheckInReview() {
               {saveCommentsMutation.isPending ? "Saving..." : "Save Comments"}
             </Button>
           )}
-        </CardContent>
-      </Card>
+      </div>
+      </TenantBand>
 
-      <Card>
-        <CardHeader>
-          <CardTitle className="flex items-center gap-2">
-            <Pen className="w-5 h-5" />
-            Tenant Signature
-          </CardTitle>
-          <CardDescription>
-            {isSigned
-              ? "You have signed this inspection."
-              : "Draw your signature below to complete the review. This remains required until you sign."}
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="space-y-4">
+      <TenantBand
+        title="Tenant signature"
+        subtitle={
+          isSigned
+            ? "You have signed this inspection."
+            : "Draw your signature below to complete the review. This remains required until you sign."
+        }
+      >
+      <div className="tp-card space-y-4">
           {(isSigned || existingSignature?.image) && (
             <div className="space-y-2">
               <div className="flex items-center gap-2 text-green-700">
@@ -554,8 +535,8 @@ export default function TenantCheckInReview() {
               </Button>
             </div>
           )}
-        </CardContent>
-      </Card>
+      </div>
+      </TenantBand>
 
       {maintenanceEnabled && showMaintenanceSheet && selectedFieldForMaintenance && (
         <QuickAddMaintenanceSheet
@@ -568,6 +549,6 @@ export default function TenantCheckInReview() {
           sectionTitle={selectedFieldForMaintenance.sectionTitle}
         />
       )}
-    </div>
+    </TenantPage>
   );
 }

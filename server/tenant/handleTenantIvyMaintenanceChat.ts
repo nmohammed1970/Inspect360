@@ -110,6 +110,21 @@ export async function handleTenantIvyMaintenanceChat(input: {
       (tenantWantsMaintenanceLogged(content) || /^(confirm|submit)$/i.test(content));
     if (wantsConfirm && input.conversation.ivyMaintenanceChatId) {
       try {
+        if (input.imageUrl) {
+          const nextDraft = {
+            ...draft,
+            photoUrls: Array.from(new Set([...draft.photoUrls, input.imageUrl])),
+            photosAsked: true,
+          };
+          if (input.conversation.ivyMaintenanceChatId) {
+            await storage.updateTenantMaintenanceChat(input.conversation.ivyMaintenanceChatId, {
+              draftJson: nextDraft,
+            });
+          }
+          await storage.updateChatConversation(input.conversation.id, {
+            ivyIntakeDraft: nextDraft,
+          });
+        }
         const result = await confirmTenantMaintenanceChat({
           userId: input.user.id,
           chatId: input.conversation.ivyMaintenanceChatId,

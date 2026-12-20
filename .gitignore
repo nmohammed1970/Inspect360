@@ -34,6 +34,9 @@ Requirements/
 *_cookies.txt
 test_*.sh
 
+# Local feature tests (kept after runs; not committed)
+/tests/
+
 # Backup files
 backup-*.sql
 storage-backup-*.tar.gz

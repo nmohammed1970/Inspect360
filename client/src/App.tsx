@@ -1,4 +1,4 @@
-import { Switch, Route, useLocation } from "wouter";
+import { Switch, Route, Redirect, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { ImagePreviewProvider } from "@/components/ImagePreview";
 import { EntitlementLockHost } from "@/components/EntitlementLockHost";
@@ -8,6 +8,7 @@ import { TooltipProvider } from "@/components/ui/tooltip";
 import { SidebarProvider, SidebarTrigger } from "@/components/ui/sidebar";
 import { AppSidebar } from "@/components/app-sidebar";
 import { TenantSidebar } from "@/components/tenant-sidebar";
+import { TenantLoading } from "@/components/tenant/tenantUi";
 import { useAuth } from "@/hooks/useAuth";
 import NotFound from "@/pages/not-found";
 import Auth from "@/pages/Auth";
@@ -112,7 +113,6 @@ import { AdminPageWrapper } from "@/components/admin-page-wrapper";
 import { ExtensiveInspectionManagement, QuotationsManagement, ModuleManagement } from "@/pages/EcoAdminComponents";
 import TenantLogin from "@/pages/TenantLogin";
 import TenantHome from "@/pages/TenantHome";
-import TenantMaintenance from "@/pages/TenantMaintenance";
 import TenantLogRequest from "@/pages/TenantLogRequest";
 import TenantRequests from "@/pages/TenantRequests";
 import TenantComparisonReports from "@/pages/TenantComparisonReports";
@@ -188,7 +188,7 @@ function AppContent() {
   const [showOnboarding, setShowOnboarding] = useState(false);
 
   // Fetch organization for tenant portal settings - must be called unconditionally
-  const { data: tenantOrganization } = useQuery<any>({
+  const { data: tenantOrganization, isPending: tenantOrganizationPending } = useQuery<any>({
     queryKey: ["/api/organizations", user?.organizationId],
     enabled: !!(user?.role === "tenant" && user?.organizationId),
   });
@@ -449,6 +449,10 @@ function AppContent() {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
   };
+  const tenantStyle = {
+    "--sidebar-width": "14rem",
+    "--sidebar-width-icon": "3.5rem",
+  };
 
   // Not authenticated - show public routes (including admin and tenant routes)
   if (!isAuthenticated && !isLoading) {
@@ -624,6 +628,7 @@ function AppContent() {
   // Tenant role - show tenant portal with sidebar
   // Check this BEFORE organization check since tenants may not have organizationId
   if (user && user.role === "tenant") {
+    const tenantModulesReady = !user.organizationId || !tenantOrganizationPending;
     const showChatbot = tenantOrganization?.tenantPortalChatbotEnabled ?? true;
     const showMaintenance =
       (tenantOrganization?.tenantPortalMaintenanceEnabled ?? true) &&
@@ -640,54 +645,67 @@ function AppContent() {
 
     return (
       <TooltipProvider>
-        <SidebarProvider style={style as React.CSSProperties}>
-          <div className="flex h-screen w-full min-w-0">
+        <SidebarProvider style={tenantStyle as React.CSSProperties}>
+          <div className="tenant-shell flex h-screen w-full min-w-0 bg-background">
             <TenantSidebar />
             <div className="flex flex-col flex-1 min-w-0">
-              <header className="flex items-center gap-2 p-3 sm:p-4 border-b bg-card shrink-0 min-w-0">
+              <header className="tenant-topbar flex items-center gap-2 shrink-0 min-w-0">
                 <SidebarTrigger data-testid="button-sidebar-toggle" className="shrink-0" />
                 <AppBreadcrumbs />
                 <div className="flex-1 min-w-0" />
-                <HeaderMessagingButton />
+                <div className="tenant-icon-btn inline-flex items-center justify-center">
+                  <HeaderMessagingButton />
+                </div>
+                <div className="tenant-icon-btn tenant-bell inline-flex items-center justify-center">
+                  <HeaderNotifications />
+                </div>
                 <TenantProfileMenu />
               </header>
-              <main className="flex-1 overflow-auto bg-background min-w-0">
-                <Switch>
-                  <Route path="/" component={TenantHome} />
-                  <Route path="/tenant/home" component={TenantHome} />
-                  {showMaintenance && <Route path="/tenant/maintenance" component={TenantMaintenance} />}
-                  {showMaintenance && <Route path="/tenant/log-request" component={TenantLogRequest} />}
-                  {showCommunications && (
-                    <Route path="/tenant/requests/new" component={TenantNewRequest} />
-                  )}
-                  {showCommunications && (
-                    <Route path="/tenant/requests/:id" component={TenantCaseDetail} />
-                  )}
-                  {showRequests && <Route path="/tenant/requests" component={TenantRequests} />}
-                  {showComparison && <Route path="/tenant/comparison-reports/:id" component={TenantComparisonReportDetail} />}
-                  {showComparison && <Route path="/tenant/comparison-reports" component={TenantComparisonReports} />}
-                  {showCommunity && <Route path="/tenant/community" component={TenantCommunity} />}
-                  <Route path="/tenant/inspection-review/:id" component={TenantCheckInReview} />
-                  <Route path="/tenant/check-in-review/:id" component={TenantCheckInReview} />
-                  <Route path="/tenant/inspections/:id/capture" component={InspectionCapture} />
-                  <Route path="/tenant/inspections" component={TenantInspections} />
-                  <Route path="/tenant/profile" component={TenantProfile} />
-                  {isCompanyModuleEnabled(tenantOrganization, "rentals") && (
-                    <Route path="/tenant/rent" component={TenantMyRent} />
-                  )}
-                  <Route path="/messages/:conversationId" component={MessagesPage} />
-                  <Route path="/messages" component={MessagesPage} />
-                  <Route path="/dashboard" component={TenantHome} />
-                  <Route component={NotFound} />
-                </Switch>
+              <main className="tenant-portal flex-1 overflow-auto bg-background min-w-0">
+                {!tenantModulesReady ? (
+                  <TenantLoading />
+                ) : (
+                  <Switch>
+                    <Route path="/" component={TenantHome} />
+                    <Route path="/tenant/home" component={TenantHome} />
+                    <Route path="/tenant/maintenance">
+                      <Redirect to="/tenant/requests" />
+                    </Route>
+                    {showMaintenance && <Route path="/tenant/log-request" component={TenantLogRequest} />}
+                    {showCommunications && (
+                      <Route path="/tenant/requests/new" component={TenantNewRequest} />
+                    )}
+                    {showCommunications && (
+                      <Route path="/tenant/requests/:id" component={TenantCaseDetail} />
+                    )}
+                    {showRequests && (
+                      <Route path="/tenant/requests">{() => <TenantRequests />}</Route>
+                    )}
+                    {showComparison && <Route path="/tenant/comparison-reports/:id" component={TenantComparisonReportDetail} />}
+                    {showComparison && <Route path="/tenant/comparison-reports" component={TenantComparisonReports} />}
+                    {showCommunity && <Route path="/tenant/community" component={TenantCommunity} />}
+                    <Route path="/tenant/inspection-review/:id" component={TenantCheckInReview} />
+                    <Route path="/tenant/check-in-review/:id" component={TenantCheckInReview} />
+                    <Route path="/tenant/inspections/:id/capture" component={InspectionCapture} />
+                    <Route path="/tenant/inspections" component={TenantInspections} />
+                    <Route path="/tenant/profile" component={TenantProfile} />
+                    {isCompanyModuleEnabled(tenantOrganization, "rentals") && (
+                      <Route path="/tenant/rent" component={TenantMyRent} />
+                    )}
+                    <Route path="/messages/:conversationId" component={MessagesPage} />
+                    <Route path="/messages" component={MessagesPage} />
+                    <Route path="/dashboard" component={TenantHome} />
+                    <Route component={NotFound} />
+                  </Switch>
+                )}
               </main>
             </div>
           </div>
+          {/* Inside SidebarProvider so the IVY panel can read mobile layout */}
+          {showChatbot && <AIChatbot />}
         </SidebarProvider>
         <NotificationSystem />
         <MessagingDockHost />
-        {/* Tenant IVY — property-scoped chat, not staff IVY Ask/Act */}
-        {showChatbot && <AIChatbot />}
         <Toaster />
       </TooltipProvider>
     );

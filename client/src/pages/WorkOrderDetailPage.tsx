@@ -396,7 +396,7 @@ const WorkOrderDetailPage = () => {
       setEditingPad(false);
       if (parsedExisting.signedByName) setSignerName(parsedExisting.signedByName);
     }
-  }, [workOrder?.id, !!parsedExisting?.image]);
+  }, [workOrder?.id, parsedExisting?.image ?? null, parsedExisting?.signedByName ?? null]);
 
   const invalidateWo = async () => {
     await queryClient.invalidateQueries({ queryKey: ["/api/work-orders"] });
@@ -561,7 +561,7 @@ const WorkOrderDetailPage = () => {
   }
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-6", pagePad)} data-testid="page-work-order-detail">
+    <div className={cn("container mx-auto min-w-0 space-y-5", pagePad)} data-testid="page-work-order-detail">
       <PageHeader
         leading={
           <Button variant="ghost" size="sm" className="-ml-2" asChild>
@@ -577,184 +577,59 @@ const WorkOrderDetailPage = () => {
           "Work order details"
         }
         actions={
-          canMarkComplete ? (
-            <Button
-              onClick={() => completeMutation.mutate()}
-              disabled={completeMutation.isPending}
-              data-testid="button-mark-job-complete"
+          <div className="flex flex-wrap items-center gap-2">
+            <StatusBadge
+              tone={priorityTone(workOrder.maintenanceRequest.priority)}
+              appearance="soft"
+              className="capitalize"
             >
-              {completeMutation.isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Completing…
-                </>
-              ) : (
-                "Mark Job As Complete"
-              )}
-            </Button>
-          ) : null
+              {workOrder.maintenanceRequest.priority}
+            </StatusBadge>
+            <StatusBadge
+              tone={workOrderStatusTone(workOrder.status)}
+              appearance="soft"
+            >
+              {formatWorkOrderStatus(workOrder.status)}
+            </StatusBadge>
+            {canMarkComplete ? (
+              <Button
+                onClick={() => completeMutation.mutate()}
+                disabled={completeMutation.isPending}
+                data-testid="button-mark-job-complete"
+              >
+                {completeMutation.isPending ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Completing…
+                  </>
+                ) : (
+                  "Mark Job As Complete"
+                )}
+              </Button>
+            ) : null}
+          </div>
         }
       />
 
-      {workOrderId ? (
-        <div className="surface-glass-panel p-3">
-          <IvyCueStrip contextType="work_order" contextId={workOrderId} />
-        </div>
-      ) : null}
-
-      {workOrderId ? (
-        <LinkedCasesPanel entityType="work_order" entityId={workOrderId} />
-      ) : null}
-      {workOrder.maintenanceRequest?.id ? (
-        <LinkedCasesPanel
-          entityType="maintenance_request"
-          entityId={workOrder.maintenanceRequest.id}
-        />
-      ) : null}
-
-      <div className="space-y-4">
-        <div className="flex flex-wrap gap-2">
-          <StatusBadge
-            tone={priorityTone(workOrder.maintenanceRequest.priority)}
-            appearance="soft"
-            className="capitalize"
-          >
-            {workOrder.maintenanceRequest.priority}
-          </StatusBadge>
-          <StatusBadge
-            tone={workOrderStatusTone(workOrder.status)}
-            appearance="soft"
-          >
-            {formatWorkOrderStatus(workOrder.status)}
-          </StatusBadge>
-        </div>
-
-        <div className="rounded-md border bg-muted/40 p-3 text-sm space-y-1.5">
-          {workOrder.team?.name && (
-            <p>
-              <span className="text-muted-foreground">Team:</span>{" "}
-              <span className="font-semibold text-foreground">{workOrder.team.name}</span>
-            </p>
-          )}
-          <p data-testid="text-wo-detail-assignee">
-            <span className="text-muted-foreground">Assigned to:</span>{" "}
-            {assigneeTarget(workOrder) ? (
-              <button
-                type="button"
-                className="font-semibold text-foreground underline decoration-primary/50 underline-offset-4 hover:decoration-primary"
-                onClick={() => setAssigneeOpen(true)}
-                data-testid="button-open-assignee"
-              >
-                {detailAssigneeLabel(workOrder)}
-              </button>
-            ) : (
-              <span className="font-semibold text-foreground">
-                {detailAssigneeLabel(workOrder) || "Unassigned"}
-              </span>
-            )}
-          </p>
-        </div>
-
-        {workOrder.status === "pending_acceptance" && (
-          <div className="rounded-md border border-dashed p-3 text-sm text-muted-foreground">
-            Awaiting team acceptance — the first eligible team member to accept will be assigned.
-          </div>
-        )}
-
-        {quoteRequired && !isClosed && (
-          <div
-            className="rounded-md border border-dashed p-3 text-sm text-muted-foreground"
-            data-testid="text-quote-required-blocker"
-          >
-            Quotation must be accepted before scheduling or completing.
-          </div>
-        )}
-
-        {completeError && (
-          <div
-            className="rounded-md border border-amber-300 bg-amber-50 px-3 py-2 text-sm text-amber-900 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-200"
-            data-testid="text-complete-error"
-          >
-            {completeError}
-          </div>
-        )}
-
-        {canUpdateStatus && !isClosed && workOrder.status !== "pending_acceptance" && (
-          <div className="flex flex-wrap items-center gap-2">
-            <Label className="text-sm font-medium">Update Status</Label>
-            <Select
-              value={workOrder.status}
-              onValueChange={(status) => {
-                if (status === "completed") {
-                  completeMutation.mutate();
-                  return;
-                }
-                updateStatusMutation.mutate(status);
-              }}
-            >
-              <SelectTrigger
-                className={cn(
-                  "w-full sm:w-auto sm:min-w-[12rem] h-9 rounded-full text-xs font-medium",
-                  toneClass(workOrderStatusTone(workOrder.status)),
-                )}
-                data-testid="select-work-order-status-detail"
-              >
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="assigned">Assigned</SelectItem>
-                <SelectItem value="in_progress">In Progress</SelectItem>
-                <SelectItem value="waiting_parts">Waiting Parts</SelectItem>
-                {!quoteRequired && (
-                  <SelectItem value="completed">Completed</SelectItem>
-                )}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        {workOrder.maintenanceRequest.description && (
-          <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-            {workOrder.maintenanceRequest.description}
-          </p>
-        )}
-
-        {workOrder.scheduledAt && (
-          <div className="rounded-md border p-3 text-sm">
-            <p className="font-medium">Scheduled visit</p>
-            <p className="text-muted-foreground">
-              {new Date(workOrder.scheduledAt).toLocaleString(undefined, {
-                dateStyle: "full",
-                timeStyle: "short",
-              })}
-            </p>
-          </div>
-        )}
-
-        {workOrder.arrivedAt && (
-          <div className="rounded-md border border-primary/25 bg-primary/[0.04] p-3 text-sm">
-            <p className="font-medium">Arrived on site</p>
-            <p className="text-muted-foreground">
-              {new Date(workOrder.arrivedAt).toLocaleString(undefined, {
-                dateStyle: "full",
-                timeStyle: "short",
-              })}
-            </p>
-          </div>
-        )}
-
-        <div className="flex flex-wrap gap-2">
+      <div
+        className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-3 sm:flex-row sm:items-center sm:justify-between"
+        data-testid="work-order-detail-actions"
+      >
+        {workOrderId ? (
+          <IvyCueStrip contextType="work_order" contextId={workOrderId} className="min-w-0 flex-1" />
+        ) : null}
+        <div className="flex flex-wrap gap-2 sm:justify-end">
           {canScheduleWorkOrder && !isClosed && canVisitAct(workOrder.authorisationStatus) && (
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={openScheduleDialog}
-                data-testid="button-schedule-work-order-detail"
-              >
-                <Calendar className="w-3.5 h-3.5 mr-1.5" />
-                {workOrder.scheduledAt ? "Reschedule" : "Schedule Job"}
-              </Button>
-            )}
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={openScheduleDialog}
+              data-testid="button-schedule-work-order-detail"
+            >
+              <Calendar className="w-3.5 h-3.5 mr-1.5" />
+              {workOrder.scheduledAt ? "Reschedule" : "Schedule Job"}
+            </Button>
+          )}
           {canScheduleWorkOrder &&
             !isClosed &&
             canVisitAct(workOrder.authorisationStatus) &&
@@ -771,182 +646,328 @@ const WorkOrderDetailPage = () => {
               </Button>
             )}
         </div>
+      </div>
 
-        {canScheduleWorkOrder &&
-          !isClosed &&
-          workOrder.authorisationStatus === "quote_required" && (
-            <p className="text-xs text-muted-foreground">Accept quotation before scheduling</p>
+      {(workOrder.status === "pending_acceptance" || (quoteRequired && !isClosed) || completeError) && (
+        <div
+          className={cn(
+            "rounded-xl border px-4 py-3 text-sm space-y-1",
+            quoteRequired || completeError
+              ? "border-amber-200 bg-amber-50 text-amber-950 dark:border-amber-800 dark:bg-amber-950/40 dark:text-amber-100"
+              : "border-border/80 bg-muted/30 text-muted-foreground",
           )}
+          data-testid="work-order-detail-blockers"
+        >
+          {workOrder.status === "pending_acceptance" && (
+            <p>Awaiting team acceptance — the first eligible team member to accept will be assigned.</p>
+          )}
+          {quoteRequired && !isClosed && (
+            <p data-testid="text-quote-required-blocker">
+              Quotation must be accepted before scheduling or completing.
+            </p>
+          )}
+          {completeError && (
+            <p data-testid="text-complete-error">{completeError}</p>
+          )}
+        </div>
+      )}
 
-        {!isClosed && (
-          <div className="space-y-2">
-            <Label>Completion checklist</Label>
-            <Select
-              value={workOrder.completionChecklistId || "__none__"}
-              onValueChange={(v) => {
-                assignChecklistMutation.mutate(v === "__none__" ? null : v);
-              }}
-            >
-              <SelectTrigger data-testid="select-wo-detail-checklist">
-                <SelectValue placeholder="None" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="__none__">None</SelectItem>
-                {activeCompletionChecklists.map((c: any) => (
-                  <SelectItem key={c.id} value={c.id}>
-                    {c.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </div>
-        )}
-
-        <WorkOrderCompletionChecklistPanel
-          workOrderId={workOrder.id}
-          readOnly={isClosed}
-        />
-
-        {!isClosed && (
-          <div className="space-y-3 rounded-md border p-4">
-            <div>
-              <p className="text-sm font-medium">Complete job</p>
-              <p className="text-xs text-muted-foreground">
-                Finish required checklist steps and capture the customer signature, then mark the
-                job complete.
+      <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
+        <div className="space-y-4" data-testid="work-order-detail-summary">
+          <section className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+            <h2 className="text-sm font-semibold">Job details</h2>
+            {workOrder.maintenanceRequest.description ? (
+              <p className="text-sm text-muted-foreground whitespace-pre-wrap">
+                {workOrder.maintenanceRequest.description}
               </p>
-            </div>
-            {hasChecklist && requiredIncomplete > 0 && (
-              <p className="text-sm text-amber-700 dark:text-amber-400 font-medium">
-                Required steps must be finished before this work order can be marked completed.
-              </p>
+            ) : (
+              <p className="text-sm text-muted-foreground">No description provided.</p>
             )}
-            <div className="space-y-2">
-              <Label htmlFor="customer-signer-name">Customer name (optional)</Label>
-              <Input
-                id="customer-signer-name"
-                value={signerName}
-                onChange={(e) => setSignerName(e.target.value)}
-                placeholder="Name of person signing"
-                data-testid="input-customer-signer-name"
+            {workOrder.scheduledAt && (
+              <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
+                <p className="font-medium">Scheduled visit</p>
+                <p className="text-muted-foreground">
+                  {new Date(workOrder.scheduledAt).toLocaleString(undefined, {
+                    dateStyle: "full",
+                    timeStyle: "short",
+                  })}
+                </p>
+              </div>
+            )}
+            {workOrder.arrivedAt && (
+              <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2 text-sm">
+                <p className="font-medium">Arrived on site</p>
+                <p className="text-muted-foreground">
+                  {new Date(workOrder.arrivedAt).toLocaleString(undefined, {
+                    dateStyle: "full",
+                    timeStyle: "short",
+                  })}
+                </p>
+              </div>
+            )}
+          </section>
+
+          {!isClosed && (
+            <section
+              className="space-y-3 rounded-xl border border-border/80 bg-card p-4"
+              data-testid="work-order-detail-completion"
+            >
+              <div>
+                <h2 className="text-sm font-semibold">Completion</h2>
+                <p className="text-xs text-muted-foreground">
+                  {canMarkComplete
+                    ? "Assign a checklist, finish required steps, then capture the customer signature."
+                    : "Assign a checklist now if this visit needs one."}
+                </p>
+              </div>
+              <div className="space-y-2">
+                <Label htmlFor="wo-detail-checklist">Completion checklist</Label>
+                <Select
+                  value={workOrder.completionChecklistId || "__none__"}
+                  onValueChange={(v) => {
+                    assignChecklistMutation.mutate(v === "__none__" ? null : v);
+                  }}
+                >
+                  <SelectTrigger id="wo-detail-checklist" data-testid="select-wo-detail-checklist">
+                    <SelectValue placeholder="None" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="__none__">None</SelectItem>
+                    {activeCompletionChecklists.map((c: any) => (
+                      <SelectItem key={c.id} value={c.id}>
+                        {c.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </div>
+              <WorkOrderCompletionChecklistPanel
+                workOrderId={workOrder.id}
+                readOnly={isClosed}
+                compact
               />
-            </div>
-            <div className="space-y-2">
-              <Label>Customer signature</Label>
-              {!editingPad && displayImage ? (
-                <div className="space-y-2">
-                  <img
-                    src={displayImage}
-                    alt="Customer signature"
-                    className="w-full max-h-40 object-contain border rounded-md bg-white"
-                  />
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    onClick={() => {
-                      setEditingPad(true);
-                      setSavedImage(null);
-                      setPadKey((k) => k + 1);
-                    }}
-                  >
-                    Re-sign
-                  </Button>
-                </div>
-              ) : (
-                <div className="space-y-2">
-                  <div className="border rounded-md bg-white overflow-hidden">
-                    <SignatureCanvas
-                      key={padKey}
-                      ref={padRef}
-                      canvasProps={{
-                        className: "w-full h-36",
-                        style: { width: "100%", height: 144 },
-                      }}
-                      backgroundColor="#ffffff"
+              {canMarkComplete ? (
+                <>
+                  {hasChecklist && requiredIncomplete > 0 && (
+                    <p className="text-sm text-amber-700 dark:text-amber-400 font-medium">
+                      Required steps must be finished before this work order can be marked completed.
+                    </p>
+                  )}
+                  <div className="space-y-2">
+                    <Label htmlFor="customer-signer-name">Customer name (optional)</Label>
+                    <Input
+                      id="customer-signer-name"
+                      value={signerName}
+                      onChange={(e) => setSignerName(e.target.value)}
+                      placeholder="Name of person signing"
+                      data-testid="input-customer-signer-name"
                     />
                   </div>
-                  <div className="flex gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      onClick={() => {
-                        padRef.current?.clear();
-                        setPadKey((k) => k + 1);
-                      }}
-                    >
-                      Clear
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      size="sm"
-                      onClick={() => {
-                        if (!padRef.current || padRef.current.isEmpty()) {
-                          toast({
-                            variant: "destructive",
-                            title: "Draw a signature first",
-                          });
-                          return;
-                        }
-                        setSavedImage(padRef.current.toDataURL());
-                        setEditingPad(false);
-                      }}
-                    >
-                      Use signature
-                    </Button>
+                  <div className="space-y-2">
+                    <h3 className="text-sm font-medium">Customer signature</h3>
+                    {!editingPad && displayImage ? (
+                      <div className="space-y-2">
+                        <img
+                          src={displayImage}
+                          alt="Customer signature"
+                          className="w-full max-h-40 object-contain border rounded-md bg-white"
+                        />
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={() => {
+                            setEditingPad(true);
+                            setSavedImage(null);
+                            setPadKey((k) => k + 1);
+                          }}
+                        >
+                          Re-sign
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2">
+                        <div className="border rounded-md bg-white overflow-hidden">
+                          <SignatureCanvas
+                            key={padKey}
+                            ref={padRef}
+                            canvasProps={{
+                              className: "w-full h-36",
+                              style: { width: "100%", height: 144 },
+                            }}
+                            backgroundColor="#ffffff"
+                          />
+                        </div>
+                        <div className="flex gap-2">
+                          <Button
+                            type="button"
+                            variant="outline"
+                            size="sm"
+                            onClick={() => {
+                              padRef.current?.clear();
+                              setPadKey((k) => k + 1);
+                            }}
+                          >
+                            Clear
+                          </Button>
+                          <Button
+                            type="button"
+                            variant="secondary"
+                            size="sm"
+                            onClick={() => {
+                              if (!padRef.current || padRef.current.isEmpty()) {
+                                toast({
+                                  variant: "destructive",
+                                  title: "Draw a signature first",
+                                });
+                                return;
+                              }
+                              setSavedImage(padRef.current.toDataURL());
+                              setEditingPad(false);
+                            }}
+                          >
+                            Use signature
+                          </Button>
+                        </div>
+                      </div>
+                    )}
                   </div>
-                </div>
-              )}
-            </div>
-            <Button
-              className="w-full sm:w-auto"
-              onClick={() => completeMutation.mutate()}
-              disabled={completeMutation.isPending}
-              data-testid="button-mark-job-complete-footer"
-            >
-              {completeMutation.isPending ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Completing…
+                  <Button
+                    className="w-full sm:w-auto"
+                    onClick={() => completeMutation.mutate()}
+                    disabled={completeMutation.isPending}
+                    data-testid="button-mark-job-complete-footer"
+                  >
+                    {completeMutation.isPending ? (
+                      <>
+                        <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                        Completing…
+                      </>
+                    ) : (
+                      "Mark Job As Complete"
+                    )}
+                  </Button>
                 </>
               ) : (
-                "Mark Job As Complete"
+                <p className="text-sm text-muted-foreground" data-testid="text-completion-locked">
+                  Completion opens after a team member accepts the job and any required quotation is accepted.
+                </p>
               )}
-            </Button>
-          </div>
-        )}
+            </section>
+          )}
 
-        {isClosed &&
-          (() => {
-            const sig = parseSignatureValue(workOrder.customerSignatureJson);
-            if (!sig?.image) return null;
-            return (
-              <div className="space-y-2 rounded-md border p-3">
-                <p className="text-sm font-medium">Customer signature</p>
-                {sig.signedByName && (
-                  <p className="text-xs text-muted-foreground">{sig.signedByName}</p>
-                )}
-                <img
-                  src={sig.image}
-                  alt="Customer signature"
-                  className="w-full max-h-32 object-contain bg-white rounded border"
-                />
-              </div>
-            );
-          })()}
+          {isClosed && (
+            <WorkOrderCompletionChecklistPanel workOrderId={workOrder.id} readOnly />
+          )}
 
-        <div className="space-y-2 rounded-md border p-3">
-          <p className="text-sm font-medium">Quotes & invoices</p>
-          <WorkOrderQuotesInvoicesPanel workOrderId={workOrder.id} />
+          {isClosed &&
+            (() => {
+              const sig = parseSignatureValue(workOrder.customerSignatureJson);
+              if (!sig?.image) return null;
+              return (
+                <section className="space-y-2 rounded-xl border border-border/80 bg-card p-4">
+                  <h2 className="text-sm font-semibold">Customer signature</h2>
+                  {sig.signedByName && (
+                    <p className="text-xs text-muted-foreground">{sig.signedByName}</p>
+                  )}
+                  <img
+                    src={sig.image}
+                    alt="Customer signature"
+                    className="w-full max-h-32 object-contain bg-white rounded border"
+                  />
+                </section>
+              );
+            })()}
         </div>
 
-        <WorkOrderCertificatePanel
-          workOrderId={workOrder.id}
-          propertyId={workOrder.maintenanceRequest.propertyId}
-          blockId={workOrder.maintenanceRequest.blockId}
-        />
+        <aside className="space-y-4" data-testid="work-order-detail-sidebar">
+          <section className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+            <h2 className="text-sm font-semibold">Assignment</h2>
+            {workOrder.team?.name && (
+              <p className="text-sm">
+                <span className="text-muted-foreground">Team</span>
+                <span className="mt-0.5 block font-semibold text-foreground">{workOrder.team.name}</span>
+              </p>
+            )}
+            <p className="text-sm" data-testid="text-wo-detail-assignee">
+              <span className="text-muted-foreground">Assigned to</span>
+              {assigneeTarget(workOrder) ? (
+                <button
+                  type="button"
+                  className="mt-0.5 block font-semibold text-foreground underline decoration-primary/50 underline-offset-4 hover:decoration-primary"
+                  onClick={() => setAssigneeOpen(true)}
+                  data-testid="button-open-assignee"
+                >
+                  {detailAssigneeLabel(workOrder)}
+                </button>
+              ) : (
+                <span className="mt-0.5 block font-semibold text-foreground">
+                  {detailAssigneeLabel(workOrder) || "Unassigned"}
+                </span>
+              )}
+            </p>
+            {canUpdateStatus && !isClosed && workOrder.status !== "pending_acceptance" && (
+              <div className="space-y-2">
+                <Label htmlFor="work-order-status-select" className="text-sm font-medium">Update Status</Label>
+                <Select
+                  value={workOrder.status}
+                  onValueChange={(status) => {
+                    if (status === "completed") {
+                      completeMutation.mutate();
+                      return;
+                    }
+                    updateStatusMutation.mutate(status);
+                  }}
+                >
+                  <SelectTrigger
+                    id="work-order-status-select"
+                    className={cn(
+                      "w-full h-9 rounded-full text-xs font-medium",
+                      toneClass(workOrderStatusTone(workOrder.status)),
+                    )}
+                    data-testid="select-work-order-status-detail"
+                  >
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="assigned">Assigned</SelectItem>
+                    <SelectItem value="in_progress">In Progress</SelectItem>
+                    <SelectItem value="waiting_parts">Waiting Parts</SelectItem>
+                    {!quoteRequired && (
+                      <SelectItem value="completed">Completed</SelectItem>
+                    )}
+                  </SelectContent>
+                </Select>
+              </div>
+            )}
+          </section>
+
+          <section className="space-y-2 rounded-xl border border-border/80 bg-card p-4">
+            <h2 className="text-sm font-semibold">Quotes & invoices</h2>
+            <WorkOrderQuotesInvoicesPanel workOrderId={workOrder.id} />
+          </section>
+
+          {workOrderId ? (
+            <LinkedCasesPanel
+              entityType="work_order"
+              entityId={workOrderId}
+              additionalEntities={
+                workOrder.maintenanceRequest?.id
+                  ? [{ entityType: "maintenance_request", entityId: workOrder.maintenanceRequest.id }]
+                  : []
+              }
+            />
+          ) : null}
+
+          <section className="rounded-xl border border-border/80 bg-card p-4">
+            <WorkOrderCertificatePanel
+              workOrderId={workOrder.id}
+              propertyId={workOrder.maintenanceRequest.propertyId}
+              blockId={workOrder.maintenanceRequest.blockId}
+              className="space-y-3"
+            />
+          </section>
+        </aside>
       </div>
 
       <Dialog open={scheduleOpen} onOpenChange={setScheduleOpen}>

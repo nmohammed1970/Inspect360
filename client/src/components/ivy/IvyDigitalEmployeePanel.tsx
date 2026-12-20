@@ -23,6 +23,13 @@ import { IvyEntityCards, type IvyEvidenceSource } from "@/components/ivy/IvyEnti
 import { IvySuggestionChips } from "@/components/ivy/IvySuggestionChips";
 import { IvyToolsMenu } from "@/components/ivy/IvyToolsMenu";
 import { IvyChatComposer } from "@/components/ivy/IvyChatComposer";
+import { IvyOperatorMaintenanceIntake } from "@/components/ivy/IvyOperatorMaintenanceIntake";
+import {
+  displayOperatorMaintenanceMessage,
+  intakeFromMessages,
+  isOperatorMaintenanceLogIntent,
+  type OperatorMaintenanceIntakeUi,
+} from "@/lib/operatorIvyMaintenance";
 import { IvyLivePriorities } from "@/components/ivy/IvyLivePriorities";
 import { defaultAskChips, type IvyPageContext } from "@/components/ivy/IvyPageContext";
 import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
@@ -74,6 +81,8 @@ export function IvyDigitalEmployeePanel({
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<IvyPanelMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
+  const [maintenanceIntake, setMaintenanceIntake] = useState<OperatorMaintenanceIntakeUi | null>(null);
+  const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   /** While chatting, attention stays as a compact bar so it never covers messages. */
@@ -127,9 +136,12 @@ export function IvyDigitalEmployeePanel({
     !!emailSettings.orgEmailDigestsEnabled;
 
   const askMut = useMutation({
-    mutationFn: async (text: string) => {
+    mutationFn: async (input: string | { text: string; imageUrl?: string | null }) => {
+      const text = typeof input === "string" ? input : input.text;
+      const imageUrl = typeof input === "string" ? uploadedImage : input.imageUrl ?? uploadedImage;
       const res = await apiRequest("POST", "/api/ivy/chat", {
         message: text,
+        imageUrl: imageUrl || undefined,
         conversationId,
         history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
         pageLabel: page.label,
@@ -140,11 +152,18 @@ export function IvyDigitalEmployeePanel({
       });
       return res.json();
     },
-    onSuccess: (data, text) => {
+    onSuccess: (data, input) => {
+      const text = typeof input === "string" ? input : input.text;
       if (data.conversationId) setConversationId(data.conversationId);
+      setMaintenanceIntake(data.maintenanceIntake || null);
+      setUploadedImage(null);
       setMessages((prev) => [
         ...prev,
-        { id: `${Date.now()}-u`, role: "user", content: text },
+        {
+          id: `${Date.now()}-u`,
+          role: "user",
+          content: displayOperatorMaintenanceMessage(text, data.maintenanceIntake),
+        },
         {
           id: `${Date.now()}-a`,
           role: "assistant",
@@ -178,6 +197,8 @@ export function IvyDigitalEmployeePanel({
         })),
       );
       setHistoryOpen(false);
+      setMaintenanceIntake(intakeFromMessages(rows || []));
+      setUploadedImage(null);
     },
   });
 
@@ -294,6 +315,13 @@ export function IvyDigitalEmployeePanel({
       ]);
       setMessage("");
       setActDraft(null);
+      return;
+    }
+
+    const intakeActive =
+      maintenanceIntake?.status === "intake" || maintenanceIntake?.status === "awaiting_confirm";
+    if (intakeActive || isOperatorMaintenanceLogIntent(text)) {
+      askMut.mutate(text);
       return;
     }
 
@@ -826,6 +854,15 @@ export function IvyDigitalEmployeePanel({
           }
           channelNote={channelNote}
         />
+        <div className="px-3 pt-2">
+          <IvyOperatorMaintenanceIntake
+            intake={maintenanceIntake}
+            disabled={working}
+            uploadedImage={uploadedImage}
+            onUploadedImage={setUploadedImage}
+            onSend={(text, imageUrl) => askMut.mutate({ text, imageUrl })}
+          />
+        </div>
         <IvyChatComposer
           value={message}
           onChange={setMessage}
@@ -836,9 +873,11 @@ export function IvyDigitalEmployeePanel({
           onToggleTools={() => setToolsOpen((v) => !v)}
           pending={working}
           placeholder={
-            actDraft
-              ? `Reply with the ${actDraft.fields.map((f) => f.label.toLowerCase()).join(" / ")}…`
-              : undefined
+            maintenanceIntake?.needsProperty
+              ? "Type the property name…"
+              : actDraft
+                ? `Reply with the ${actDraft.fields.map((f) => f.label.toLowerCase()).join(" / ")}…`
+                : undefined
           }
         />
       </div>

@@ -2,26 +2,26 @@ import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
+  ArrowRight,
+  Bell,
   Building2,
-  Calendar,
+  CheckCircle2,
+  ChevronDown,
   ClipboardCheck,
   Home,
   MapPin,
-  MessageSquarePlus,
+  Plus,
   PoundSterling,
   Wrench,
 } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Breadcrumb,
-  BreadcrumbItem,
-  BreadcrumbList,
-  BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
-import { StatusBadge } from "@/components/StatusBadge";
-import { MetricSummaryCard } from "@/components/workspace/MetricSummaryCard";
+  TenantBand,
+  TenantEmpty,
+  TenantLoading,
+  TenantPage,
+  TenantPropertyArt,
+  TenantQuickLink,
+} from "@/components/tenant/tenantUi";
 import {
   TenantHomeAlerts,
   type TenantAlertItem,
@@ -30,15 +30,14 @@ import { useAuth } from "@/hooks/useAuth";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useLocale } from "@/contexts/LocaleContext";
 import { apiRequest } from "@/lib/queryClient";
-import { cn } from "@/lib/utils";
-import { pagePad, textBreak, textTruncate } from "@/lib/responsive";
+import {
+  countOverdueCharges,
+  leaseProgress,
+  leaseRemainingLabel,
+  tenantRentBucket,
+} from "@/lib/tenantPortalRent";
 import { formatInspectionType } from "@shared/inspectionLabels";
 import { formatGbpMinor } from "@shared/rentSchema";
-import {
-  inspectionStatusTone,
-  maintenanceRequestStatusTone,
-  publicCaseStatusTone,
-} from "@shared/statusPriorityStyles";
 
 const CLOSED_CASE_STATUSES = new Set(["resolved", "closed"]);
 const OPEN_MAINTENANCE_STATUSES = new Set(["open", "in_progress"]);
@@ -52,6 +51,21 @@ function daysUntil(dateValue: string | Date | null | undefined): number | null {
   const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate());
   const startOfEnd = new Date(end.getFullYear(), end.getMonth(), end.getDate());
   return Math.round((startOfEnd.getTime() - startOfToday.getTime()) / 86_400_000);
+}
+
+function daysLate(dateValue: string | Date | null | undefined): number {
+  const days = daysUntil(dateValue);
+  if (days == null) return 0;
+  return Math.max(0, -days);
+}
+
+function chargeOutstanding(charge: { amountMinor?: number; allocatedMinor?: number }) {
+  return Math.max(0, (Number(charge.amountMinor) || 0) - (Number(charge.allocatedMinor) || 0));
+}
+
+function chargeLabel(type: string | null | undefined) {
+  const value = String(type || "Rent").replace(/_/g, " ").trim();
+  return value.charAt(0).toUpperCase() + value.slice(1);
 }
 
 function formatNotes(notes: string): string | null {
@@ -107,7 +121,7 @@ export default function TenantHome() {
   const showRequests = communicationsEnabled || maintenanceEnabled;
   const showRent = rentalsEnabled;
 
-  const { data: tenancyData, isLoading } = useQuery<any>({
+  const tenancyQuery = useQuery<any>({
     queryKey: ["/api/tenant/tenancy"],
   });
 
@@ -158,9 +172,10 @@ export default function TenantHome() {
           meta: inspection.scheduledDate
             ? `Scheduled ${locale.formatDate(new Date(inspection.scheduledDate))}`
             : "Assigned to you",
+          why: "This inspection is waiting for you to complete it.",
           href: `/tenant/inspections/${inspection.id}/capture`,
           badge: inspection.status === "in_progress" ? "In progress" : "Assigned",
-          badgeTone: inspectionStatusTone(inspection.status),
+          actionLabel: inspection.status === "in_progress" ? "Continue" : "Start",
         } satisfies TenantAlertItem;
       });
 
@@ -173,9 +188,10 @@ export default function TenantHome() {
           id: `review-${inspection.id}`,
           title: typeLabel,
           meta: "Needs your review and signature",
+          why: "The report can't be finalised until you review and sign it.",
           href: `/tenant/inspection-review/${inspection.id}`,
           badge: "Review",
-          badgeTone: "action" as const,
+          actionLabel: "Review and sign",
         } satisfies TenantAlertItem;
       });
 
@@ -197,7 +213,7 @@ export default function TenantHome() {
           meta: c.reference || undefined,
           href: `/tenant/requests/${c.id}`,
           badge: c.publicStatus || c.status,
-          badgeTone: publicCaseStatusTone(c.publicStatus || c.status),
+          actionLabel: "Open",
         }));
     }
 
@@ -209,7 +225,7 @@ export default function TenantHome() {
         meta: r.priority ? `Priority: ${r.priority}` : undefined,
         href: `/tenant/requests`,
         badge: r.status,
-        badgeTone: maintenanceRequestStatusTone(r.status),
+        actionLabel: "Open",
       }));
   }, [
     showRequests,
@@ -218,46 +234,35 @@ export default function TenantHome() {
     maintenanceRequests,
   ]);
 
+  const overdueCharges = useMemo(() => {
+    const charges = [...(rentQuery.data?.charges || [])].filter(
+      (charge: any) => tenantRentBucket(charge.status, charge.dueDate) === "overdue",
+    );
+    charges.sort(
+      (a: any, b: any) => new Date(a.dueDate).getTime() - new Date(b.dueDate).getTime(),
+    );
+    return charges;
+  }, [rentQuery.data]);
+
+  const overdueChargeCount = countOverdueCharges(rentQuery.data?.charges || []);
+
   const rentAlerts = useMemo<TenantAlertItem[]>(() => {
-    if (!showRent || !rentQuery.data) return [];
-    const balances = rentQuery.data.balances || {};
-    const items: TenantAlertItem[] = [];
-    const arrears = Number(balances.arrearsMinor) || 0;
-    if (arrears > 0) {
-      items.push({
-        id: "rent-arrears",
-        title: "Overdue balance",
-        meta: formatGbpMinor(arrears),
+    if (!showRent) return [];
+    return overdueCharges.map((charge: any) => {
+      const late = daysLate(charge.dueDate);
+      const dueLabel = charge.dueDate
+        ? locale.formatDate(String(charge.dueDate).slice(0, 10))
+        : "Due date not set";
+      return {
+        id: `rent-${charge.id}`,
+        title: `${chargeLabel(charge.type)} · ${formatGbpMinor(chargeOutstanding(charge) || charge.amountMinor)}`,
+        meta: `Was due ${dueLabel}`,
         href: "/tenant/rent",
-        badge: "Arrears",
-        badgeTone: "critical",
-      });
-    }
-    if (balances.nextDueDate) {
-      const days = daysUntil(balances.nextDueDate);
-      items.push({
-        id: "rent-next-due",
-        title: "Next rent due",
-        meta: locale.formatDate(String(balances.nextDueDate).slice(0, 10)),
-        href: "/tenant/rent",
-        badge:
-          days != null && days <= 7
-            ? days < 0
-              ? "Overdue"
-              : days === 0
-                ? "Due today"
-                : `${days}d`
-            : "Upcoming",
-        badgeTone:
-          days != null && days <= 0
-            ? "critical"
-            : days != null && days <= 7
-              ? "warning"
-              : "info",
-      });
-    }
-    return items;
-  }, [showRent, rentQuery.data, locale]);
+        badge: late === 1 ? "1 day late" : `${late} days late`,
+        actionLabel: "View My Rent",
+      } satisfies TenantAlertItem;
+    });
+  }, [showRent, overdueCharges, locale]);
 
   const signatureAlerts = useMemo<TenantAlertItem[]>(() => {
     return comparisonReports
@@ -271,14 +276,15 @@ export default function TenantHome() {
         id: `sig-${report.id}`,
         title: report.title || "Comparison report",
         meta: "Signature required",
+        why: "The report can't be finalised until you sign it.",
         href: `/tenant/comparison-reports/${report.id}`,
-        badge: "Sign",
-        badgeTone: "action" as const,
+        badge: "Signature required",
+        actionLabel: "Review and sign",
       }));
   }, [comparisonReports]);
 
   const tenancyAlerts = useMemo<TenantAlertItem[]>(() => {
-    const tenancy = tenancyData?.tenancy;
+    const tenancy = tenancyQuery.data?.tenancy;
     if (!tenancy?.leaseEndDate) return [];
     const days = daysUntil(tenancy.leaseEndDate);
     if (days == null || days < 0 || days > LEASE_ALERT_DAYS) return [];
@@ -289,12 +295,13 @@ export default function TenantHome() {
         meta: `Ends ${locale.formatDate(tenancy.leaseEndDate)}${
           days === 0 ? " · today" : ` · ${days} day${days === 1 ? "" : "s"} left`
         }`,
+        why: "Your lease end date is coming up.",
         href: "/tenant/home",
         badge: `${days}d`,
-        badgeTone: days <= 14 ? "warning" : "info",
+        actionLabel: "View tenancy",
       },
     ];
-  }, [tenancyData, locale]);
+  }, [tenancyQuery.data, locale]);
 
   const totalAlerts =
     inspectionAlerts.length +
@@ -306,125 +313,249 @@ export default function TenantHome() {
   const firstName =
     user?.firstName || user?.email?.split("@")[0] || "there";
 
-  if (isLoading) {
+  if (tenancyQuery.isLoading) {
+    return <TenantLoading variant="home" onRetry={() => tenancyQuery.refetch()} />;
+  }
+
+  if (!tenancyQuery.data) {
     return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-        <Skeleton className="h-8 md:h-12 w-48 md:w-64" />
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-          <Skeleton className="h-24" />
-        </div>
-        <Skeleton className="h-64" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6">
-          <Skeleton className="h-48" />
-          <Skeleton className="h-48" />
-        </div>
-      </div>
+      <TenantPage>
+        <TenantEmpty
+          icon={<Home className="h-5 w-5" />}
+          title="No tenancy found"
+          description="You don’t have an active tenancy assigned. Please contact your property manager."
+        />
+      </TenantPage>
     );
   }
 
-  if (!tenancyData) {
-    return (
-      <div className={cn(pagePad, "min-w-0")}>
-        <Card>
-          <CardHeader>
-            <CardTitle>No Tenancy Found</CardTitle>
-            <CardDescription>
-              You don&apos;t have an active tenancy assigned. Please contact your
-              property manager.
-            </CardDescription>
-          </CardHeader>
-        </Card>
-      </div>
-    );
-  }
-
-  const { tenancy, property, block } = tenancyData;
+  const { tenancy, property, block } = tenancyQuery.data;
   const rentBalances = rentQuery.data?.balances || {};
   const arrearsMinor = Number(rentBalances.arrearsMinor) || 0;
   const notesDisplay = tenancy.notes ? formatNotes(tenancy.notes) : null;
-  const propertySubtitle = [property?.name, property?.address]
-    .filter(Boolean)
-    .join(" · ");
+  const progress = leaseProgress(tenancy.leaseStartDate, tenancy.leaseEndDate);
+  const newRequestHref = communicationsEnabled
+    ? "/tenant/requests/new"
+    : "/tenant/log-request";
+  const nextDueDate = rentBalances.nextDueDate || rentQuery.data?.nextDueDate;
+  const nextCharge = (rentQuery.data?.charges || []).find((charge: any) => {
+    if (!nextDueDate) return false;
+    return String(charge.dueDate).slice(0, 10) === String(nextDueDate).slice(0, 10);
+  });
+  const nextAmountMinor =
+    nextCharge != null
+      ? chargeOutstanding(nextCharge) || nextCharge.amountMinor
+      : rentQuery.data?.monthlyRentMinor;
+  const money = (value: string | number | null | undefined) => {
+    if (value == null || value === "") return "—";
+    const amount = typeof value === "number" ? value : parseFloat(String(value));
+    if (Number.isNaN(amount)) return "—";
+    return `${locale.currencySymbol}${amount.toLocaleString()}`;
+  };
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbPage>Home</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-
-      <div>
-        <h1
-          className="text-xl md:text-2xl lg:text-3xl font-bold"
-          data-testid="text-welcome"
-        >
-          Welcome, {firstName}
-        </h1>
-        <p className="text-sm md:text-base text-muted-foreground mt-1">
-          {propertySubtitle || "Manage your property and requests"}
-        </p>
-      </div>
-
-      <div className="grid grid-cols-2 md:grid-cols-4 gap-3 md:gap-4">
-        <MetricSummaryCard
-          label="Open alerts"
-          value={totalAlerts}
-          subLabel={totalAlerts === 0 ? "All clear" : "Needs attention"}
-          tone={totalAlerts > 0 ? "action" : "success"}
-          icon={ClipboardCheck}
-          testId="metric-open-alerts"
-        />
-        {showRent ? (
-          <MetricSummaryCard
-            label={arrearsMinor > 0 ? "Arrears" : "Next rent due"}
-            value={
-              arrearsMinor > 0
-                ? formatGbpMinor(arrearsMinor)
-                : rentBalances.nextDueDate
-                  ? String(rentBalances.nextDueDate).slice(0, 10)
-                  : "—"
-            }
-            subLabel={
-              arrearsMinor > 0
-                ? "Overdue balance"
-                : rentBalances.nextDueDate
-                  ? "Upcoming"
-                  : "No due date"
-            }
-            tone={arrearsMinor > 0 ? "critical" : "primary"}
-            icon={PoundSterling}
-            testId="metric-rent"
-          />
-        ) : null}
-        <MetricSummaryCard
-          label="Inspections"
-          value={inspectionAlerts.length}
-          subLabel={
-            inspectionAlerts.length === 0 ? "Nothing pending" : "Pending action"
-          }
-          tone={inspectionAlerts.length > 0 ? "warning" : "muted"}
-          icon={ClipboardCheck}
-          testId="metric-inspections"
-        />
+    <TenantPage>
+      <section className="tp-hero">
+        <div className="flex min-w-0 items-center gap-3.5">
+          <div className="tp-hero-icon">
+            <Home className="h-6 w-6" />
+          </div>
+          <div className="min-w-0">
+            <h1 className="tp-hero-title" data-testid="text-welcome">
+              Welcome, {firstName}
+            </h1>
+            {totalAlerts > 0 ? (
+              <button
+                type="button"
+                className="tp-hal"
+                onClick={() => document.getElementById("needs-attention")?.scrollIntoView({ behavior: "smooth" })}
+              >
+                <Bell className="h-4 w-4" />
+                <span>
+                  <b>
+                    {totalAlerts} open alert{totalAlerts === 1 ? "" : "s"}
+                  </b>{" "}
+                  need your attention
+                </span>
+                <ChevronDown className="h-4 w-4" />
+              </button>
+            ) : (
+              <p className="tp-subtitle">{property?.name || "Manage your property and requests"}</p>
+            )}
+          </div>
+        </div>
         {showRequests ? (
-          <MetricSummaryCard
-            label="Open requests"
-            value={requestAlerts.length}
-            subLabel={
-              requestAlerts.length === 0 ? "No open cases" : "In progress"
-            }
-            tone={requestAlerts.length > 0 ? "info" : "muted"}
-            icon={Wrench}
-            testId="metric-requests"
-          />
+          <Link href={newRequestHref} className="tp-btn tp-btn-pri">
+            <Plus className="h-4 w-4" />
+            New Request
+          </Link>
         ) : null}
-      </div>
+      </section>
+
+      <TenantBand icon={<Home className="h-5 w-5" />} title="Your home" subtitle="Property, tenancy and shortcuts">
+        <div className="yh-g">
+          <div className="tp-card yh-p">
+            <div className="yh-top">
+              <div className="yh-tx">
+                <p className="hc-k">Your Property</p>
+                <p className="yh-n" data-testid="text-property-name">
+                  {property?.name}
+                </p>
+                <p className="hc-addr" data-testid="text-property-address">
+                  <MapPin className="h-4 w-4 shrink-0" />
+                  {property?.address}
+                </p>
+                <span className="yh-a">
+                  <CheckCircle2 className="h-3.5 w-3.5" />
+                  {tenancy.isActive ? "Active tenancy" : "Inactive tenancy"}
+                </span>
+              </div>
+              <TenantPropertyArt />
+            </div>
+            <div className="yh-d">
+              <p className="yh-td">Tenancy Details</p>
+              <dl className="yh-st">
+                <div>
+                  <dt>Monthly rent</dt>
+                  <dd data-testid="text-monthly-rent">{money(tenancy.monthlyRent)}</dd>
+                </div>
+                <div>
+                  <dt>Deposit</dt>
+                  <dd>{money(tenancy.depositAmount)}</dd>
+                </div>
+                <div>
+                  <dt>Lease start</dt>
+                  <dd data-testid="text-lease-start">
+                    {tenancy.leaseStartDate ? locale.formatDate(tenancy.leaseStartDate) : "Not specified"}
+                  </dd>
+                </div>
+                <div>
+                  <dt>Lease end</dt>
+                  <dd data-testid="text-lease-end">
+                    {tenancy.leaseEndDate ? locale.formatDate(tenancy.leaseEndDate) : "Not specified"}
+                  </dd>
+                </div>
+              </dl>
+              {progress ? (
+                <div className="yh-lb">
+                  <div className="yh-lr">
+                    <span>Lease</span>
+                    <b>
+                      {tenancy.leaseEndDate
+                        ? leaseRemainingLabel(
+                            tenancy.leaseEndDate,
+                            locale.formatDate(tenancy.leaseEndDate),
+                          )
+                        : "Not specified"}
+                    </b>
+                  </div>
+                  <div
+                    className="hc-bar"
+                    role="progressbar"
+                    aria-label="Lease time used"
+                    aria-valuemin={0}
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(progress.percent)}
+                  >
+                    <span style={{ width: `${progress.percent}%` }} />
+                  </div>
+                </div>
+              ) : null}
+              {block ? (
+                <div className="tp-home-extra">
+                  <p className="flex items-center gap-2 text-sm font-semibold">
+                    <Building2 className="h-4 w-4" />
+                    <span data-testid="text-block-name">{block.name}</span>
+                  </p>
+                  <p className="tp-subtitle" data-testid="text-block-address">
+                    {block.address}
+                  </p>
+                </div>
+              ) : null}
+              {notesDisplay ? (
+                <div className="tp-home-extra whitespace-pre-wrap text-sm">{notesDisplay}</div>
+              ) : null}
+            </div>
+          </div>
+
+          {showRent ? (
+            <div className="tp-card yh-r">
+              <div className="yh-rh">
+                <div className="tp-card-icon" style={{ background: "#FCDDDF", color: "#B91C22" }}>
+                  <PoundSterling className="h-4 w-4" />
+                </div>
+                <p className="tp-card-title">{arrearsMinor > 0 ? "Arrears" : "Rent"}</p>
+              </div>
+              <div className="yh-am">
+                <p className={arrearsMinor > 0 ? "yh-v" : "yh-v is-clear"}>
+                  {arrearsMinor > 0 ? formatGbpMinor(arrearsMinor) : formatGbpMinor(0)}
+                </p>
+                <p className="s">{arrearsMinor > 0 ? "Overdue balance" : "No overdue balance"}</p>
+              </div>
+              <div className="yh-nx">
+                <div>
+                  <p className="s">Next payment</p>
+                  <p className="t">
+                    {nextDueDate ? locale.formatDate(String(nextDueDate).slice(0, 10)) : "—"}
+                  </p>
+                </div>
+                <p className="t">{nextAmountMinor != null ? formatGbpMinor(Number(nextAmountMinor) || 0) : "—"}</p>
+              </div>
+              <Link href="/tenant/rent" className="tp-btn tp-btn-soft w-full">
+                View My Rent
+                <ArrowRight className="h-4 w-4" />
+              </Link>
+            </div>
+          ) : null}
+        </div>
+
+        <div className="yh-q" data-testid="tenant-quick-actions" role="group" aria-label="Quick links">
+          <div className="ptiles">
+            {showRent ? (
+              <TenantQuickLink
+                href="/tenant/rent"
+                label="My Rent"
+                detail={overdueChargeCount > 0 ? `${overdueChargeCount} overdue` : "Account up to date"}
+                icon={<PoundSterling className="h-4 w-4" />}
+                bg="#FCDDDF"
+                fg="#A81E24"
+                ac="#EC6A6F"
+              />
+            ) : null}
+            {showRequests ? (
+              <TenantQuickLink
+                href={newRequestHref}
+                label="New Request"
+                detail="Report a repair"
+                icon={<Plus className="h-4 w-4" />}
+                bg="#CFF4F1"
+                fg="#025E59"
+                ac="#03B5AD"
+              />
+            ) : null}
+            <TenantQuickLink
+              href="/tenant/inspections"
+              label="My Inspections"
+              detail={inspectionAlerts.length ? `${inspectionAlerts.length} pending` : "Nothing pending"}
+              icon={<ClipboardCheck className="h-4 w-4" />}
+              bg="#E5E2FC"
+              fg="#3F3699"
+              ac="#6C63D9"
+            />
+            {showRequests ? (
+              <TenantQuickLink
+                href="/tenant/requests"
+                label="My Requests"
+                detail={requestAlerts.length ? `${requestAlerts.length} open` : "No open cases"}
+                icon={<Wrench className="h-4 w-4" />}
+                bg="#DCE5F0"
+                fg="#013765"
+                ac="#013765"
+              />
+            ) : null}
+          </div>
+        </div>
+      </TenantBand>
 
       <TenantHomeAlerts
         inspections={inspectionAlerts}
@@ -436,189 +567,6 @@ export default function TenantHome() {
         showRent={showRent}
         totalAlerts={totalAlerts}
       />
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4 md:gap-6 min-w-0">
-        <Card className="min-w-0 surface-glass-panel surface-glass-hover">
-          <CardHeader className="pb-3">
-            <div className="flex items-center gap-3 min-w-0">
-              <div className="p-2 bg-primary/10 rounded-lg shrink-0">
-                <Home className="h-5 w-5 text-primary" />
-              </div>
-              <CardTitle className={textTruncate}>Your Property</CardTitle>
-            </div>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            <div className="min-w-0">
-              <div className="text-sm text-muted-foreground">Property Name</div>
-              <div
-                className={cn("font-semibold text-lg", textBreak)}
-                data-testid="text-property-name"
-              >
-                {property?.name}
-              </div>
-            </div>
-            <div className="min-w-0">
-              <div className="text-sm text-muted-foreground flex items-center gap-2">
-                <MapPin className="h-4 w-4 shrink-0" />
-                Address
-              </div>
-              <div
-                className={cn("font-medium", textBreak)}
-                data-testid="text-property-address"
-              >
-                {property?.address}
-              </div>
-            </div>
-            {property?.sqft ? (
-              <div>
-                <div className="text-sm text-muted-foreground">Square Footage</div>
-                <div className="font-medium">
-                  {property.sqft.toLocaleString()} sq ft
-                </div>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-
-        {block ? (
-          <Card className="min-w-0 surface-glass-panel surface-glass-hover">
-            <CardHeader className="pb-3">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="p-2 bg-primary/10 rounded-lg shrink-0">
-                  <Building2 className="h-5 w-5 text-primary" />
-                </div>
-                <CardTitle className={textTruncate}>Building Complex</CardTitle>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <div className="text-sm text-muted-foreground">Block Name</div>
-                <div
-                  className={cn("font-semibold text-lg", textBreak)}
-                  data-testid="text-block-name"
-                >
-                  {block.name}
-                </div>
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm text-muted-foreground flex items-center gap-2">
-                  <MapPin className="h-4 w-4 shrink-0" />
-                  Address
-                </div>
-                <div
-                  className={cn("font-medium", textBreak)}
-                  data-testid="text-block-address"
-                >
-                  {block.address}
-                </div>
-              </div>
-            </CardContent>
-          </Card>
-        ) : null}
-
-        <Card className={cn("min-w-0 surface-glass-panel surface-glass-hover", block ? "md:col-span-2" : "")}>
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-3 min-w-0">
-              <div className="flex items-center gap-3 min-w-0">
-                <div className="p-2 bg-primary/10 rounded-lg shrink-0">
-                  <Calendar className="h-5 w-5 text-primary" />
-                </div>
-                <CardTitle className={textTruncate}>Tenancy Details</CardTitle>
-              </div>
-              <StatusBadge
-                tone={tenancy.isActive ? "success" : "muted"}
-                appearance="solid"
-                testId="badge-tenancy-status"
-              >
-                {tenancy.isActive ? "Active" : "Inactive"}
-              </StatusBadge>
-            </div>
-          </CardHeader>
-          <CardContent>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 md:gap-6">
-              <div>
-                <div className="text-sm text-muted-foreground">Lease Start</div>
-                <div className="font-semibold" data-testid="text-lease-start">
-                  {tenancy.leaseStartDate
-                    ? locale.formatDate(tenancy.leaseStartDate)
-                    : "Not specified"}
-                </div>
-              </div>
-              <div>
-                <div className="text-sm text-muted-foreground">Lease End</div>
-                <div className="font-semibold" data-testid="text-lease-end">
-                  {tenancy.leaseEndDate
-                    ? locale.formatDate(tenancy.leaseEndDate)
-                    : "Not specified"}
-                </div>
-              </div>
-              {tenancy.monthlyRent ? (
-                <div>
-                  <div className="text-sm text-muted-foreground">Monthly Rent</div>
-                  <div className="font-semibold" data-testid="text-monthly-rent">
-                    {locale.currencySymbol}
-                    {parseFloat(tenancy.monthlyRent).toLocaleString()}
-                  </div>
-                </div>
-              ) : null}
-              {tenancy.depositAmount ? (
-                <div>
-                  <div className="text-sm text-muted-foreground">Deposit</div>
-                  <div className="font-semibold">
-                    {locale.currencySymbol}
-                    {parseFloat(tenancy.depositAmount).toLocaleString()}
-                  </div>
-                </div>
-              ) : null}
-            </div>
-            {notesDisplay ? (
-              <div className={cn("mt-6 p-4 bg-muted rounded-lg", textBreak)}>
-                <div className="text-sm text-muted-foreground mb-2">Notes</div>
-                <div className="text-sm whitespace-pre-wrap">{notesDisplay}</div>
-              </div>
-            ) : null}
-          </CardContent>
-        </Card>
-      </div>
-
-      <div className="flex flex-wrap gap-2" data-testid="tenant-quick-actions">
-        {showRent ? (
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/tenant/rent">
-              <PoundSterling className="h-4 w-4 mr-1.5" />
-              My Rent
-            </Link>
-          </Button>
-        ) : null}
-        {showRequests ? (
-          <Button variant="outline" size="sm" asChild>
-            <Link
-              href={
-                communicationsEnabled
-                  ? "/tenant/requests/new"
-                  : "/tenant/log-request"
-              }
-            >
-              <MessageSquarePlus className="h-4 w-4 mr-1.5" />
-              New request
-            </Link>
-          </Button>
-        ) : null}
-        <Button variant="outline" size="sm" asChild>
-          <Link href="/tenant/inspections">
-            <ClipboardCheck className="h-4 w-4 mr-1.5" />
-            My Inspections
-          </Link>
-        </Button>
-        {showRequests ? (
-          <Button variant="outline" size="sm" asChild>
-            <Link href="/tenant/requests">
-              <Wrench className="h-4 w-4 mr-1.5" />
-              My Requests
-            </Link>
-          </Button>
-        ) : null}
-      </div>
-    </div>
+    </TenantPage>
   );
 }

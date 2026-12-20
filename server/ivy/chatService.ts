@@ -62,7 +62,7 @@ export async function listConversationMessages(conversationId: string, organizat
 
 type AskSourceRef = { type: string; id: string; label: string; href?: string; updatedAt?: string };
 
-async function persistAskTurn(input: {
+export async function persistAskTurn(input: {
   organizationId: string;
   userId: string;
   conversationId?: string | null;

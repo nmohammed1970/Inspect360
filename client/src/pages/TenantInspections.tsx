@@ -1,33 +1,27 @@
 import { useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
 import { ContextualLink } from "@/navigation";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
-import { Skeleton } from "@/components/ui/skeleton";
-import { ClipboardList, Calendar, MapPin, ArrowRight } from "lucide-react";
+import { Calendar, ClipboardCheck, ClipboardList, List, MapPin, Clock } from "lucide-react";
 import { useLocale } from "@/contexts/LocaleContext";
-import {
-  Breadcrumb,
-  BreadcrumbList,
-  BreadcrumbItem,
-  BreadcrumbPage,
-} from "@/components/ui/breadcrumb";
-import { cn } from "@/lib/utils";
-import { pagePad, cardGrid } from "@/lib/responsive";
-import {
-  formatInspectionStatus,
-  formatInspectionType,
-  inspectionStatusBadgeVariant,
-} from "@shared/inspectionLabels";
 import { useState } from "react";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
+import { formatInspectionStatus, formatInspectionType } from "@shared/inspectionLabels";
+import {
+  TenantBand,
+  TenantEmpty,
+  TenantFilterTiles,
+  TenantFlow,
+  TenantLoading,
+  TenantPage,
+  TenantPageHeader,
+} from "@/components/tenant/tenantUi";
 
 export default function TenantInspections() {
   const locale = useLocale();
   const [page, setPage] = useState(1);
+  const [filter, setFilter] = useState("all");
 
-  const { data: inspectionPage, isLoading, isFetching } = useQuery<{
+  const inspectionsQuery = useQuery<{
     items: any[];
     total: number;
   }>({
@@ -44,165 +38,171 @@ export default function TenantInspections() {
       return res.json();
     },
   });
-  const inspections = inspectionPage?.items ?? [];
-  const inspectionTotal = inspectionPage?.total ?? 0;
+  const inspections = inspectionsQuery.data?.items ?? [];
+  const inspectionTotal = inspectionsQuery.data?.total ?? 0;
 
-  const active = inspections.filter(
-    (i) => i.status === "scheduled" || i.status === "in_progress",
-  );
-  const completed = inspections.filter((i) => i.status === "completed");
+  const counts = {
+    all: inspections.length,
+    todo: inspections.filter((i) => i.status === "scheduled").length,
+    progress: inspections.filter((i) => i.status === "in_progress").length,
+    done: inspections.filter((i) => i.status === "completed").length,
+  };
+
+  const visible = inspections
+    .filter((i) => {
+      if (filter === "todo") return i.status === "scheduled";
+      if (filter === "progress") return i.status === "in_progress";
+      if (filter === "done") return i.status === "completed";
+      return true;
+    })
+    .slice()
+    .sort((a, b) => {
+      const ad = a.scheduledDate ? new Date(a.scheduledDate).getTime() : Number.MAX_SAFE_INTEGER;
+      const bd = b.scheduledDate ? new Date(b.scheduledDate).getTime() : Number.MAX_SAFE_INTEGER;
+      return ad - bd;
+    });
+
+  if (inspectionsQuery.isLoading) {
+    return <TenantLoading variant="list" onRetry={() => inspectionsQuery.refetch()} />;
+  }
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbPage>My Inspections</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-
-      <div>
-        <h1 className="text-xl md:text-2xl lg:text-3xl font-bold" data-testid="text-tenant-inspections-title">
-          My Inspections
-        </h1>
-        <p className="text-sm md:text-base text-muted-foreground mt-1">
-          Inspections assigned to you to complete
-        </p>
-      </div>
-
-      {isLoading ? (
-        <div className="space-y-3">
-          <Skeleton className="h-36 w-full" />
-          <Skeleton className="h-36 w-full" />
-        </div>
-      ) : active.length === 0 && completed.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12">
-            <ClipboardList className="mb-4 h-12 w-12 text-muted-foreground" />
-            <p className="text-lg font-medium" data-testid="text-tenant-inspections-empty">
-              No inspections assigned
-            </p>
-            <p className="text-sm text-muted-foreground">
-              When your property manager assigns an inspection to you, it will appear here.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <>
-          {active.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold tracking-tight">To complete</h2>
-              <div className={cardGrid}>
-                {active.map((inspection) => (
-                  <InspectionCard
-                    key={inspection.id}
-                    inspection={inspection}
-                    locale={locale}
-                    primary
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-
-          {completed.length > 0 && (
-            <section className="space-y-3">
-              <h2 className="text-sm font-semibold tracking-tight">Completed</h2>
-              <div className={cardGrid}>
-                {completed.map((inspection) => (
-                  <InspectionCard
-                    key={inspection.id}
-                    inspection={inspection}
-                    locale={locale}
-                    primary={false}
-                  />
-                ))}
-              </div>
-            </section>
-          )}
-        </>
-      )}
-      <ListPagination
-        page={page}
-        pageSize={LIST_PAGE_SIZE}
-        total={inspectionTotal}
-        isFetching={isFetching}
-        onPageChange={setPage}
-        noun="inspections"
+    <TenantPage>
+      <TenantPageHeader
+        title="My Inspections"
+        subtitle="Inspections assigned to you to complete"
+        testId="text-tenant-inspections-title"
       />
-    </div>
-  );
-}
 
-function InspectionCard({
-  inspection,
-  locale,
-  primary,
-}: {
-  inspection: any;
-  locale: ReturnType<typeof useLocale>;
-  primary: boolean;
-}) {
-  const locationName =
-    inspection.property?.name || inspection.block?.name || "Property";
-  const address =
-    inspection.property?.address || inspection.block?.address || "";
-  const typeLabel =
-    inspection.templateName || formatInspectionType(inspection.type);
-
-  return (
-    <Card className="flex flex-col" data-testid={`card-tenant-inspection-${inspection.id}`}>
-      <CardHeader className="pb-2">
-        <div className="flex items-start justify-between gap-2">
-          <CardTitle className="text-base md:text-lg leading-snug">{locationName}</CardTitle>
-          <Badge variant={inspectionStatusBadgeVariant(inspection.status)}>
-            {formatInspectionStatus(inspection.status)}
-          </Badge>
-        </div>
-        <CardDescription className="flex items-center gap-1">
-          <MapPin className="h-3 w-3 shrink-0" />
-          <span className="truncate">{address || "No address"}</span>
-        </CardDescription>
-      </CardHeader>
-      <CardContent className="mt-auto space-y-3">
-        <div className="space-y-1 text-sm">
-          <p className="font-medium text-foreground">{typeLabel}</p>
-          <div className="flex items-center gap-2 text-muted-foreground">
-            <Calendar className="h-4 w-4" />
-            <span>
-              {inspection.scheduledDate
-                ? locale.formatDate(new Date(inspection.scheduledDate))
-                : "Not scheduled"}
+      <TenantBand
+        icon={<ClipboardCheck className="h-5 w-5" />}
+        title="Assigned inspections"
+        subtitle="Complete these for your property manager"
+        tone="purple"
+      >
+        <TenantFilterTiles
+          value={filter}
+          onChange={setFilter}
+          tiles={[
+            { id: "all", label: "All", sub: "Assigned to you", count: counts.all, icon: <List className="h-4 w-4" />, tone: "navy" },
+            { id: "todo", label: "To do", sub: "Not started yet", count: counts.todo, icon: <Clock className="h-4 w-4" />, tone: "pink", countColor: counts.todo ? "#C42127" : undefined },
+            { id: "progress", label: "In progress", sub: "Started, not submitted", count: counts.progress, icon: <ClipboardList className="h-4 w-4" />, tone: "navy" },
+            { id: "done", label: "Completed", sub: "Submitted to your manager", count: counts.done, icon: <ClipboardCheck className="h-4 w-4" />, tone: "green", countColor: "#1F6B3A" },
+          ]}
+        />
+        <div className="tp-card">
+          <div className="tp-card-head">
+            <div className="tp-card-icon tone-purple">
+              <ClipboardList className="h-4 w-4" />
+            </div>
+            <div className="min-w-0 flex-1">
+              <p className="tp-card-title">
+                {filter === "todo"
+                  ? "To do"
+                  : filter === "progress"
+                    ? "In progress"
+                    : filter === "done"
+                      ? "Completed"
+                      : "All inspections"}
+              </p>
+              <p className="tp-subtitle">Soonest due first</p>
+            </div>
+            <span className="tp-pill tp-pill-purple">
+              {visible.length} inspection{visible.length === 1 ? "" : "s"}
             </span>
           </div>
+          {visible.length === 0 ? (
+            <TenantEmpty
+              icon={<ClipboardList className="h-5 w-5" />}
+              title="No inspections assigned"
+              description="When your property manager assigns an inspection to you, it will appear here."
+            >
+              <TenantFlow
+                steps={[
+                  { title: "You get a notification", detail: "When one is assigned" },
+                  { title: "Go room by room", detail: "Add photos and notes as you go" },
+                  { title: "Submit it", detail: "Your property manager reviews it" },
+                ]}
+              />
+            </TenantEmpty>
+          ) : (
+            <div className="tp-table tp-insp-table">
+              <div className="tp-insp-row is-head">
+                <span>Inspection</span>
+                <span className="cdue">Due</span>
+                <span className="cstat">Status</span>
+                <span className="cact tp-money">Action</span>
+              </div>
+              {visible.map((inspection) => {
+                const locationName = inspection.property?.name || inspection.block?.name || "Property";
+                const address = inspection.property?.address || inspection.block?.address || "";
+                const typeLabel = inspection.templateName || formatInspectionType(inspection.type);
+                const primary = inspection.status === "scheduled" || inspection.status === "in_progress";
+                const tone =
+                  inspection.status === "completed"
+                    ? { bg: "#E6F6EC", fg: "#1F6B3A" }
+                    : inspection.status === "in_progress"
+                      ? { bg: "#CFF4F1", fg: "#025E59" }
+                      : { bg: "#FCDDDF", fg: "#A81E24" };
+                return (
+                  <div key={inspection.id} className="tp-insp-row" data-testid={`card-tenant-inspection-${inspection.id}`}>
+                    <div className="tp-charge">
+                      <div className="tp-charge-icon" style={{ background: tone.bg, color: tone.fg }}>
+                        <ClipboardCheck className="h-4 w-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold">{locationName}</p>
+                        <p className="tp-subtitle flex items-center gap-1">
+                          <MapPin className="h-3 w-3" />
+                          {address || typeLabel}
+                        </p>
+                      </div>
+                    </div>
+                    <div className="cdue text-sm" style={{ color: "#4B5D75" }}>
+                      <Calendar className="mr-1 inline h-4 w-4" />
+                      {inspection.scheduledDate
+                        ? locale.formatDate(new Date(inspection.scheduledDate))
+                        : "Not scheduled"}
+                    </div>
+                    <div className="cstat">
+                      <span className="tp-pill" style={{ background: tone.bg, color: tone.fg }}>
+                        {formatInspectionStatus(inspection.status)}
+                      </span>
+                    </div>
+                    <div className="cact">
+                      <Button asChild variant={primary ? "default" : "outline"} size="sm">
+                        <ContextualLink
+                          href={`/tenant/inspections/${inspection.id}/capture`}
+                          fromLabel="Inspections"
+                          data-testid={
+                            primary
+                              ? `button-start-inspection-${inspection.id}`
+                              : `button-view-inspection-${inspection.id}`
+                          }
+                        >
+                          {inspection.status === "in_progress"
+                            ? "Continue"
+                            : inspection.status === "completed"
+                              ? "View"
+                              : "Start"}
+                        </ContextualLink>
+                      </Button>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          )}
         </div>
-        {primary ? (
-          <Button asChild className="w-full" data-testid={`button-start-inspection-${inspection.id}`}>
-            <ContextualLink
-              href={`/tenant/inspections/${inspection.id}/capture`}
-              fromLabel="Inspections"
-            >
-              {inspection.status === "in_progress" ? "Continue inspection" : "Start inspection"}
-              <ArrowRight className="ml-2 h-4 w-4" />
-            </ContextualLink>
-          </Button>
-        ) : (
-          <Button
-            asChild
-            variant="outline"
-            className="w-full"
-            data-testid={`button-view-inspection-${inspection.id}`}
-          >
-            <ContextualLink
-              href={`/tenant/inspections/${inspection.id}/capture`}
-              fromLabel="Inspections"
-            >
-              View inspection
-            </ContextualLink>
-          </Button>
-        )}
-      </CardContent>
-    </Card>
+        <ListPagination
+          page={page}
+          pageSize={LIST_PAGE_SIZE}
+          total={inspectionTotal}
+          isFetching={inspectionsQuery.isFetching}
+          onPageChange={setPage}
+          noun="inspections"
+        />
+      </TenantBand>
+    </TenantPage>
   );
 }

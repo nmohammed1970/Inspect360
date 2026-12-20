@@ -12,12 +12,14 @@ import {
   ActivityIndicator,
   Alert,
   Keyboard,
+  Image,
   type KeyboardEvent,
 } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import * as ImagePicker from 'expo-image-picker';
 import { Bot, ImagePlus, Plus, Send, X } from 'lucide-react-native';
+import { getAPI_URL } from '../services/api';
 import { tenantService, uploadTenantObject, type TenantChatMessage } from '../services/tenant';
 import { useTenantPortalFlags } from '../hooks/useTenantPortalFlags';
 import { useTheme } from '../contexts/ThemeContext';
@@ -125,6 +127,12 @@ export default function TenantAIChatbot() {
   }, [open]);
 
   if (!flags.chatbotEnabled) return null;
+
+  const resolveChatImageUrl = (path: string) => {
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    if (path.startsWith('/')) return `${getAPI_URL()}${path}`;
+    return `${getAPI_URL()}/objects/${path}`;
+  };
 
   const handleSend = () => {
     const text = message.trim();
@@ -314,16 +322,25 @@ export default function TenantAIChatbot() {
                             },
                       ]}
                     >
+                      {item.imageUrl ? (
+                        <Image
+                          source={{ uri: resolveChatImageUrl(item.imageUrl) }}
+                          style={styles.chatImage}
+                          accessibilityLabel="Uploaded maintenance photo"
+                        />
+                      ) : null}
                       {isUser ? (
-                        <Text
-                          style={{
-                            color: '#fff',
-                            fontSize: getFontSize(14),
-                            lineHeight: 20,
-                          }}
-                        >
-                          {item.content}
-                        </Text>
+                        item.content ? (
+                          <Text
+                            style={{
+                              color: '#fff',
+                              fontSize: getFontSize(14),
+                              lineHeight: 20,
+                            }}
+                          >
+                            {item.content}
+                          </Text>
+                        ) : null
                       ) : (
                         <ChatMarkdown
                           content={item.content}
@@ -353,16 +370,33 @@ export default function TenantAIChatbot() {
             ) : null}
 
             {!showConversations && pendingImage ? (
-              <Text
+              <View
                 style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: spacing.sm,
                   paddingHorizontal: spacing.md,
                   paddingTop: spacing.xs,
-                  color: themeColors.text?.secondary,
-                  fontSize: getFontSize(12),
                 }}
               >
-                Photo attached. Send a message or type skip.
-              </Text>
+                <Image
+                  source={{ uri: resolveChatImageUrl(pendingImage) }}
+                  style={styles.pendingThumb}
+                  accessibilityLabel="Attached maintenance photo"
+                />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: themeColors.text?.secondary,
+                    fontSize: getFontSize(12),
+                  }}
+                >
+                  Photo ready to send
+                </Text>
+                <TouchableOpacity onPress={() => setPendingImage(null)} accessibilityLabel="Remove attached photo">
+                  <Text style={{ color: themeColors.destructive?.DEFAULT ?? '#ef4444' }}>Remove</Text>
+                </TouchableOpacity>
+              </View>
             ) : null}
 
             {!showConversations ? (
@@ -476,6 +510,17 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+  },
+  chatImage: {
+    width: 180,
+    height: 140,
+    borderRadius: borderRadius.md,
+    marginBottom: spacing.xs,
+  },
+  pendingThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: borderRadius.md,
   },
   composer: {
     flexDirection: 'row',

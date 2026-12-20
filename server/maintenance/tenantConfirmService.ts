@@ -12,12 +12,42 @@ export async function listOrgMaintenanceCategories(organizationId: string): Prom
   return Array.from(new Set(names));
 }
 
+async function bridgeTenantRequestToCase(input: {
+  organizationId: string;
+  request: any;
+  userId: string;
+}) {
+  if (!input.request?.id) return;
+  try {
+    const { ensureCaseLinkedToMaintenanceRequest } = await import(
+      "../communications/maintenanceBridge"
+    );
+    await ensureCaseLinkedToMaintenanceRequest({
+      organizationId: input.organizationId,
+      maintenanceRequestId: input.request.id,
+      title: input.request.title,
+      description: input.request.description,
+      priority: input.request.priority,
+      propertyId: input.request.propertyId,
+      blockId: input.request.blockId,
+      reportedByUserId: input.userId,
+      tenantId: input.userId,
+      source: input.request.source || "tenant_portal",
+      actorUserId: input.userId,
+    });
+  } catch (error) {
+    console.error("[communications] failed to bridge tenant maintenance request", error);
+  }
+}
+
 async function afterRequestCreated(input: {
   organizationId: string;
   request: any;
   userId: string;
   userRole: string;
 }) {
+  await bridgeTenantRequestToCase(input);
+
   void import("./notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
     notifyMaintenanceAdminsOfNewRequest({
       organizationId: input.request.organizationId,
@@ -72,6 +102,13 @@ export async function confirmTenantMaintenanceChat(input: {
 
   if (chat.maintenanceRequestId) {
     const existing = await storage.getMaintenanceRequest(chat.maintenanceRequestId);
+    if (existing) {
+      await bridgeTenantRequestToCase({
+        organizationId: user.organizationId,
+        request: existing,
+        userId: input.userId,
+      });
+    }
     return { request: existing, duplicate: true };
   }
 
@@ -82,6 +119,13 @@ export async function confirmTenantMaintenanceChat(input: {
     .limit(1);
   if (prior) {
     const existing = await storage.getMaintenanceRequest(prior.maintenanceRequestId);
+    if (existing) {
+      await bridgeTenantRequestToCase({
+        organizationId: user.organizationId,
+        request: existing,
+        userId: input.userId,
+      });
+    }
     return { request: existing, duplicate: true };
   }
 
@@ -98,6 +142,13 @@ export async function confirmTenantMaintenanceChat(input: {
       .limit(1);
     if (bySubmit) {
       const existing = await storage.getMaintenanceRequest(bySubmit.maintenanceRequestId);
+      if (existing) {
+        await bridgeTenantRequestToCase({
+          organizationId: user.organizationId,
+          request: existing,
+          userId: input.userId,
+        });
+      }
       return { request: existing, duplicate: true };
     }
   }
@@ -157,6 +208,13 @@ export async function confirmTenantMaintenanceChat(input: {
       const existingChat = await storage.getMaintenanceChatById(chat.id);
       if (existingChat?.maintenanceRequestId) {
         const existing = await storage.getMaintenanceRequest(existingChat.maintenanceRequestId);
+        if (existing) {
+          await bridgeTenantRequestToCase({
+            organizationId: user.organizationId,
+            request: existing,
+            userId: input.userId,
+          });
+        }
         return { request: existing, duplicate: true };
       }
     }

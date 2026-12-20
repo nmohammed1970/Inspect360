@@ -79,15 +79,15 @@ export default function TenantLogin() {
   };
 
   return (
-    <div className="min-h-dvh flex items-start sm:items-center justify-center overflow-y-auto bg-gradient-to-br from-[hsl(190,27%,96%)] via-background to-[hsl(207,40%,92%)] p-4 py-8">
-      <Card className="w-full max-w-md min-w-0 surface-glass shadow-card">
+    <div className="tp-login">
+      <Card className="tp-login-card w-full max-w-md min-w-0 shadow-none">
         <CardHeader className="space-y-4 text-center">
           <div className="flex justify-center">
             <img src={BRAND_LOGO_MASTER} alt="Inspect360" className="h-14 sm:h-16 w-auto object-contain" />
           </div>
           <div>
-            <CardTitle className="font-heading text-xl sm:text-2xl font-bold">Tenant Portal</CardTitle>
-            <CardDescription>Access your property information and maintenance</CardDescription>
+            <CardTitle className="font-heading text-xl sm:text-2xl font-bold text-[color:var(--brand-navy)]">Tenant Portal</CardTitle>
+            <CardDescription>Sign in to manage your home, rent, and requests</CardDescription>
           </div>
         </CardHeader>
         <CardContent>

@@ -19,6 +19,7 @@ import {
   tenantIvyShouldSearchKnowledgeBase,
 } from "./tenant/tenantIvyScope";
 import { handleTenantIvyMaintenanceChat } from "./tenant/handleTenantIvyMaintenanceChat";
+import { isSafeChatImageUrl } from "./chat/chatImageUrl";
 import {
   buildWorkOrderIdentity,
   canAccessWorkOrder,
@@ -33590,7 +33591,12 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const messages = await storage.getChatMessages(id);
-      res.json(messages);
+      res.json(
+        messages.map((message) => ({
+          ...message,
+          imageUrl: isSafeChatImageUrl(message.imageUrl) ? message.imageUrl : null,
+        })),
+      );
     } catch (error: any) {
       console.error("[Chatbot] Error fetching messages:", error);
       res.status(500).json({ message: "Failed to fetch messages" });
@@ -33602,8 +33608,13 @@ ${optionalNotes || "No details provided."}`;
     try {
       const { id } = req.params;
       const content = typeof req.body?.content === "string" ? req.body.content : "";
-      const imageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl : null;
+      const rawImageUrl = typeof req.body?.imageUrl === "string" ? req.body.imageUrl.trim() : "";
+      const imageUrl = rawImageUrl ? rawImageUrl : null;
       const user = await storage.getUser(req.user.id);
+
+      if (imageUrl && !isSafeChatImageUrl(imageUrl)) {
+        return res.status(400).json({ message: "Image URL is invalid" });
+      }
 
       if ((!content || content.trim().length === 0) && !imageUrl) {
         return res.status(400).json({ message: "Message content is required" });
@@ -33622,6 +33633,7 @@ ${optionalNotes || "No details provided."}`;
         conversationId: id,
         role: "user",
         content: (content && String(content).trim()) || "See image",
+        imageUrl: imageUrl || null,
         sourceDocs: [],
       });
 
@@ -34187,6 +34199,27 @@ ${optionalNotes || "No details provided."}`;
       ).catch((error) =>
         console.error("[ivy] failed to load tenant coordination", error),
       );
+
+      try {
+        const { ensureCaseLinkedToMaintenanceRequest } = await import(
+          "./communications/maintenanceBridge"
+        );
+        await ensureCaseLinkedToMaintenanceRequest({
+          organizationId: maintenanceRequest.organizationId,
+          maintenanceRequestId: maintenanceRequest.id,
+          title: maintenanceRequest.title,
+          description: maintenanceRequest.description,
+          priority: maintenanceRequest.priority,
+          propertyId: maintenanceRequest.propertyId,
+          blockId: maintenanceRequest.blockId,
+          reportedByUserId: userId,
+          tenantId: userId,
+          source: "tenant_portal",
+          actorUserId: userId,
+        });
+      } catch (error) {
+        console.error("[communications] failed to bridge tenant maintenance request", error);
+      }
 
       void import("./maintenance/autopilotPipeline").then(({ scheduleMaintenancePipelineAfterConfirm }) =>
         scheduleMaintenancePipelineAfterConfirm({
