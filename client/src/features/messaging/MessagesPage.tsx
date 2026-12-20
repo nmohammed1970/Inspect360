@@ -36,6 +36,9 @@ export default function MessagesPage() {
   });
 
   const isMaintenanceThread = activeConversationDetail?.type === "maintenance";
+  const canViewMaintenanceRequest = Boolean(
+    activeConversationDetail?.maintenanceRequest?.requestId,
+  );
 
   useEffect(() => {
     if (!activeConversationDetail) return;
@@ -81,18 +84,20 @@ export default function MessagesPage() {
 
   const headerTrailing = useMemo(
     () =>
-      isMaintenanceThread ? (
-        <Button
-          variant="outline"
-          size="sm"
-          className="h-8 shrink-0"
-          onClick={viewMaintenanceRequest}
-          data-testid="button-view-maintenance-request"
-        >
-          View request
-        </Button>
+      canViewMaintenanceRequest ? (
+        <div className="flex shrink-0 items-center gap-2">
+          <Button
+            variant="outline"
+            size="sm"
+            className="h-8 shrink-0"
+            onClick={viewMaintenanceRequest}
+            data-testid="button-view-maintenance-request"
+          >
+            View request
+          </Button>
+        </div>
       ) : null,
-    [isMaintenanceThread, activeConversationDetail, user?.role],
+    [canViewMaintenanceRequest, activeConversationDetail, user?.role],
   );
 
   const isTenant = user?.role === "tenant";
@@ -100,8 +105,8 @@ export default function MessagesPage() {
   return (
     <div
       className={cn(
-        "flex min-h-0 w-full overflow-hidden bg-background",
-        isTenant ? "tp-messages" : "h-[calc(100vh-3.5rem)]",
+        "flex min-h-0 w-full flex-col overflow-hidden",
+        isTenant ? "tp-messages" : "h-[calc(100vh-3.5rem)] bg-[#f4f7f9]",
       )}
     >
       {isTenant ? (
@@ -114,11 +119,25 @@ export default function MessagesPage() {
             <p className="tp-subtitle">Chat with your property manager and maintenance team</p>
           </div>
         </div>
-      ) : null}
-      <div className={cn(isTenant && "tp-messages-frame")}>
+      ) : (
+        <div className="shrink-0 px-4 pb-3 pt-4 md:px-5">
+          <h1 className="text-xl font-semibold text-[color:var(--brand-navy)]">Messages</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Direct is for people. Maintenance is for discussions about a repair request.
+          </p>
+        </div>
+      )}
+      <div
+        className={cn(
+          "flex overflow-hidden",
+          isTenant
+            ? "tp-messages-frame"
+            : "mx-4 mb-4 min-h-0 flex-1 rounded-xl border bg-background shadow-sm md:mx-5",
+        )}
+      >
       <aside
         className={cn(
-          "flex w-full flex-col border-r md:w-80 lg:w-96",
+          "flex w-full flex-col border-r bg-background md:w-[22rem] lg:w-[26rem]",
           activeId ? "hidden md:flex" : "flex",
         )}
       >
@@ -140,9 +159,12 @@ export default function MessagesPage() {
         )}
       >
         {!activeId ? (
-          <div className="flex flex-1 flex-col items-center justify-center gap-3 text-muted-foreground">
+          <div className="flex flex-1 flex-col items-center justify-center gap-3 bg-[#f7fafb] px-6 text-center text-muted-foreground">
             <MessageSquare className="h-10 w-10 opacity-40" />
-            <p className="text-sm">Select a conversation or start a new one</p>
+            <p className="text-base font-semibold text-[color:var(--brand-navy)]">Select a conversation</p>
+            <p className="max-w-sm text-sm">
+              Open a chat from the list on the left. Use Direct for people, and Maintenance for a repair request.
+            </p>
             {isTenant ? (
               <>
                 <p className="text-xs">Your messages with the property team appear here.</p>

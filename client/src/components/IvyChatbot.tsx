@@ -108,19 +108,7 @@ export function IvyChatbot() {
       ) : null}
 
       {!isOpen ? (
-        <div className="group/ivy-fab fixed bottom-6 right-6 z-[99999] flex items-end gap-2">
-          <div
-            className={cn(
-              "mb-2 max-w-[200px] rounded-2xl bg-[color:var(--brand-deep-navy)] px-3 py-2 text-left text-xs text-white shadow-lg",
-              "pointer-events-none opacity-0 transition-opacity duration-150",
-              "group-hover/ivy-fab:opacity-100 group-focus-within/ivy-fab:opacity-100",
-            )}
-            data-testid="ivy-fab-tip"
-            aria-hidden
-          >
-            <span className="font-medium">Hi, I&apos;m IVY.</span>
-            <span className="mt-0.5 block text-white/80">Ask me anything about operations.</span>
-          </div>
+        <div className="fixed bottom-6 right-6 z-[99999]">
           <button
             type="button"
             onClick={() => setIsOpen(true)}
@@ -141,6 +129,18 @@ export function IvyChatbot() {
                 : "Open IVY Digital Employee. Hi, I'm IVY. Ask me anything about operations."
             }
           >
+            <span
+              className={cn(
+                "absolute right-full bottom-2 mr-2 max-w-[200px] rounded-2xl bg-[color:var(--brand-deep-navy)] px-3 py-2 text-left text-xs text-white shadow-lg",
+                "pointer-events-none opacity-0 transition-opacity duration-150",
+                "group-hover/ivy-btn:opacity-100 group-focus-visible/ivy-btn:opacity-100",
+              )}
+              data-testid="ivy-fab-tip"
+              aria-hidden
+            >
+              <span className="font-medium">Hi, I&apos;m IVY.</span>
+              <span className="mt-0.5 block text-white/80">Ask me anything about operations.</span>
+            </span>
             <span
               className="pointer-events-none absolute inset-1 rounded-full bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.95),transparent_55%)]"
               aria-hidden

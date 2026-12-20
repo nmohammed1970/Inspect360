@@ -11,6 +11,10 @@ import {
   formatForbiddenCrudReply,
   isActCrudIntent,
 } from "./crudPolicy";
+import {
+  IVY_CARRY_OUT_INSPECTION_REPLY,
+  isCarryOutInspectionIntent,
+} from "@shared/ivyInspectionCarryOut";
 
 export type AskGuardDecision =
   | { allowed: true; reason: string; directReply?: string }
@@ -190,6 +194,7 @@ export const IVY_ASK_GUARDRAIL_RULES = `GUARDRAILS (strict, mandatory):
 - Answer ONLY about THIS organisation's Inspect360 property operations (properties/units, blocks, inspections, compliance, maintenance, work orders, communications, IVY decisions/LiveFlow/watch/briefing) using DATA.
 - ${IVY_DOMAIN_GLOSSARY}
 - Portfolio CRUD (properties/units, blocks, inspections, maintenance, work orders, compliance notes) is handled by Instruct Act with preview/confirm — never invent “I cannot assist with changes” for those.
+- You may create, schedule, assign, and summarise inspections. Never carry out, start, perform, complete, or capture an inspection. If asked, reply: Sorry, I'm not allowed to do this.
 - Never offer to create/edit/delete contacts, team members, staff accounts, roles, or teams — those are human-only.
 - If the user asks anything outside that scope: refuse. Do not answer partially. Do not roleplay around the refuse.
 - Never invent figures, entities, or other organisations' data.
@@ -201,7 +206,10 @@ export const IVY_ASK_GUARDRAIL_RULES = `GUARDRAILS (strict, mandatory):
  * Strict classifier: hard-deny first, then require a positive ops match.
  * Empty / tiny messages deny. Explain-this-page always allow.
  */
-export function evaluateAskGuardrails(message: string): AskGuardDecision {
+export function evaluateAskGuardrails(
+  message: string,
+  contextType?: string | null,
+): AskGuardDecision {
   const raw = String(message || "").trim();
   if (!raw) {
     return {
@@ -236,6 +244,14 @@ export function evaluateAskGuardrails(message: string): AskGuardDecision {
       allowed: false,
       reason: `forbidden_${forbidden}`,
       refusal: formatForbiddenCrudReply(forbidden),
+    };
+  }
+
+  if (isCarryOutInspectionIntent(raw, contextType)) {
+    return {
+      allowed: true,
+      reason: "inspection_carry_out",
+      directReply: IVY_CARRY_OUT_INSPECTION_REPLY,
     };
   }
 

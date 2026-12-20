@@ -1269,6 +1269,7 @@
 .tp-messages {
   display: flex;
   flex-direction: column;
+  height: calc(100vh - 4rem);
   min-height: calc(100vh - 4rem);
   padding: 20px 24px 24px;
 }
@@ -1306,7 +1307,7 @@
 .tp-messages-frame {
   display: flex;
   flex: 1;
-  min-height: 28rem;
+  min-height: 0;
   overflow: hidden;
   border: 1px solid #e1e8ef;
   border-radius: 18px;

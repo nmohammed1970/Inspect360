@@ -52,6 +52,8 @@ import {
 } from "@/components/ui/sheet";
 import { cn } from "@/lib/utils";
 import { getTeamRoleDisplayLabel } from "@shared/roleLabels";
+import { StatusPill } from "@/components/workspace/StatusPill";
+import { maintenanceRequestStatusTone } from "@shared/statusPriorityStyles";
 import {
   conversationAvatarFallback,
   conversationAvatarSrc,
@@ -78,6 +80,7 @@ import {
   REACTION_EMOJIS,
   formatMessageDay,
   formatMessageTime,
+  humanizeMaintenanceStatus,
   lastSeenLabel,
   receiptStatus,
 } from "../messagingFormat";
@@ -153,7 +156,8 @@ export const ChatThread = ({
     return () => removeViewingConversation(activeId);
   }, [activeId, active]);
 
-  const { data: activeConversationDetail } = useQuery<MessagingConversation>({
+  const { data: activeConversationDetail, isLoading: loadingConversation } =
+    useQuery<MessagingConversation>({
     queryKey: ["/api/messaging/conversations", activeId, "detail"],
     queryFn: async () => {
       const res = await apiRequest(
@@ -563,12 +567,13 @@ export const ChatThread = ({
   const peers =
     activeConversation?.participants.filter((p) => p.id !== user?.id) ?? [];
   const isMaintenanceThread = activeConversation?.type === "maintenance";
+  const maintenanceMeta = activeConversation?.maintenanceRequest;
   const headerSubtitle = isMaintenanceThread
     ? [
-        activeConversation?.maintenanceRequest?.reference,
-        activeConversation?.maintenanceRequest?.propertyLabel,
-        activeConversation?.maintenanceRequest?.status
-          ? `Status: ${activeConversation.maintenanceRequest.status}`
+        maintenanceMeta?.reference,
+        maintenanceMeta?.propertyLabel,
+        maintenanceMeta?.status
+          ? humanizeMaintenanceStatus(maintenanceMeta.status)
           : null,
       ]
         .filter(Boolean)
@@ -603,12 +608,12 @@ export const ChatThread = ({
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <header
         className={cn(
-          "flex items-center gap-2 border-b",
-          compact ? "px-2 py-2" : "gap-3 px-3 py-2.5",
+          "flex items-start gap-2 border-b bg-background",
+          compact ? "px-2 py-2" : "flex-wrap gap-3 px-4 py-3",
         )}
       >
         {headerLeading}
-        <Avatar className={cn(compact ? "h-8 w-8" : "h-9 w-9")}>
+        <Avatar className={cn("mt-0.5", compact ? "h-8 w-8" : "h-10 w-10")}>
           <AvatarImage
             src={conversationAvatarSrc(activeConversation, peers[0])}
           />
@@ -616,52 +621,105 @@ export const ChatThread = ({
             {conversationAvatarFallback(activeConversation, peers[0])}
           </AvatarFallback>
         </Avatar>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-semibold">
-            {activeConversation?.title || "Conversation"}
-          </p>
-          <p className="truncate text-xs text-muted-foreground">
-            {typingLabel || headerSubtitle}
-          </p>
+        <div className="min-w-0 flex-1 basis-[12rem]">
+          {loadingConversation && !activeConversation ? (
+            <p className="text-sm font-semibold text-[color:var(--brand-navy)]">
+              Loading conversation…
+            </p>
+          ) : (
+            <>
+              {!compact ? (
+                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                  {isMaintenanceThread ? "Maintenance discussion" : "Direct chat"}
+                </p>
+              ) : null}
+              <p
+                className={cn(
+                  "text-sm font-semibold text-[color:var(--brand-navy)]",
+                  compact ? "truncate" : "line-clamp-2",
+                )}
+              >
+                {activeConversation?.title || "Conversation"}
+              </p>
+              {typingLabel ? (
+                <p className="truncate text-xs text-muted-foreground">{typingLabel}</p>
+              ) : isMaintenanceThread && !compact ? (
+                maintenanceMeta ? (
+                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+                    <span className="min-w-0 break-words">
+                      <span className="text-muted-foreground">Property </span>
+                      <span className="font-medium text-foreground">
+                        {maintenanceMeta.propertyLabel || "No property linked"}
+                      </span>
+                    </span>
+                    {maintenanceMeta.reference ? (
+                      <span>
+                        <span className="text-muted-foreground">Reference </span>
+                        <span className="font-medium text-foreground">
+                          {maintenanceMeta.reference}
+                        </span>
+                      </span>
+                    ) : null}
+                    {maintenanceMeta.status ? (
+                      <StatusPill tone={maintenanceRequestStatusTone(maintenanceMeta.status)}>
+                        {humanizeMaintenanceStatus(maintenanceMeta.status)}
+                      </StatusPill>
+                    ) : null}
+                  </div>
+                ) : (
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    Request details unavailable
+                  </p>
+                )
+              ) : (
+                <p className="truncate text-xs text-muted-foreground">{headerSubtitle}</p>
+              )}
+            </>
+          )}
         </div>
-        {showPeople && !compact && (
-          <Button
-            variant="ghost"
-            size="sm"
-            className="h-8 shrink-0 gap-1.5"
-            onClick={() => {
-              setPeopleOpen(true);
-              queryClient.invalidateQueries({
-                queryKey: [
-                  "/api/messaging/conversations",
-                  activeId,
-                  "detail",
-                ],
-              });
-            }}
-            data-testid="button-thread-people"
-          >
-            <Users className="h-4 w-4" />
-            <span className="hidden sm:inline">People</span>
-            {(activeConversation?.participants.length ?? 0) > 0 && (
-              <span className="text-xs text-muted-foreground">
-                {activeConversation?.participants.length}
-              </span>
-            )}
-          </Button>
-        )}
-        {showSearch && (
-          <Button
-            variant="ghost"
-            size="icon"
-            className={compact ? "h-7 w-7" : undefined}
-            onClick={() => setSearchOpen((v) => !v)}
-            data-testid="button-thread-search"
-          >
-            <Search className="h-4 w-4" />
-          </Button>
-        )}
-        {headerTrailing}
+        <div className="ml-auto flex shrink-0 items-center gap-1">
+          {showPeople && !compact && activeConversation && (
+            <Button
+              variant="ghost"
+              size="sm"
+              className="h-8 shrink-0 gap-1.5"
+              onClick={() => {
+                setPeopleOpen(true);
+                queryClient.invalidateQueries({
+                  queryKey: [
+                    "/api/messaging/conversations",
+                    activeId,
+                    "detail",
+                  ],
+                });
+              }}
+              aria-label="People in this conversation"
+              data-testid="button-thread-people"
+            >
+              <Users className="h-4 w-4" />
+              <span className="hidden sm:inline">People</span>
+              {(activeConversation?.participants.length ?? 0) > 0 && (
+                <span className="text-xs text-muted-foreground">
+                  {activeConversation?.participants.length}
+                </span>
+              )}
+            </Button>
+          )}
+          {showSearch && (
+            <Button
+              variant="ghost"
+              size="icon"
+              className={compact ? "h-7 w-7" : undefined}
+              onClick={() => setSearchOpen((v) => !v)}
+              aria-label="Search in conversation"
+              title="Search in conversation"
+              data-testid="button-thread-search"
+            >
+              <Search className="h-4 w-4" />
+            </Button>
+          )}
+          {headerTrailing}
+        </div>
       </header>
 
       {showPeople && (
@@ -742,8 +800,8 @@ export const ChatThread = ({
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1 overflow-hidden">
-        <ScrollArea className={cn("h-full", compact ? "px-2 py-2" : "px-3 py-4")}>
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#f7fafb]">
+        <ScrollArea className={cn("h-full", compact ? "px-2 py-2" : "px-4 py-5")}>
           {olderCursor.current && (
             <div className="mb-3 flex justify-center">
               <Button
@@ -761,9 +819,23 @@ export const ChatThread = ({
               <Loader2 className="h-5 w-5 animate-spin" />
             </div>
           ) : messages.length === 0 ? (
-            <p className="py-10 text-center text-sm text-muted-foreground">
-              Say hello — send the first message.
-            </p>
+            <div className="mx-auto mt-8 max-w-md rounded-xl border bg-background px-5 py-6 text-center shadow-sm">
+              <p className="text-sm font-semibold text-[color:var(--brand-navy)]">
+                No messages yet
+              </p>
+              <p className="mt-1 text-sm text-muted-foreground">
+                {isMaintenanceThread
+                  ? `Use this discussion for ${activeConversation?.title || "this request"}${
+                      maintenanceMeta?.propertyLabel
+                        ? ` at ${maintenanceMeta.propertyLabel}`
+                        : ""
+                    }. Everyone in the conversation can read the messages.`
+                  : "Start the conversation with a short hello."}
+              </p>
+              <p className="mt-2 text-xs text-muted-foreground">
+                Type in the message box at the bottom, then send.
+              </p>
+            </div>
           ) : (
             grouped.map((group) => (
               <div key={group.day} className="mb-4">
@@ -1022,8 +1094,8 @@ export const ChatThread = ({
 
       <div
         className={cn(
-          "border-t",
-          compact ? "p-2" : "p-3",
+          "border-t bg-background",
+          compact ? "p-2" : "px-4 py-3",
           dragOver && "bg-primary/5 ring-2 ring-inset ring-primary/30",
         )}
         onDragOver={(e) => {
@@ -1107,6 +1179,8 @@ export const ChatThread = ({
             size="icon"
             className={compact ? "h-8 w-8" : undefined}
             onClick={() => fileInputRef.current?.click()}
+            aria-label="Attach file"
+            title="Attach file"
           >
             <Paperclip className="h-4 w-4" />
           </Button>
@@ -1117,6 +1191,8 @@ export const ChatThread = ({
                 variant="ghost"
                 size="icon"
                 className={compact ? "h-8 w-8" : undefined}
+                aria-label="Add emoji"
+                title="Add emoji"
               >
                 <Smile className="h-4 w-4" />
               </Button>
@@ -1154,7 +1230,12 @@ export const ChatThread = ({
                   sendMutation.mutate();
               }
             }}
-            placeholder="Write a message…"
+            placeholder={
+              isMaintenanceThread
+                ? "Write a message about this request…"
+                : "Write a message…"
+            }
+            aria-label="Message"
             className="min-h-[40px] max-h-28 flex-1 resize-none"
           />
           <Button
@@ -1165,6 +1246,8 @@ export const ChatThread = ({
               (!composer.trim() && pendingFiles.length === 0)
             }
             onClick={() => sendMutation.mutate()}
+            aria-label="Send message"
+            title="Send message"
           >
             {sendMutation.isPending ? (
               <Loader2 className="h-4 w-4 animate-spin" />

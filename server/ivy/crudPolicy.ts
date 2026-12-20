@@ -76,6 +76,7 @@ export function isActCrudIntent(message: string): boolean {
 export function formatActCrudHint(): string {
   return [
     "I can make changes in this organisation for you — properties/units, blocks, inspections, maintenance, work orders, compliance notes, and similar ops data.",
+    "I can create, schedule, and assign inspections. I can't carry out an inspection.",
     "I can't touch contacts or team/staff accounts.",
     "I'll ask for any missing required fields, then show a confirm preview before applying.",
   ].join(" ");

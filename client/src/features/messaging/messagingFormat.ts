@@ -1,5 +1,14 @@
 import type { MessagingMessage, MessagingUserSummary } from "./types";
 
+export function humanizeMaintenanceStatus(status?: string | null) {
+  if (!status) return "Unknown";
+  return status
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
 export function formatMessageTime(value?: string | Date | null) {
   if (!value) return "";
   const d = new Date(value);

@@ -24,6 +24,7 @@ import { IvySuggestionChips } from "@/components/ivy/IvySuggestionChips";
 import { IvyToolsMenu } from "@/components/ivy/IvyToolsMenu";
 import { IvyChatComposer } from "@/components/ivy/IvyChatComposer";
 import { IvyOperatorMaintenanceIntake } from "@/components/ivy/IvyOperatorMaintenanceIntake";
+import { IvyInspectionActForm } from "@/components/ivy/IvyInspectionActForm";
 import {
   displayOperatorMaintenanceMessage,
   intakeFromMessages,
@@ -36,6 +37,10 @@ import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
 import { parseLabeledActFields, wantsDefaultsOrDone } from "@shared/ivyActFormCatalog";
+import {
+  IVY_CARRY_OUT_INSPECTION_REPLY,
+  isCarryOutInspectionIntent,
+} from "@shared/ivyInspectionCarryOut";
 
 export type IvyPanelMessage = {
   id: string;
@@ -318,6 +323,17 @@ export function IvyDigitalEmployeePanel({
       return;
     }
 
+    if (isCarryOutInspectionIntent(text, page.contextType)) {
+      setMessages((prev) => [
+        ...prev,
+        { id: `${Date.now()}-u`, role: "user", content: text },
+        { id: `${Date.now()}-a`, role: "assistant", content: IVY_CARRY_OUT_INSPECTION_REPLY },
+      ]);
+      setMessage("");
+      setActDraft(null);
+      return;
+    }
+
     const intakeActive =
       maintenanceIntake?.status === "intake" || maintenanceIntake?.status === "awaiting_confirm";
     if (intakeActive || isOperatorMaintenanceLogIntent(text)) {
@@ -434,6 +450,11 @@ export function IvyDigitalEmployeePanel({
   });
   const hasReviewItems = reviewItems.length > 0;
   const working = askMut.isPending || previewMut.isPending || confirmMut.isPending;
+  const inspectionActOpen =
+    actDraft?.actionType === "create_inspection" ||
+    actDraft?.actionType === "assign_inspection" ||
+    actDraft?.actionType === "schedule_inspection";
+  const sendLocked = working || inspectionActOpen;
   const panelMood = deriveIvyMood({
     pending: working,
     error: askMut.isError || previewMut.isError || confirmMut.isError,
@@ -821,7 +842,7 @@ export function IvyDigitalEmployeePanel({
                   size="sm"
                   className="rounded-lg"
                   onClick={() => confirmMut.mutate(preview.proposal.id)}
-                  disabled={confirmMut.isPending}
+                  disabled={confirmMut.isPending || inspectionActOpen}
                 >
                   {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
                 </Button>
@@ -839,7 +860,7 @@ export function IvyDigitalEmployeePanel({
           <IvySuggestionChips
             chips={chips.slice(0, 3)}
             onSelect={(chip) => submitMessage(chip)}
-            disabled={working}
+            disabled={sendLocked}
           />
         </div>
       ) : null}
@@ -849,12 +870,16 @@ export function IvyDigitalEmployeePanel({
           open={toolsOpen}
           onClose={() => setToolsOpen(false)}
           onAsk={(prompt) => submitMessage(prompt)}
-          onInstruct={(instruction) =>
-            previewMut.mutate({ instruction, userVisibleText: instruction })
-          }
+          onInstruct={(instruction) => {
+            if (isCarryOutInspectionIntent(instruction, page.contextType)) {
+              submitMessage(instruction);
+              return;
+            }
+            previewMut.mutate({ instruction, userVisibleText: instruction });
+          }}
           channelNote={channelNote}
         />
-        <div className="px-3 pt-2">
+        <div className="px-3 pt-2 space-y-2">
           <IvyOperatorMaintenanceIntake
             intake={maintenanceIntake}
             disabled={working}
@@ -862,22 +887,40 @@ export function IvyDigitalEmployeePanel({
             onUploadedImage={setUploadedImage}
             onSend={(text, imageUrl) => askMut.mutate({ text, imageUrl })}
           />
+          {inspectionActOpen && actDraft ? (
+            <IvyInspectionActForm
+              actionType={actDraft.actionType}
+              draftParams={actDraft.draftParams}
+              disabled={working}
+              onCancel={() => setActDraft(null)}
+              onContinue={(hintParams, userVisibleText) => {
+                previewMut.mutate({
+                  instruction: actDraft.instruction,
+                  hintParams: { ...actDraft.draftParams, ...hintParams },
+                  userVisibleText,
+                });
+              }}
+            />
+          ) : null}
         </div>
         <IvyChatComposer
           value={message}
           onChange={setMessage}
           onSubmit={() => {
-            if (!message.trim()) return;
+            if (!message.trim() || inspectionActOpen) return;
             submitMessage(message.trim());
           }}
           onToggleTools={() => setToolsOpen((v) => !v)}
           pending={working}
+          disabled={inspectionActOpen}
           placeholder={
             maintenanceIntake?.needsProperty
               ? "Type the property name…"
-              : actDraft
-                ? `Reply with the ${actDraft.fields.map((f) => f.label.toLowerCase()).join(" / ")}…`
-                : undefined
+              : inspectionActOpen
+                ? "Select the required inspection fields to continue"
+                : actDraft
+                  ? `Reply with the ${actDraft.fields.map((f) => f.label.toLowerCase()).join(" / ")}…`
+                  : undefined
           }
         />
       </div>

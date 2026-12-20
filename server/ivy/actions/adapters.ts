@@ -17,6 +17,17 @@ import {
   requireWorkOrderInOrg,
 } from "./orgGuard";
 import type { ActionDefinition } from "./types";
+import { validateInspectionAssignee } from "../../inspectionAssignee";
+import { withTemplateAiMeta } from "@shared/inspectionNoteSections";
+import { buildCompletionChecklistSnapshot } from "@shared/completionChecklist";
+import {
+  inspectionDateKey,
+  pickInspectorForInspection,
+} from "../inspectionActHelpers";
+import {
+  IVY_CARRY_OUT_INSPECTION_REPLY,
+  isInspectionCarryOutStatus,
+} from "@shared/ivyInspectionCarryOut";
 
 const SAFE_MAINT_STATUSES = ["open", "in_progress", "completed", "closed"] as const;
 
@@ -494,13 +505,21 @@ export const actionDefinitions: ActionDefinition[] = [
     execute: async (ctx) => {
       const p = ctx.params as { inspectionId: string; assigneeUserId: string };
       const inspection = await requireInspectionInOrg(p.inspectionId, ctx.organizationId);
-      await requireUserInOrg(p.assigneeUserId, ctx.organizationId);
+      const validated = await validateInspectionAssignee({
+        assigneeId: p.assigneeUserId,
+        organizationId: ctx.organizationId,
+        propertyId: inspection.propertyId,
+        blockId: inspection.blockId,
+      });
+      if (!validated.ok) {
+        throw new ActionDeniedError(validated.message, validated.status);
+      }
       const updated = await storage.updateInspection(inspection.id, {
-        inspectorId: p.assigneeUserId,
+        inspectorId: validated.user.id,
       } as any);
       return {
         ok: true,
-        message: "Inspection assigned",
+        message: `Inspection assigned to ${[validated.user.firstName, validated.user.lastName].filter(Boolean).join(" ") || validated.user.email}`,
         domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}` }],
       };
     },
@@ -516,6 +535,9 @@ export const actionDefinitions: ActionDefinition[] = [
     }),
     execute: async (ctx) => {
       const p = ctx.params as { inspectionId: string; status: string };
+      if (isInspectionCarryOutStatus(p.status)) {
+        throw new ActionDeniedError(IVY_CARRY_OUT_INSPECTION_REPLY, 403);
+      }
       const inspection = await requireInspectionInOrg(p.inspectionId, ctx.organizationId);
       const completed =
         p.status === "completed" || p.status === "complete" ? new Date() : undefined;
@@ -1345,7 +1367,9 @@ export const actionDefinitions: ActionDefinition[] = [
       type: z.string().min(1),
       propertyId: z.string().min(1).optional().nullable(),
       blockId: z.string().min(1).optional().nullable(),
-      scheduledDate: z.string().optional().nullable(),
+      templateId: z.string().min(1),
+      scheduledDate: z.string().min(1),
+      inspectorId: z.string().min(1).optional().nullable(),
       notes: z.string().max(4000).optional().nullable(),
     }),
     buildPreview: (p) => ({
@@ -1372,7 +1396,9 @@ export const actionDefinitions: ActionDefinition[] = [
         type: string;
         propertyId?: string | null;
         blockId?: string | null;
-        scheduledDate?: string | null;
+        templateId: string;
+        scheduledDate: string;
+        inspectorId?: string | null;
         notes?: string | null;
       };
       if ((!p.propertyId && !p.blockId) || (p.propertyId && p.blockId)) {
@@ -1380,6 +1406,20 @@ export const actionDefinitions: ActionDefinition[] = [
       }
       if (p.propertyId) await requirePropertyInOrg(p.propertyId, ctx.organizationId);
       if (p.blockId) await requireBlockInOrg(p.blockId, ctx.organizationId);
+      const scheduledDate = inspectionDateKey(p.scheduledDate);
+      if (!scheduledDate) {
+        throw new ActionDeniedError("Scheduled date is required", 400);
+      }
+      const template = await storage.getInspectionTemplate(p.templateId);
+      if (!template || template.organizationId !== ctx.organizationId || template.isActive === false) {
+        throw new ActionDeniedError("Select a valid inspection template", 400);
+      }
+      if (p.propertyId && template.scope === "block") {
+        throw new ActionDeniedError("Cannot use a block template for a property inspection", 400);
+      }
+      if (p.blockId && template.scope === "property") {
+        throw new ActionDeniedError("Cannot use a property template for a block inspection", 400);
+      }
       const creditBalance = await storage.getCreditBalance(ctx.organizationId);
       if ((creditBalance?.total ?? 0) < 1) {
         throw new ActionDeniedError(
@@ -1387,21 +1427,63 @@ export const actionDefinitions: ActionDefinition[] = [
           402,
         );
       }
+      const picked =
+        p.inspectorId ||
+        (
+          await pickInspectorForInspection({
+            organizationId: ctx.organizationId,
+            scheduledDate,
+          })
+        )?.userId;
+      if (!picked) {
+        throw new ActionDeniedError("No inspector is available to assign this inspection.", 400);
+      }
+      const validated = await validateInspectionAssignee({
+        assigneeId: picked,
+        organizationId: ctx.organizationId,
+        propertyId: p.propertyId,
+        blockId: p.blockId,
+      });
+      if (!validated.ok) {
+        throw new ActionDeniedError(validated.message, validated.status);
+      }
+      const inspectionType = (template as { isHmoTemplate?: boolean }).isHmoTemplate
+        ? "hmo"
+        : p.type.trim();
+      let completionChecklistId: string | null = null;
+      let completionChecklistSnapshotJson: ReturnType<typeof buildCompletionChecklistSnapshot> | null =
+        null;
+      if (template.completionChecklistId) {
+        const checklist = await storage.getCompletionChecklist(template.completionChecklistId);
+        if (
+          checklist &&
+          checklist.organizationId === ctx.organizationId &&
+          checklist.isActive
+        ) {
+          completionChecklistId = checklist.id;
+          completionChecklistSnapshotJson = buildCompletionChecklistSnapshot(checklist);
+        }
+      }
       const inspection = await storage.createInspection({
         organizationId: ctx.organizationId,
         propertyId: p.propertyId || null,
         blockId: p.blockId || null,
-        type: p.type.trim(),
+        type: inspectionType,
         status: "scheduled",
-        scheduledDate: p.scheduledDate ? new Date(p.scheduledDate) : null,
+        scheduledDate: new Date(scheduledDate),
         notes: p.notes?.trim() || null,
-        inspectorId: ctx.userId,
+        inspectorId: validated.user.id,
+        templateId: template.id,
+        templateVersion: template.version,
+        templateSnapshotJson: withTemplateAiMeta(template.structureJson, template) as any,
+        completionChecklistId,
+        completionChecklistSnapshotJson: completionChecklistSnapshotJson as any,
       } as any);
       return {
         ok: true,
         message: `Created ${inspection.type} inspection`,
         domainRefs: [{ type: "inspection", id: inspection.id, href: `/inspections/${inspection.id}` }],
-        data: { inspectionId: inspection.id },
+        data: { inspectionId: inspection.id, inspectorId: validated.user.id },
       };
     },
   },

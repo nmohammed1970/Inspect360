@@ -122,14 +122,6 @@ export async function listCuesForContext(input: {
 
   if (contextType === "inspection" && contextId) {
     cues.push(
-      cue("insp-start", "Start inspection", "update_inspection_status", {
-        inspectionId: contextId,
-        status: "in_progress",
-      }),
-      cue("insp-complete", "Mark complete", "update_inspection_status", {
-        inspectionId: contextId,
-        status: "completed",
-      }),
       cue("insp-case", "Open LiveFlow case", "create_operational_case_from_entity", {
         caseType: "inspection",
         title: `Inspection ${contextId}`,

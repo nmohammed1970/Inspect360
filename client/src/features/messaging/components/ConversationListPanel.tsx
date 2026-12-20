@@ -1,5 +1,5 @@
 import type { ReactNode } from "react";
-import { useMemo } from "react";
+import { useEffect, useMemo } from "react";
 import { Loader2, Plus, Search } from "lucide-react";
 import { useQuery } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
@@ -18,7 +18,7 @@ import {
   messagingDisplayName,
   type MessagingConversation,
 } from "../types";
-import { formatMessageTime } from "../messagingFormat";
+import { formatMessageTime, humanizeMaintenanceStatus } from "../messagingFormat";
 
 export interface ConversationListPanelProps {
   listCategory: "direct" | "maintenance";
@@ -31,15 +31,6 @@ export interface ConversationListPanelProps {
   compact?: boolean;
   className?: string;
   footer?: ReactNode;
-}
-
-function humanizeStatus(status?: string | null) {
-  if (!status) return "Unknown";
-  return status
-    .split("_")
-    .filter(Boolean)
-    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
-    .join(" ");
 }
 
 function lastMessagePreview(
@@ -106,6 +97,14 @@ export const ConversationListPanel = ({
     enabled: !!user,
   });
 
+  useEffect(() => {
+    if (!activeId) return;
+    const node = document.querySelector(
+      `[data-testid="button-conversation-${activeId}"]`,
+    );
+    node?.scrollIntoView({ block: "nearest" });
+  }, [activeId, conversations]);
+
   const { directUnread, maintenanceUnread } = useMemo(() => {
     let direct = 0;
     let maintenance = 0;
@@ -120,20 +119,36 @@ export const ConversationListPanel = ({
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <div className={cn("space-y-2 border-b", compact ? "p-2" : "p-3")}>
-        <div className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1">
+      <div className={cn("space-y-3 border-b bg-background", compact ? "p-2" : "p-4")}>
+        {!compact ? (
+          <div>
+            <p className="text-sm font-semibold text-[color:var(--brand-navy)]">Inbox</p>
+            <p className="text-xs text-muted-foreground">
+              {listCategory === "maintenance"
+                ? "Discussions linked to maintenance requests"
+                : "Direct chats with people in your organisation"}
+            </p>
+          </div>
+        ) : null}
+        <div
+          className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
+          role="tablist"
+          aria-label="Inbox type"
+        >
           <button
             type="button"
+            role="tab"
+            aria-selected={listCategory === "direct"}
             className={cn(
-              "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
+              "inline-flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-semibold transition-colors",
               listCategory === "direct"
-                ? "bg-background shadow-sm"
-                : "text-muted-foreground",
+                ? "bg-[color:var(--brand-navy)] text-white shadow-sm"
+                : "text-muted-foreground hover:bg-background/70",
             )}
             onClick={() => onListCategoryChange("direct")}
             data-testid="tab-direct-messages"
           >
-            <span>Direct Messages</span>
+            <span>Direct</span>
             {directUnread > 0 && (
               <Badge
                 className={unreadBadgeClass}
@@ -145,11 +160,13 @@ export const ConversationListPanel = ({
           </button>
           <button
             type="button"
+            role="tab"
+            aria-selected={listCategory === "maintenance"}
             className={cn(
-              "inline-flex items-center justify-center gap-1 rounded-md px-2 py-1.5 text-xs font-medium transition-colors",
+              "inline-flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-semibold transition-colors",
               listCategory === "maintenance"
-                ? "bg-background shadow-sm"
-                : "text-muted-foreground",
+                ? "bg-[color:var(--brand-navy)] text-white shadow-sm"
+                : "text-muted-foreground hover:bg-background/70",
             )}
             onClick={() => onListCategoryChange("maintenance")}
             data-testid="tab-maintenance-discussions"
@@ -172,7 +189,7 @@ export const ConversationListPanel = ({
               className="pl-8"
               placeholder={
                 listCategory === "maintenance"
-                  ? "Search maintenance discussions"
+                  ? "Search by issue, property, or reference"
                   : "Search conversations"
               }
               value={listQuery}
@@ -181,11 +198,15 @@ export const ConversationListPanel = ({
             />
           </div>
           <Button
-            size="icon"
+            size={compact ? "icon" : "sm"}
+            className={compact ? undefined : "h-9 shrink-0 gap-1 px-3"}
             onClick={onNewConversation}
+            aria-label="New conversation"
+            title="New conversation"
             data-testid="button-new-conversation"
           >
             <Plus className="h-4 w-4" />
+            {compact ? null : <span>New</span>}
           </Button>
         </div>
       </div>
@@ -206,52 +227,78 @@ export const ConversationListPanel = ({
             const avatarUser = other[0];
             const isMr = conv.type === "maintenance";
             const status = conv.maintenanceRequest?.status;
+            const reference = conv.maintenanceRequest?.reference;
+            const requestMissing = isMr && !conv.maintenanceRequest;
+            const selected = activeId === conv.id;
             return (
               <button
                 key={conv.id}
                 type="button"
                 onClick={() => onSelectConversation(conv.id)}
+                aria-current={selected ? "true" : undefined}
                 className={cn(
-                  "flex w-full items-start gap-3 border-b text-left transition-colors hover:bg-muted/50",
-                  compact ? "px-2 py-2.5" : "px-3 py-3",
-                  activeId === conv.id && "bg-muted",
+                  "flex w-full items-start gap-3 border-b border-l-[3px] border-l-transparent text-left transition-colors hover:bg-muted/60",
+                  compact ? "px-2 py-2.5" : "px-4 py-3.5",
+                  selected && "border-l-[color:var(--brand-navy)] bg-[#eef6f8]",
                 )}
                 data-testid={`button-conversation-${conv.id}`}
               >
-                <Avatar className={cn(compact ? "h-9 w-9" : "h-10 w-10")}>
+                <Avatar className={cn("mt-0.5", compact ? "h-9 w-9" : "h-10 w-10")}>
                   <AvatarImage src={conversationAvatarSrc(conv, avatarUser)} />
                   <AvatarFallback>
                     {conversationAvatarFallback(conv, avatarUser)}
                   </AvatarFallback>
                 </Avatar>
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="truncate text-sm font-medium">{conv.title}</p>
-                    <span className="shrink-0 text-[11px] text-muted-foreground">
+                  <div className="flex items-start justify-between gap-2">
+                    <p className="truncate text-sm font-semibold text-[color:var(--brand-navy)]">
+                      {conv.title}
+                    </p>
+                    <span className="shrink-0 pt-0.5 text-[11px] text-muted-foreground">
                       {formatMessageTime(
                         conv.lastMessageAt || conv.lastMessage?.createdAt,
                       )}
                     </span>
                   </div>
-                  {isMr && (
-                    <div className="mt-0.5 flex min-w-0 items-center gap-1.5">
-                      {conv.maintenanceRequest?.propertyLabel ? (
-                        <p className="min-w-0 truncate text-[11px] text-muted-foreground">
-                          {conv.maintenanceRequest.propertyLabel}
+                  {isMr ? (
+                    <div className="mt-1.5 space-y-1">
+                      {requestMissing ? (
+                        <p className="truncate text-xs text-muted-foreground">
+                          Request details unavailable
                         </p>
-                      ) : null}
-                      {status ? (
-                        <StatusPill
-                          tone={maintenanceRequestStatusTone(status)}
-                          className="shrink-0 px-1.5 py-0 text-[10px]"
-                        >
-                          {humanizeStatus(status)}
-                        </StatusPill>
-                      ) : null}
+                      ) : (
+                        <>
+                          <p className="truncate text-xs text-muted-foreground">
+                            {conv.maintenanceRequest?.propertyLabel || "No property linked"}
+                          </p>
+                          <div className="flex min-w-0 items-center gap-2">
+                            {reference ? (
+                              <span className="truncate text-[11px] font-medium text-[color:var(--brand-navy)]">
+                                {reference}
+                              </span>
+                            ) : null}
+                            {status ? (
+                              <StatusPill
+                                tone={maintenanceRequestStatusTone(status)}
+                                className="shrink-0"
+                              >
+                                {humanizeMaintenanceStatus(status)}
+                              </StatusPill>
+                            ) : null}
+                          </div>
+                        </>
+                      )}
                     </div>
-                  )}
-                  <div className="mt-0.5 flex items-center gap-2">
-                    <p className="truncate text-xs text-muted-foreground">
+                  ) : null}
+                  <div className="mt-1.5 flex items-center gap-2">
+                    <p
+                      className={cn(
+                        "truncate text-xs",
+                        conv.unreadCount > 0
+                          ? "font-medium text-foreground"
+                          : "text-muted-foreground",
+                      )}
+                    >
                       {lastMessagePreview(conv, user?.id)}
                     </p>
                     {conv.unreadCount > 0 && (

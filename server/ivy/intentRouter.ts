@@ -20,6 +20,17 @@ import {
   parseLabeledActFields,
   wantsDefaultsOrDone,
 } from "@shared/ivyActFormCatalog";
+import {
+  inspectorPickRationale,
+  inspectionDateKey,
+  IVY_INSPECTION_TYPES,
+  pickInspectorForInspection,
+} from "./inspectionActHelpers";
+import { requireInspectionInOrg } from "./actions/orgGuard";
+import {
+  IVY_CARRY_OUT_INSPECTION_REPLY,
+  isCarryOutInspectionIntent,
+} from "@shared/ivyInspectionCarryOut";
 
 const FORBIDDEN_ACTION_TYPES = new Set([
   "create_contact",
@@ -111,6 +122,11 @@ export async function routeInstruction(input: {
     err.status = 403;
     throw err;
   }
+  if (isCarryOutInspectionIntent(input.instruction, input.contextType)) {
+    const err: any = new Error(IVY_CARRY_OUT_INSPECTION_REPLY);
+    err.status = 403;
+    throw err;
+  }
   const context = await loadIvyOrgContext(input.organizationId);
   const hint = input.hintParams || {};
 
@@ -153,16 +169,12 @@ export async function routeInstruction(input: {
   }
 
   if (input.contextType === "inspection" && input.contextId) {
-    if (/\bassign\b/.test(text) && (hint.assigneeUserId || extractUuid(text))) {
-      return finalize("assign_inspection", {
-        inspectionId: input.contextId,
-        assigneeUserId: String(hint.assigneeUserId || extractUuid(text)),
-      });
-    }
-    if (/\b(start|in_progress|begin)\b/.test(text)) {
-      return finalize("update_inspection_status", {
-        inspectionId: input.contextId,
-        status: "in_progress",
+    if (/\bassign\b/.test(text)) {
+      return routeAssignInspection({
+        organizationId: input.organizationId,
+        instruction: input.instruction,
+        contextId: input.contextId,
+        hint,
       });
     }
   }
@@ -240,7 +252,26 @@ export async function routeInstruction(input: {
   const crudMaintenance = tryRouteCreateMaintenance(input.instruction, hint, propRows, blocks);
   if (crudMaintenance) return crudMaintenance;
   const crudInspection = tryRouteCreateInspection(input.instruction, hint, propRows, blocks);
-  if (crudInspection) return crudInspection;
+  if (crudInspection) {
+    if (crudInspection.needsInput?.length) return crudInspection;
+    return attachCreateInspectionAssignee(input.organizationId, crudInspection);
+  }
+  const assignInspection = await tryRouteAssignInspection({
+    organizationId: input.organizationId,
+    instruction: input.instruction,
+    contextType: input.contextType,
+    contextId: input.contextId,
+    hint,
+  });
+  if (assignInspection) return assignInspection;
+  const scheduleInspection = await tryRouteScheduleInspection({
+    organizationId: input.organizationId,
+    instruction: input.instruction,
+    contextType: input.contextType,
+    contextId: input.contextId,
+    hint,
+  });
+  if (scheduleInspection) return scheduleInspection;
 
   // Global NL heuristics
   if (
@@ -1088,7 +1119,6 @@ export function tryRouteCreateInspection(
               : undefined;
   }
 
-  let targetLabel = "";
   if (!draft.propertyId && !draft.blockId) {
     const nameHint =
       (draft.propertyName != null ? String(draft.propertyName) : "") ||
@@ -1104,12 +1134,10 @@ export function tryRouteCreateInspection(
       );
       if (found) {
         draft.propertyId = found.id;
-        targetLabel = found.name;
       } else if (nameHint || propMatch?.[1]) {
         const foundBlock = findBlockByName(blocks, stripTrailingPunct(propMatch?.[1] || nameHint));
         if (foundBlock) {
           draft.blockId = foundBlock.id;
-          targetLabel = foundBlock.name;
         }
       }
     } else if (blockMatch?.[1] || draft.blockName) {
@@ -1117,7 +1145,6 @@ export function tryRouteCreateInspection(
       const found = findBlockByName(blocks, name);
       if (found) {
         draft.blockId = found.id;
-        targetLabel = found.name;
       }
     }
   }
@@ -1126,14 +1153,18 @@ export function tryRouteCreateInspection(
     draft.scheduledDate =
       extractQuotedOrLabeled(raw, /\b(?:on|for)\s+(\d{4}-\d{2}-\d{2})\b/i) || undefined;
   }
+  if (draft.scheduledDate) {
+    draft.scheduledDate = inspectionDateKey(draft.scheduledDate) || undefined;
+  }
+  if (draft.type && !IVY_INSPECTION_TYPES.includes(String(draft.type) as (typeof IVY_INSPECTION_TYPES)[number])) {
+    draft.type = undefined;
+  }
 
   const { blockName: _bn, propertyName: _pn, propertyType: _pt, ...paramDraft } = draft as any;
-  const acceptDefaults = Boolean(hint.acceptDefaults) || wantsDefaultsOrDone(raw);
   const missingRequired = missingFormFields(CREATE_INSPECTION_FORM, paramDraft, { requiredOnly: true });
-  const missingAll = missingFormFields(CREATE_INSPECTION_FORM, paramDraft);
+  const requiredFields = CREATE_INSPECTION_FORM.fields.filter((f) => f.required);
 
-  if (missingRequired.length > 0 || (!acceptDefaults && missingAll.length > 0)) {
-    const missing = missingRequired.length ? missingRequired : missingAll;
+  if (missingRequired.length > 0) {
     return {
       actionType: "create_inspection",
       params: paramDraft,
@@ -1141,15 +1172,211 @@ export function tryRouteCreateInspection(
       rationale: "Collecting create-form fields",
       affected: [],
       confidence: 0.9,
-      needsInput: missing.map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
-      clarificationMessage: [
-        paramDraft.type
-          ? `Got it for a ${paramDraft.type} inspection${targetLabel ? ` on ${targetLabel}` : ""}.`
-          : "I can create an inspection.",
-        formatMissingFieldsPrompt(CREATE_INSPECTION_FORM, missing),
-      ].join("\n\n"),
+      needsInput: requiredFields.map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
+      clarificationMessage:
+        "Select the property, inspection type, inspection template, and scheduled date. Send stays off until every required field is selected.",
     };
   }
 
   return finalize("create_inspection", paramDraft);
+}
+
+async function attachCreateInspectionAssignee(
+  organizationId: string,
+  routed: RoutedIntent,
+): Promise<RoutedIntent> {
+  const scheduledDate = inspectionDateKey(routed.params.scheduledDate);
+  if (!scheduledDate) {
+    return {
+      ...routed,
+      needsInput: CREATE_INSPECTION_FORM.fields
+        .filter((f) => f.required)
+        .map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
+      clarificationMessage:
+        "Select the property, inspection type, inspection template, and scheduled date. Send stays off until every required field is selected.",
+    };
+  }
+
+  const templateId = routed.params.templateId ? String(routed.params.templateId) : "";
+  const template = templateId ? await storage.getInspectionTemplate(templateId) : undefined;
+  if (!template || template.organizationId !== organizationId || template.isActive === false) {
+    return {
+      ...routed,
+      params: { ...routed.params, templateId: undefined },
+      needsInput: CREATE_INSPECTION_FORM.fields
+        .filter((f) => f.required)
+        .map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
+      clarificationMessage: "Select an active inspection template before sending.",
+    };
+  }
+
+  const propertyId = routed.params.propertyId ? String(routed.params.propertyId) : "";
+  const blockId = routed.params.blockId ? String(routed.params.blockId) : "";
+  if (propertyId && template.scope === "block") {
+    return {
+      ...routed,
+      params: { ...routed.params, templateId: undefined },
+      needsInput: CREATE_INSPECTION_FORM.fields
+        .filter((f) => f.required)
+        .map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
+      clarificationMessage: "That template is for blocks. Select a property template.",
+    };
+  }
+  if (blockId && template.scope === "property") {
+    return {
+      ...routed,
+      params: { ...routed.params, templateId: undefined },
+      needsInput: CREATE_INSPECTION_FORM.fields
+        .filter((f) => f.required)
+        .map((f) => ({ field: f.field, label: f.label, hint: f.hint })),
+      clarificationMessage: "That template is for properties. Select a block template.",
+    };
+  }
+
+  const pick = await pickInspectorForInspection({
+    organizationId,
+    scheduledDate,
+  });
+  if (!pick) {
+    const err: any = new Error("No inspector is available to assign this inspection.");
+    err.status = 400;
+    throw err;
+  }
+
+  const next = finalize("create_inspection", {
+    ...routed.params,
+    scheduledDate,
+    templateId,
+    inspectorId: pick.userId,
+    type: (template as { isHmoTemplate?: boolean }).isHmoTemplate ? "hmo" : routed.params.type,
+  });
+  return {
+    ...next,
+    rationale: `${next.rationale}. ${inspectorPickRationale(pick)}`,
+  };
+}
+
+async function routeAssignInspection(input: {
+  organizationId: string;
+  instruction: string;
+  contextId?: string | null;
+  hint: Record<string, unknown>;
+}): Promise<RoutedIntent> {
+  const inspectionId = String(
+    input.hint.inspectionId || input.contextId || extractUuid(input.instruction) || "",
+  ).trim();
+  if (!inspectionId) {
+    return {
+      actionType: "assign_inspection",
+      params: {},
+      title: "Assign inspection",
+      rationale: "Choose the inspection to assign",
+      affected: [],
+      confidence: 0.9,
+      needsInput: [{ field: "inspectionId", label: "Inspection", hint: "Select the inspection to assign" }],
+      clarificationMessage: "Select the inspection to assign. I will pick a free inspector automatically.",
+    };
+  }
+
+  const inspection = await requireInspectionInOrg(inspectionId, input.organizationId);
+  if (inspection.blockId) {
+    const block = await storage.getBlock(inspection.blockId);
+    if (!block || block.organizationId !== input.organizationId) {
+      const err: any = new Error("Inspection not found");
+      err.status = 404;
+      throw err;
+    }
+  }
+
+  const explicitAssignee = input.hint.assigneeUserId
+    ? String(input.hint.assigneeUserId)
+    : extractSecondUuid(input.instruction);
+  let assigneeUserId = explicitAssignee || "";
+  let rationale = "Assign inspection";
+  if (!assigneeUserId) {
+    const pick = await pickInspectorForInspection({
+      organizationId: input.organizationId,
+      scheduledDate: inspection.scheduledDate,
+      excludeInspectionId: inspection.id,
+    });
+    if (!pick) {
+      const err: any = new Error("No inspector is available to assign this inspection.");
+      err.status = 400;
+      throw err;
+    }
+    assigneeUserId = pick.userId;
+    rationale = inspectorPickRationale(pick);
+  }
+
+  const next = finalize("assign_inspection", {
+    inspectionId,
+    assigneeUserId,
+  });
+  return { ...next, rationale };
+}
+
+async function tryRouteAssignInspection(input: {
+  organizationId: string;
+  instruction: string;
+  contextType?: string | null;
+  contextId?: string | null;
+  hint: Record<string, unknown>;
+}): Promise<RoutedIntent | null> {
+  const text = input.instruction.toLowerCase();
+  if (!/\bassign\b/.test(text) || !/\binspection\b/.test(text)) return null;
+  return routeAssignInspection({
+    organizationId: input.organizationId,
+    instruction: input.instruction,
+    contextId: input.contextType === "inspection" ? input.contextId : String(input.hint.inspectionId || ""),
+    hint: input.hint,
+  });
+}
+
+async function tryRouteScheduleInspection(input: {
+  organizationId: string;
+  instruction: string;
+  contextType?: string | null;
+  contextId?: string | null;
+  hint: Record<string, unknown>;
+}): Promise<RoutedIntent | null> {
+  const text = input.instruction.toLowerCase();
+  const wantsReschedule =
+    /\b(reschedule|re-schedule|change(?:\s+the)?\s+date|move(?:\s+the)?\s+date)\b/.test(text) ||
+    (input.contextType === "inspection" && /\b(schedule|scheduled date|date)\b/.test(text));
+  if (!wantsReschedule) return null;
+  if (/\b(add|create|book)\b/.test(text) && !/\breschedule|re-schedule\b/.test(text)) return null;
+
+  const inspectionId = String(
+    input.hint.inspectionId ||
+      (input.contextType === "inspection" ? input.contextId : "") ||
+      extractUuid(input.instruction) ||
+      "",
+  ).trim();
+  const scheduledDate =
+    inspectionDateKey(input.hint.scheduledDate) ||
+    inspectionDateKey(
+      extractQuotedOrLabeled(input.instruction, /\b(?:on|for|to)\s+(\d{4}-\d{2}-\d{2})\b/i),
+    );
+
+  if (!inspectionId || !scheduledDate) {
+    const fields = [];
+    if (!inspectionId) fields.push({ field: "inspectionId", label: "Inspection", hint: "Select the inspection to reschedule" });
+    if (!scheduledDate) fields.push({ field: "scheduledDate", label: "Scheduled date", hint: "Select the new date" });
+    return {
+      actionType: "schedule_inspection",
+      params: {
+        ...(inspectionId ? { inspectionId } : {}),
+        ...(scheduledDate ? { scheduledDate } : {}),
+      },
+      title: "Reschedule inspection",
+      rationale: "Collecting inspection and date",
+      affected: [],
+      confidence: 0.9,
+      needsInput: fields,
+      clarificationMessage: "Select the inspection and the new scheduled date. Send stays off until both are selected.",
+    };
+  }
+
+  await requireInspectionInOrg(inspectionId, input.organizationId);
+  return finalize("schedule_inspection", { inspectionId, scheduledDate });
 }

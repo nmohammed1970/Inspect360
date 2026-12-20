@@ -107,6 +107,13 @@ export const CREATE_INSPECTION_FORM: ActFormCatalog = {
       aliases: ["property", "unit", "block", "location"],
     },
     {
+      field: "templateId",
+      label: "Inspection template",
+      required: true,
+      hint: "Select an inspection template",
+      aliases: ["template", "inspection template"],
+    },
+    {
       field: "scheduledDate",
       label: "Scheduled date",
       required: true,
@@ -183,7 +190,7 @@ export function parseLabeledActFields(text: string): Record<string, string> {
   // Multi-line first
   const lines = raw.split(/\n|;/).map((l) => l.trim()).filter(Boolean);
   const pairRe =
-    /^(name|address|type|property\s*type|block|building|bedrooms?|beds|kitchens?|bathrooms?|baths|living(?:\s*rooms?)?|reception|hmo(?:\s*classification)?|notes?|title|description|details|priority|due(?:\s*date)?|date|schedule|scheduled(?:\s*date)?|uprn|reference|ref|status|use(?:\s*type)?|storeys?|height(?:\s*\(?metres?\)?)?|unit|property|location|inspection\s*type)\s*[:=]\s*(.+)$/i;
+    /^(name|address|type|property\s*type|block|building|bedrooms?|beds|kitchens?|bathrooms?|baths|living(?:\s*rooms?)?|reception|hmo(?:\s*classification)?|notes?|title|description|details|priority|due(?:\s*date)?|date|schedule|scheduled(?:\s*date)?|uprn|reference|ref|status|use(?:\s*type)?|storeys?|height(?:\s*\(?metres?\)?)?|unit|property|location|inspection\s*type|template|inspection\s*template|template\s*id)\s*[:=]\s*(.+)$/i;
 
   for (const line of lines) {
     const m = line.match(pairRe);
@@ -196,7 +203,7 @@ export function parseLabeledActFields(text: string): Record<string, string> {
   // Same-line multiple pairs: "name: X address: Y type: flat"
   if (Object.keys(out).length === 0 || lines.length === 1) {
     const globalRe =
-      /\b(name|address|type|property\s*type|block|building|bedrooms?|beds|kitchens?|bathrooms?|baths|living(?:\s*rooms?)?|reception|hmo(?:\s*classification)?|notes?|title|description|details|priority|due(?:\s*date)?|date|schedule|scheduled(?:\s*date)?|uprn|reference|ref|status|use(?:\s*type)?|storeys?|height(?:\s*\(?metres?\)?)?|unit|property|location|inspection\s*type)\s*[:=]\s*/gi;
+      /\b(name|address|type|property\s*type|block|building|bedrooms?|beds|kitchens?|bathrooms?|baths|living(?:\s*rooms?)?|reception|hmo(?:\s*classification)?|notes?|title|description|details|priority|due(?:\s*date)?|date|schedule|scheduled(?:\s*date)?|uprn|reference|ref|status|use(?:\s*type)?|storeys?|height(?:\s*\(?metres?\)?)?|unit|property|location|inspection\s*type|template|inspection\s*template|template\s*id)\s*[:=]\s*/gi;
     const matches = [...raw.matchAll(globalRe)];
     for (let i = 0; i < matches.length; i++) {
       const m = matches[i];
@@ -260,6 +267,9 @@ export function normalizeActFieldKey(rawKey: string): string {
     property: "propertyName",
     location: "propertyName",
     "inspection type": "type",
+    template: "templateId",
+    "inspection template": "templateId",
+    "template id": "templateId",
   };
   return map[k] || k;
 }

@@ -293,6 +293,23 @@ export function registerIvyRoutes(app: Express) {
   );
 
   app.get(
+    "/api/ivy/inspection-create-options",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { listIvyInspectionCreateOptions } = await import("./inspectionActHelpers");
+        const options = await listIvyInspectionCreateOptions(req.ivyUser.organizationId);
+        res.json(options);
+      } catch (e: any) {
+        console.error("[ivy] inspection create options failed", e);
+        res.status(500).json({ message: "Failed to load inspection options" });
+      }
+    },
+  );
+
+  app.get(
     "/api/ivy/maintenance-properties",
     isAuthenticated,
     requireRole(...ivyRoles),

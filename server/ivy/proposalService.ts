@@ -16,6 +16,10 @@ import {
 import { writeIvyAudit } from "./audit";
 import { getActionRisk } from "./actions/registry";
 import { routeCuePayload, routeInstruction } from "./intentRouter";
+import {
+  IVY_CARRY_OUT_INSPECTION_REPLY,
+  isInspectionCarryOutStatus,
+} from "@shared/ivyInspectionCarryOut";
 import { enqueueIvyEvent, outboxIdempotency } from "./outboxService";
 
 function idempotencyKey(parts: string[]) {
@@ -211,6 +215,14 @@ export async function previewCueProposal(input: {
   cue: unknown;
 }) {
   const routed = routeCuePayload(input.cue);
+  if (
+    routed.actionType === "update_inspection_status" &&
+    isInspectionCarryOutStatus(routed.params.status)
+  ) {
+    const err: any = new Error(IVY_CARRY_OUT_INSPECTION_REPLY);
+    err.status = 403;
+    throw err;
+  }
   return persistProposal({
     organizationId: input.organizationId,
     userId: input.userId,

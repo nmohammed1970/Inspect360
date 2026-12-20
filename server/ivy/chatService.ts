@@ -120,7 +120,7 @@ export async function runIvyAsk(input: {
   page?: AskPageContext | null;
   viewerRole?: string | null;
 }) {
-  const guard = evaluateAskGuardrails(input.message);
+  const guard = evaluateAskGuardrails(input.message, input.page?.contextType);
 
   // Strict refuse before loading org DATA / calling the model
   if (!guard.allowed) {
