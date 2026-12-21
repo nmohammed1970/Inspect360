@@ -13,9 +13,11 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { buildSnoozePresets } from "@/components/ivy/ivySnoozePresets";
 import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
+import { resolveAttentionHref } from "@shared/ivyAttentionHref";
 import { cn } from "@/lib/utils";
 
 const SESSION_HIDE_KEY = "ivy-panel-priorities-hidden";
+const PAGE_SIZE = 10;
 
 function readHidden(): Set<string> {
   try {
@@ -47,12 +49,32 @@ function severityTone(severity: string): string {
   return "bg-muted text-muted-foreground";
 }
 
+function priorityLabel(item: DockAttentionItem): string {
+  if (item.priority) return String(item.priority);
+  const s = String(item.severity || "").toLowerCase();
+  if (s === "safety" || s === "urgent") return "Critical";
+  if (s === "high") return "High";
+  if (s === "medium") return "Medium";
+  return "Low";
+}
+
+function formatDue(value: string | null | undefined): string | null {
+  if (!value) return null;
+  const date = new Date(value);
+  if (Number.isNaN(date.getTime())) return value;
+  return date.toLocaleDateString();
+}
+
 type Props = {
   items: DockAttentionItem[];
   onAsk?: (prompt: string) => void;
+  /** Close the IVY panel so the opened record is visible. */
+  onOpenRecord?: () => void;
   className?: string;
-  /** Cap visible cards (default 8). */
-  maxItems?: number;
+  /** First page size. More loads the next batch of this size. */
+  pageSize?: number;
+  /** Change this when the user moves to another page so the list starts at 10 again. */
+  resetKey?: string;
 };
 
 /** Prompt that passes Ask guardrails and grounds the finding in org ops. */
@@ -78,17 +100,30 @@ export function buildAskAboutFindingPrompt(item: DockAttentionItem): string {
  * Charlie-style priority cards shown when the Digital Employee panel opens.
  * Ask IVY = send a chat prompt about that finding (explain / next steps).
  */
-export function IvyLivePriorities({ items, onAsk, className, maxItems = 8 }: Props) {
+export function IvyLivePriorities({
+  items,
+  onAsk,
+  onOpenRecord,
+  className,
+  pageSize = PAGE_SIZE,
+  resetKey = "",
+}: Props) {
   const { toast } = useToast();
   const snoozePresets = buildSnoozePresets();
   const [hidden, setHidden] = useState<Set<string>>(() => readHidden());
+  const batchSize = Math.max(1, pageSize);
+  const [visibleCount, setVisibleCount] = useState(batchSize);
+  const [seenResetKey, setSeenResetKey] = useState(resetKey);
 
-  const reviewItems = items.filter((i) => {
-    if (hidden.has(i.id)) return false;
-    const s = String(i.severity || "").toLowerCase();
-    return s !== "info" && s !== "low";
-  });
-  const visibleCap = Math.max(1, maxItems);
+  if (seenResetKey !== resetKey) {
+    setSeenResetKey(resetKey);
+    setVisibleCount(batchSize);
+  }
+
+  const reviewItems = items.filter((i) => !hidden.has(i.id));
+  const shownCount = seenResetKey !== resetKey ? batchSize : visibleCount;
+  const visibleItems = reviewItems.slice(0, shownCount);
+  const remaining = Math.max(0, reviewItems.length - visibleItems.length);
 
   const hideLocally = (id: string) => {
     const next = new Set(hidden);
@@ -143,7 +178,7 @@ export function IvyLivePriorities({ items, onAsk, className, maxItems = 8 }: Pro
   return (
     <div className={cn("w-full text-left space-y-2.5", className)} data-testid="ivy-live-priorities">
       <ul className="space-y-2.5">
-        {reviewItems.slice(0, visibleCap).map((item) => {
+        {visibleItems.map((item) => {
           const isAlert = item.source === "alert";
           return (
             <li
@@ -210,17 +245,26 @@ export function IvyLivePriorities({ items, onAsk, className, maxItems = 8 }: Pro
                     severityTone(item.severity),
                   )}
                 >
-                  {String(item.severity || "medium")}
+                  {priorityLabel(item)}
                 </span>
                 <p className="text-sm font-semibold leading-snug text-foreground">{item.title}</p>
-                <p className="text-[11px] text-muted-foreground capitalize">
-                  {item.scope} · {item.source}
+                <p className="text-[11px] text-muted-foreground">
+                  {[item.module || item.scope, item.relatedLabel, item.status, formatDue(item.dueAt)]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </p>
+                {item.reason ? (
+                  <p className="text-xs text-muted-foreground leading-snug">{item.reason}</p>
+                ) : null}
+                {item.recommendedAction ? (
+                  <p className="text-xs text-foreground/80 leading-snug">{item.recommendedAction}</p>
+                ) : null}
               </div>
 
               <div className="flex flex-wrap items-center gap-2">
                 <Link
-                  href={item.href || "/ivy"}
+                  href={resolveAttentionHref(item)}
+                  onClick={() => onOpenRecord?.()}
                   className="inline-flex h-8 items-center rounded-lg bg-[color:var(--brand-teal-deep,#007e86)] px-3 text-xs font-medium text-white hover:bg-[color:var(--brand-teal,#00bdb8)]"
                 >
                   Open →
@@ -242,10 +286,16 @@ export function IvyLivePriorities({ items, onAsk, className, maxItems = 8 }: Pro
         })}
       </ul>
 
-      {reviewItems.length > 8 ? (
-        <p className="text-[11px] text-muted-foreground text-center">
-          +{reviewItems.length - 8} more — open workspace for the full list
-        </p>
+      {remaining > 0 ? (
+        <Button
+          type="button"
+          variant="outline"
+          className="h-8 w-full rounded-lg text-xs"
+          onClick={() => setVisibleCount((count) => count + batchSize)}
+          data-testid="ivy-live-priorities-more"
+        >
+          More ({remaining} remaining)
+        </Button>
       ) : null}
     </div>
   );

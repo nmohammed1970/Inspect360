@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -28,7 +28,7 @@ import {
   BreadcrumbSeparator,
 } from "@/components/ui/breadcrumb";
 import { format } from "date-fns";
-import { Link, useLocation } from "wouter";
+import { Link, useLocation, useSearch } from "wouter";
 import { cn, sortByName } from "@/lib/utils";
 import { pagePad, dialogContentBase, dialogFooterSticky, cardGrid } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
@@ -142,7 +142,11 @@ type ViewMode = 'list' | 'group' | 'thread';
 export default function CommunityModeration() {
   const [, navigate] = useLocation();
   const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState("groups");
+  const searchParams = useSearch();
+  const urlTab = new URLSearchParams(searchParams).get("tab");
+  const urlGroupId = new URLSearchParams(searchParams).get("groupId");
+  const urlFlagId = new URLSearchParams(searchParams).get("flagId");
+  const [activeTab, setActiveTab] = useState(urlTab || "groups");
   const [viewMode, setViewMode] = useState<ViewMode>('list');
   const [selectedGroupId, setSelectedGroupId] = useState<string | null>(null);
   const [selectedThreadId, setSelectedThreadId] = useState<string | null>(null);
@@ -189,6 +193,26 @@ export default function CommunityModeration() {
   const { data: flags = [], isLoading: flagsLoading } = useQuery<CommunityFlag[]>({
     queryKey: ["/api/community/flags"],
   });
+
+  useEffect(() => {
+    if (urlTab === "groups" || urlTab === "flags") setActiveTab(urlTab);
+    if (urlGroupId) {
+      setActiveTab("groups");
+      document.getElementById(`community-group-${urlGroupId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+    if (urlFlagId) {
+      setActiveTab("flags");
+      const flag = flags.find((row) => row.id === urlFlagId);
+      if (flag) setSelectedFlag(flag);
+      document.getElementById(`community-flag-${urlFlagId}`)?.scrollIntoView({
+        behavior: "smooth",
+        block: "center",
+      });
+    }
+  }, [urlTab, urlGroupId, urlFlagId, flags]);
 
   const { data: moderationLog = [], isLoading: logLoading } = useQuery<ModerationLog[]>({
     queryKey: ["/api/community/moderation-log"],
@@ -939,7 +963,12 @@ export default function CommunityModeration() {
                   </h3>
                   <div className="space-y-3">
                     {pendingGroups.map((group) => (
-                      <Card key={group.id} className="border-amber-200 dark:border-amber-800" data-testid={`card-pending-group-${group.id}`}>
+                      <Card
+                        key={group.id}
+                        id={`community-group-${group.id}`}
+                        className={`border-amber-200 dark:border-amber-800 ${urlGroupId === group.id ? "ring-2 ring-amber-400" : ""}`}
+                        data-testid={`card-pending-group-${group.id}`}
+                      >
                         <CardHeader className="p-4 md:p-6">
                           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                             <div className="flex-1 min-w-0">
@@ -1082,7 +1111,12 @@ export default function CommunityModeration() {
                   </h3>
                   <div className="space-y-3">
                     {unresolvedFlags.map((flag) => (
-                      <Card key={flag.id} className="border-amber-200 dark:border-amber-800" data-testid={`card-flag-${flag.id}`}>
+                      <Card
+                        key={flag.id}
+                        id={`community-flag-${flag.id}`}
+                        className={`border-amber-200 dark:border-amber-800 ${urlFlagId === flag.id ? "ring-2 ring-amber-400" : ""}`}
+                        data-testid={`card-flag-${flag.id}`}
+                      >
                         <CardHeader className="p-4 md:p-6">
                           <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
                             <div className="flex-1 min-w-0">

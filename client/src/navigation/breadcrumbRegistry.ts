@@ -601,8 +601,12 @@ function buildStaffHierarchy(
     }
     const href = "/" + parts.slice(0, i + 1).join("/");
     const isLast = i === parts.length - 1;
+    const label =
+      path === "/communications/analytics" && seg === "analytics"
+        ? "Analytics"
+        : segmentLabel(seg);
     crumbs.push({
-      label: segmentLabel(seg),
+      label,
       href: isLast ? undefined : href,
       current: isLast,
     });

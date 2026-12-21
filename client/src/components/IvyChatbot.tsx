@@ -29,20 +29,22 @@ const IVY_FAB_ROLES = new Set(["owner", "clerk", "compliance", "maintenance_admi
 export function IvyChatbot() {
   const { user } = useAuth();
   const [location] = useLocation();
+  const [search, setSearch] = useState(() =>
+    typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "",
+  );
   const [isOpen, setIsOpen] = useState(false);
   const [expanded, setExpanded] = useState(readPanelExpandedDefault);
   const [showIntro, setShowIntro] = useState(false);
   const [showTips, setShowTips] = useState(false);
   const [toastActive, setToastActive] = useState(false);
+  const [fabTipVisible, setFabTipVisible] = useState(false);
   const [idleMs, setIdleMs] = useState(0);
 
   const roleOk = !!user?.role && IVY_FAB_ROLES.has(user.role);
   // Include query string so tabs like /maintenance?tab=work-orders resolve correctly
   const page = useMemo(() => {
-    const search =
-      typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "";
     return resolveIvyPageContext(search ? `${location}?${search}` : location);
-  }, [location]);
+  }, [location, search]);
 
   const { data: status } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/ivy/status"],
@@ -59,21 +61,57 @@ export function IvyChatbot() {
     retry: false,
   });
 
-  const { data: attention } = useQuery<{
+  const attentionQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (page.pageKey) params.set("pageKey", page.pageKey);
+    if (page.contextType) params.set("contextType", page.contextType);
+    if (page.contextId) params.set("contextId", page.contextId);
+    if (page.path) params.set("path", page.path);
+    if (page.pageKey === "property" || page.pageKey === "property_form" || page.pageKey === "property_tenants") {
+      if (page.contextId) params.set("propertyId", page.contextId);
+    }
+    const qs = params.toString();
+    return qs ? `/api/ivy/attention?${qs}` : "/api/ivy/attention";
+  }, [page.pageKey, page.contextType, page.contextId, page.path]);
+
+  const { data: attention, refetch: refetchAttention, isLoading: attentionLoading } = useQuery<{
     highCount?: number;
     items?: DockAttentionItem[];
   }>({
-    queryKey: ["/api/ivy/attention"],
-    queryFn: async () => (await apiRequest("GET", "/api/ivy/attention")).json(),
+    queryKey: ["/api/ivy/attention", attentionQuery],
+    queryFn: async () => (await apiRequest("GET", attentionQuery)).json(),
     enabled: roleOk && !!status?.enabled,
     refetchInterval: 60_000,
     staleTime: 30_000,
     retry: false,
   });
 
+  useEffect(() => {
+    if (!roleOk || !status?.enabled) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refetchAttention();
+    };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [roleOk, status?.enabled, refetchAttention]);
+
   const highCount = Math.max(0, Number(attention?.highCount || 0));
   const badgeLabel = highCount > 9 ? "9+" : highCount > 0 ? String(highCount) : null;
   const attentionItems = Array.isArray(attention?.items) ? attention!.items! : [];
+
+  useEffect(() => {
+    const syncSearch = () => {
+      const next = window.location.search.replace(/^\?/, "");
+      setSearch((prev) => (prev === next ? prev : next));
+    };
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    const timer = window.setInterval(syncSearch, 400);
+    return () => {
+      window.removeEventListener("popstate", syncSearch);
+      window.clearInterval(timer);
+    };
+  }, [location]);
 
   useEffect(() => {
     if (!roleOk || !status?.enabled) return;
@@ -92,6 +130,7 @@ export function IvyChatbot() {
 
   const fabMood = deriveIvyMood({ highCount, idleMs });
   const fabState = moodToCharacterState(fabMood);
+  const showFabTip = fabTipVisible && !toastActive && !showTips;
 
   if (!roleOk) return null;
 
@@ -108,12 +147,35 @@ export function IvyChatbot() {
       ) : null}
 
       {!isOpen ? (
-        <div className="fixed bottom-6 right-6 z-[99999]">
+        <div className="pointer-events-none fixed bottom-6 right-6 z-[99999]">
+          <span
+            className={cn(
+              "absolute bottom-full right-0 mb-2 w-max max-w-[200px] rounded-2xl bg-[color:var(--brand-deep-navy)] px-3 py-2 text-left text-xs text-white shadow-lg",
+              "pointer-events-none transition-opacity duration-150",
+              showFabTip ? "opacity-100" : "opacity-0",
+            )}
+            data-testid="ivy-fab-tip"
+            aria-hidden
+          >
+            <span className="font-medium">Hi, I&apos;m IVY.</span>
+            <span className="mt-0.5 block text-white/80">Ask me anything about operations.</span>
+          </span>
           <button
             type="button"
-            onClick={() => setIsOpen(true)}
+            onClick={() => {
+              setFabTipVisible(false);
+              setIsOpen(true);
+            }}
+            onPointerEnter={(event) => {
+              if (event.pointerType === "mouse") setFabTipVisible(true);
+            }}
+            onPointerLeave={() => setFabTipVisible(false)}
+            onFocus={(event) => {
+              if (event.currentTarget.matches(":focus-visible")) setFabTipVisible(true);
+            }}
+            onBlur={() => setFabTipVisible(false)}
             className={cn(
-              "group/ivy-btn relative h-[4.75rem] w-[4.75rem] rounded-full",
+              "pointer-events-auto relative h-[4.75rem] w-[4.75rem] rounded-full",
               "flex items-center justify-center overflow-visible",
               "bg-gradient-to-b from-white via-[color:var(--brand-mist,#e5f8f7)] to-[#d7f3f1]",
               "border-[3px] border-white",
@@ -129,18 +191,6 @@ export function IvyChatbot() {
                 : "Open IVY Digital Employee. Hi, I'm IVY. Ask me anything about operations."
             }
           >
-            <span
-              className={cn(
-                "absolute right-full bottom-2 mr-2 max-w-[200px] rounded-2xl bg-[color:var(--brand-deep-navy)] px-3 py-2 text-left text-xs text-white shadow-lg",
-                "pointer-events-none opacity-0 transition-opacity duration-150",
-                "group-hover/ivy-btn:opacity-100 group-focus-visible/ivy-btn:opacity-100",
-              )}
-              data-testid="ivy-fab-tip"
-              aria-hidden
-            >
-              <span className="font-medium">Hi, I&apos;m IVY.</span>
-              <span className="mt-0.5 block text-white/80">Ask me anything about operations.</span>
-            </span>
             <span
               className="pointer-events-none absolute inset-1 rounded-full bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.95),transparent_55%)]"
               aria-hidden
@@ -192,6 +242,7 @@ export function IvyChatbot() {
         onToggleExpand={() => setExpanded((v) => !v)}
         asksToday={usage?.asksToday ?? null}
         attentionItems={attentionItems}
+        attentionLoading={attentionLoading}
       />
     </>
   );

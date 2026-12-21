@@ -5250,6 +5250,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           tagId: text(req.query.tagId, 80),
           blockId: text(req.query.blockId, 80),
           propertyId: text(req.query.propertyId, 80),
+          focusId: text(req.query.focusId, 80),
         });
         return res.json(result);
       }
@@ -6521,6 +6522,14 @@ export async function registerRoutes(app: Express): Promise<Server> {
           category: request.source || 'general', // Use source as category for now
           source: request.source || null,
           inspectionId: request.inspectionId || null,
+          hmoFindingId:
+            request.aiAnalysisJson && typeof request.aiAnalysisJson === "object"
+              ? (request.aiAnalysisJson as { hmoFindingId?: string }).hmoFindingId || null
+              : null,
+          checkId:
+            request.aiAnalysisJson && typeof request.aiAnalysisJson === "object"
+              ? (request.aiAnalysisJson as { checkId?: string }).checkId || null
+              : null,
           createdAt: request.createdAt,
           reportedByName,
           assignedToName,
@@ -7766,6 +7775,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
           tenantId: text(req.query.tenantId, 80),
           overdue: req.query.overdue === "true",
           dueSoon: req.query.dueSoon === "true",
+          unassigned: req.query.unassigned === "true",
         });
         return res.json(result);
       }
@@ -15153,6 +15163,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
           blockId: text(req.query.blockId, 80),
           sortBy: sortBy === "type" || sortBy === "date" || sortBy === "status" || sortBy === "expiry" ? sortBy : "expiry",
           sortOrder,
+          focusId: text(req.query.focusId, 80),
         });
         return res.json(result);
       }
@@ -16094,6 +16105,8 @@ ${optionalNotes || "No details provided."}`;
       if (req.query.page !== undefined) {
         const { page, pageSize, text } = readListPage(req.query);
         const status = text(req.query.status, 40);
+        const priority = text(req.query.priority, 20);
+        const assigned = text(req.query.assigned, 20);
         const result = await storage.listMaintenancePage(user.organizationId, {
           page,
           pageSize,
@@ -16102,6 +16115,12 @@ ${optionalNotes || "No details provided."}`;
           blockId: text(req.query.blockId, 80),
           reportedBy: user.role === "tenant" ? user.id : undefined,
           search: text(req.query.search),
+          priority:
+            priority === "urgent" || priority === "high" || priority === "medium" || priority === "low"
+              ? priority
+              : undefined,
+          assigned: assigned === "unassigned" ? "unassigned" : undefined,
+          focusId: text(req.query.focusId, 80),
         });
         return res.json(result);
       }
@@ -18426,6 +18445,7 @@ ${optionalNotes || "No details provided."}`;
           condition: allowedConditions.has(condition) ? condition : undefined,
           scopeId: scopeId && scopeId !== "all" ? scopeId : undefined,
           location: location && location !== "all" ? location : undefined,
+          focusId: String(req.query.focusId || "").trim().slice(0, 80) || undefined,
         });
         return res.json(result);
       }

@@ -195,7 +195,11 @@ export async function loadIvyOrgContext(
     return !assignee || !String(assignee).trim();
   });
   const openWorkOrders = workOrders.filter(
-    (w) => w.status === "pending" || w.status === "in_progress" || w.status === "open",
+    (w) =>
+      w.status === "pending_acceptance" ||
+      w.status === "assigned" ||
+      w.status === "in_progress" ||
+      w.status === "waiting_parts",
   );
   const activeTenants = tenantAssignments.filter((t) => t.isActive);
   const occupiedPropertyIds = new Set(
@@ -663,7 +667,7 @@ export async function loadIvyOrgContext(
       documentType: d.documentType,
       expiryDate: d.expiryDate,
       updatedAt: toIso((d as any).updatedAt || d.expiryDate),
-      href: `/compliance`,
+      href: `/compliance?documentId=${d.id}`,
     })),
     expiringComplianceList: expiringCompliance.slice(0, 15).map((d) => ({
       id: d.id,
@@ -672,7 +676,7 @@ export async function loadIvyOrgContext(
       documentType: d.documentType,
       expiryDate: d.expiryDate,
       updatedAt: toIso((d as any).updatedAt || d.expiryDate),
-      href: `/compliance`,
+      href: `/compliance?documentId=${d.id}`,
     })),
     urgentMaintenanceList: urgentMaintenance.slice(0, 15).map((m) => ({
       id: m.id,
@@ -698,7 +702,7 @@ export async function loadIvyOrgContext(
       title: m.title,
       status: m.status,
       updatedAt: toIso((m as any).updatedAt || m.createdAt),
-      href: `/maintenance`,
+      href: `/maintenance?tab=requests&requestId=${m.id}`,
     })),
     propertiesList: properties.slice(0, 25).map((p) => ({
       id: p.id,

@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -111,6 +111,11 @@ function displayMaintenanceTitle(title: string | null | undefined): string {
   return stripped || raw;
 }
 
+function hmoCheckIdFromTitle(title: string | null | undefined): string | null {
+  const match = String(title || "").match(/\b([A-Z]{2,12}-\d{2})\b/i);
+  return match ? match[1].toUpperCase() : null;
+}
+
 function priorityTone(priority: string | null | undefined): "urgent" | "medium" | "low" {
   const p = String(priority || "").toLowerCase();
   if (p === "urgent" || p === "critical" || p === "high") return "urgent";
@@ -181,6 +186,8 @@ function LicenceAlertList({
   alerts,
   forceClose,
   pendingId,
+  highlightedId,
+  highlightedCheckId,
   onResolve,
   onReopen,
   onNote,
@@ -190,6 +197,8 @@ function LicenceAlertList({
   alerts: ComplianceAlert[];
   forceClose: { id: string; message: string; note: string } | null;
   pendingId: string | null;
+  highlightedId?: string | null;
+  highlightedCheckId?: string | null;
   onResolve: (id: string) => void;
   onReopen: (id: string) => void;
   onNote: (note: string) => void;
@@ -210,8 +219,16 @@ function LicenceAlertList({
         const resolved = alertIsResolved(alert);
         const forcing = forceClose?.id === alert.id;
         const busy = pendingId === alert.id;
+        const highlighted =
+          highlightedId === alert.id ||
+          (!!highlightedCheckId && highlightedCheckId === alert.checkId);
         return (
-          <div key={alert.id} className="px-3 py-3 space-y-2">
+          <div
+            key={alert.id}
+            id={`hmo-finding-${alert.id}`}
+            data-hmo-check={alert.checkId}
+            className={`px-3 py-3 space-y-2 ${highlighted ? "bg-amber-50 ring-2 ring-amber-400 rounded-lg" : ""}`}
+          >
             <div className="flex gap-3">
               <div
                 className={cn(
@@ -370,6 +387,8 @@ type PropertyMaintenanceLog = {
   reportedByName?: string;
   assignedToName?: string;
   inspectionId?: string | null;
+  hmoFindingId?: string | null;
+  checkId?: string | null;
 };
 
 const lifecycleOptions = [
@@ -383,6 +402,12 @@ const lifecycleOptions = [
 
 export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
   const { toast } = useToast();
+  const searchParams = useSearch();
+  const urlFindingId = new URLSearchParams(searchParams).get("findingId");
+  const urlCaseId = new URLSearchParams(searchParams).get("caseId");
+  const urlTaskId = new URLSearchParams(searchParams).get("taskId");
+  const urlLicenceId = new URLSearchParams(searchParams).get("licenceId");
+  const urlCheckId = new URLSearchParams(searchParams).get("checkId");
   const [manageOpen, setManageOpen] = useState(false);
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
   const [lastVersionId, setLastVersionId] = useState<string | null>(null);
@@ -435,6 +460,38 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
     },
     enabled: !!propertyId,
   });
+
+  useEffect(() => {
+    const targetId = urlFindingId || urlCaseId || urlTaskId;
+    if (!targetId && !urlLicenceId && !urlCheckId) return;
+    const licenceAlert = (data?.complianceAlerts || []).some(
+      (alert) =>
+        alert.id === targetId ||
+        (!!urlCheckId && alert.checkId === urlCheckId),
+    );
+    if (licenceAlert || (!!urlCheckId && urlCheckId.toUpperCase().startsWith("LIC-"))) {
+      setLicenceAlertsExpanded(true);
+    }
+    let tries = 0;
+    let timer = 0;
+    const tick = () => {
+      const node =
+        (targetId && document.getElementById(`hmo-finding-${targetId}`)) ||
+        (targetId && document.querySelector(`[data-hmo-finding="${CSS.escape(targetId)}"]`)) ||
+        (urlCheckId && document.getElementById(`hmo-check-${urlCheckId}`)) ||
+        (urlCheckId && document.querySelector(`[data-hmo-check="${CSS.escape(urlCheckId)}"]`)) ||
+        (urlLicenceId && document.getElementById(`hmo-licence-${urlLicenceId}`)) ||
+        (urlLicenceId && document.getElementById("hmo-licence-card"));
+      if (node) {
+        node.scrollIntoView({ behavior: "smooth", block: "center" });
+        return;
+      }
+      tries += 1;
+      if (tries < 40) timer = window.setTimeout(tick, 100);
+    };
+    timer = window.setTimeout(tick, 80);
+    return () => window.clearTimeout(timer);
+  }, [urlFindingId, urlCaseId, urlTaskId, urlLicenceId, urlCheckId, data, maintenanceLogs, licenceAlertsExpanded]);
 
   const primaryLicence = data?.licences?.[0];
   const primaryVersion =
@@ -859,6 +916,20 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
     );
   };
   const inspectionFindings = openMaintenance.filter(isHmoFindingAlert);
+  const visibleInspectionFindings = (() => {
+    const top = inspectionFindings.slice(0, 12);
+    if (!urlFindingId && !urlCheckId) return top;
+    const target = inspectionFindings.find(
+      (row) =>
+        row.id === urlFindingId ||
+        row.hmoFindingId === urlFindingId ||
+        (!!urlCheckId &&
+          (row.checkId === urlCheckId ||
+            String(row.title || "").toUpperCase().includes(urlCheckId.toUpperCase()))),
+    );
+    if (!target || top.some((row) => row.id === target.id)) return top;
+    return [...top, target];
+  })();
   // Maintenance alerts never include HMO findings
   const generalMaintenanceAlerts = openMaintenance.filter((m) => !isHmoFindingAlert(m));
   const urgentFindings = inspectionFindings.filter(
@@ -1053,7 +1124,14 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
 
       {/* KPI cards — soft status language, pills instead of loud red headlines */}
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
-        <div className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3">
+        <div
+          id={primaryLicence?.id ? `hmo-licence-${primaryLicence.id}` : "hmo-licence-card"}
+          className={`rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3 ${
+            urlLicenceId && (!primaryLicence?.id || urlLicenceId === primaryLicence.id)
+              ? "ring-2 ring-amber-400 bg-amber-50"
+              : ""
+          }`}
+        >
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-normal text-[#5B6470]">HMO licence</p>
             <Shield className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1206,15 +1284,28 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
               </div>
             ) : (
               <div className="divide-y">
-                {inspectionFindings.slice(0, 12).map((m) => {
+                {visibleInspectionFindings.map((m) => {
                   const tone = priorityTone(m.priority);
                   const linkedInsp = hmoInspectionIds.has(String(m.inspectionId))
                     ? (data?.hmoInspections || []).find((i) => i.id === m.inspectionId)
                     : null;
+                  const highlighted =
+                    urlFindingId === m.id ||
+                    urlFindingId === m.hmoFindingId ||
+                    (!!urlCheckId &&
+                      (urlCheckId === m.checkId ||
+                        String(m.title || "").toUpperCase().includes(urlCheckId.toUpperCase()))) ||
+                    urlCaseId === m.id ||
+                    urlTaskId === m.id;
                   return (
                     <div
                       key={m.id}
-                      className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between px-5 py-3.5"
+                      id={`hmo-finding-${m.id}`}
+                      data-hmo-finding={m.hmoFindingId || undefined}
+                      data-hmo-check={m.checkId || hmoCheckIdFromTitle(m.title) || undefined}
+                      className={`flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between px-5 py-3.5 ${
+                        highlighted ? "bg-amber-50 ring-2 ring-inset ring-amber-400" : ""
+                      }`}
                     >
                       <div className="flex gap-3 min-w-0">
                         <div
@@ -1354,6 +1445,8 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
                 <div className="px-4 pb-4 border-t border-slate-100">
                   <LicenceAlertList
                     alerts={data.complianceAlerts || []}
+                    highlightedId={urlFindingId}
+                    highlightedCheckId={urlCheckId}
                     forceClose={forceClose}
                     pendingId={
                       resolveMutation.isPending ? resolveMutation.variables?.id || null : null

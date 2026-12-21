@@ -171,6 +171,7 @@ export default function Inspections() {
   const urlBlockId = urlParams.get("blockId");
   const urlOverdue = urlParams.get("overdue");
   const urlDueSoon = urlParams.get("dueSoon");
+  const urlUnassigned = urlParams.get("unassigned");
   const shouldCreate = urlParams.get("create");
   const canCreateInspections = user?.role === "owner";
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -188,12 +189,25 @@ export default function Inspections() {
   const [filterStatus, setFilterStatus] = useState<string>("");
   const [filterOverdue, setFilterOverdue] = useState<boolean>(urlOverdue === "true");
   const [filterDueSoon, setFilterDueSoon] = useState<boolean>(urlDueSoon === "true");
+  const [filterUnassigned, setFilterUnassigned] = useState<boolean>(urlUnassigned === "true");
   const [filterTenantId, setFilterTenantId] = useState<string>("");
   const [page, setPage] = useState(1);
 
   useEffect(() => {
+    setFilterOverdue(urlOverdue === "true");
+  }, [urlOverdue]);
+
+  useEffect(() => {
+    setFilterDueSoon(urlDueSoon === "true");
+  }, [urlDueSoon]);
+
+  useEffect(() => {
+    setFilterUnassigned(urlUnassigned === "true");
+  }, [urlUnassigned]);
+
+  useEffect(() => {
     setPage(1);
-  }, [filterBlockId, filterPropertyId, filterStatus, filterOverdue, filterDueSoon, filterTenantId]);
+  }, [filterBlockId, filterPropertyId, filterStatus, filterOverdue, filterDueSoon, filterUnassigned, filterTenantId]);
 
   const { data: inspectionPage, isLoading, isFetching } = useQuery<{
     items: any[];
@@ -201,7 +215,7 @@ export default function Inspections() {
     page: number;
     pageSize: number;
   }>({
-    queryKey: ["/api/inspections/my", "page", page, filterBlockId, filterPropertyId, filterStatus, filterOverdue, filterDueSoon, filterTenantId],
+    queryKey: ["/api/inspections/my", "page", page, filterBlockId, filterPropertyId, filterStatus, filterOverdue, filterDueSoon, filterUnassigned, filterTenantId],
     staleTime: 0,
     placeholderData: (previous) => previous,
     queryFn: async () => {
@@ -215,6 +229,7 @@ export default function Inspections() {
       if (filterTenantId) params.set("tenantId", filterTenantId);
       if (filterOverdue) params.set("overdue", "true");
       if (filterDueSoon) params.set("dueSoon", "true");
+      if (filterUnassigned) params.set("unassigned", "true");
       const res = await fetch(`/api/inspections/my?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load inspections");
       return res.json();
@@ -440,7 +455,7 @@ export default function Inspections() {
 
   const filteredInspections = inspections;
   const inspectionFiltersActive = Boolean(
-    filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterTenantId,
+    filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterUnassigned || filterTenantId,
   );
 
   // Clear property filter when block filter changes
@@ -718,8 +733,19 @@ export default function Inspections() {
                   Due Soon
                 </label>
               </div>
+              <div className="flex items-center gap-2">
+                <Checkbox
+                  id="filter-unassigned"
+                  checked={filterUnassigned}
+                  onCheckedChange={(checked) => setFilterUnassigned(checked === true)}
+                  data-testid="filter-unassigned"
+                />
+                <label htmlFor="filter-unassigned" className="text-sm font-medium cursor-pointer whitespace-nowrap">
+                  Unassigned
+                </label>
+              </div>
             </div>
-            {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterTenantId) && (
+            {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterUnassigned || filterTenantId) && (
               <ClearFiltersButton
                 onClick={() => {
                   setFilterBlockId("");
@@ -727,6 +753,7 @@ export default function Inspections() {
                   setFilterStatus("");
                   setFilterOverdue(false);
                   setFilterDueSoon(false);
+                  setFilterUnassigned(false);
                   setFilterTenantId("");
                 }}
                 data-testid="button-clear-filters"
@@ -740,7 +767,7 @@ export default function Inspections() {
             <Button variant="outline" size="sm" className="shrink-0 relative h-8">
               <Filter className="w-4 h-4 mr-2" />
               Filters
-              {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterTenantId) && (
+              {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterUnassigned || filterTenantId) && (
                 <span className="absolute -top-1 -right-1 w-2 h-2 bg-primary rounded-full" />
               )}
             </Button>
@@ -833,9 +860,19 @@ export default function Inspections() {
                     Due Soon
                   </label>
                 </div>
+                <div className="flex items-center gap-2">
+                  <Checkbox
+                    id="filter-unassigned-mobile"
+                    checked={filterUnassigned}
+                    onCheckedChange={(checked) => setFilterUnassigned(checked === true)}
+                  />
+                  <label htmlFor="filter-unassigned-mobile" className="text-sm font-medium cursor-pointer">
+                    Unassigned
+                  </label>
+                </div>
               </div>
 
-              {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterTenantId) && (
+              {(filterBlockId || filterPropertyId || filterStatus || filterOverdue || filterDueSoon || filterUnassigned || filterTenantId) && (
                 <ClearFiltersButton
                   className="w-full"
                   onClick={() => {
@@ -845,6 +882,7 @@ export default function Inspections() {
                     setFilterTenantId("");
                     setFilterOverdue(false);
                     setFilterDueSoon(false);
+                    setFilterUnassigned(false);
                   }}
                 />
               )}

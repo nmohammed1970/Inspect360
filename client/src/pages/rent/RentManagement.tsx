@@ -1,4 +1,5 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import {
   Loader2,
@@ -31,6 +32,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { fromMinorUnits, formatGbpMinor } from "@shared/rentSchema";
+import { TenancyAccountSheet } from "@/pages/rent/TenancyAccountSheet";
 
 type TabKey =
   | "rent_roll"
@@ -73,6 +75,14 @@ function accountRollStatus(a: any) {
 
 export default function RentManagement() {
   const { toast } = useToast();
+  const searchParams = useSearch();
+  const urlParams = new URLSearchParams(searchParams);
+  const urlAccountId = urlParams.get("accountId");
+  const urlChargeId = urlParams.get("chargeId");
+  const urlReceiptId = urlParams.get("receiptId");
+  const urlTxId = urlParams.get("txId");
+  const urlCaseId = urlParams.get("caseId");
+  const urlTab = urlParams.get("tab");
   const [tab, setTab] = useState<TabKey>("rent_roll");
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
@@ -89,6 +99,40 @@ export default function RentManagement() {
   const [matchTxId, setMatchTxId] = useState<string | null>(null);
   const [matchAccountId, setMatchAccountId] = useState("");
   const [statementAccountId, setStatementAccountId] = useState("");
+
+  useEffect(() => {
+    const allowedTabs: TabKey[] = [
+      "rent_roll",
+      "arrears",
+      "payments",
+      "reconciliation",
+      "reviews",
+      "statements",
+      "settings",
+    ];
+    if (urlTab && allowedTabs.includes(urlTab as TabKey)) {
+      setTab(urlTab as TabKey);
+    }
+    if (urlCaseId) {
+      setTab("arrears");
+      setCaseId(urlCaseId);
+      return;
+    }
+    if (urlTxId) {
+      setTab("reconciliation");
+      setMatchTxId(urlTxId);
+      return;
+    }
+    if (urlReceiptId) {
+      setTab("payments");
+      if (urlAccountId) setLedgerAccountId(urlAccountId);
+      return;
+    }
+    if (urlAccountId) {
+      setTab("rent_roll");
+      setLedgerAccountId(urlAccountId);
+    }
+  }, [urlAccountId, urlChargeId, urlReceiptId, urlTxId, urlCaseId, urlTab]);
 
   const { data: dashboard, isLoading, error } = useQuery<any>({
     queryKey: ["/api/rent/dashboard"],
@@ -131,6 +175,12 @@ export default function RentManagement() {
       (await apiRequest("GET", `/api/rent/accounts/${ledgerAccountId}/ledger`)).json(),
     enabled: !!ledgerAccountId,
   });
+
+  useEffect(() => {
+    if (!urlChargeId || !ledgerAccountId) return;
+    const node = document.getElementById(`rent-charge-${urlChargeId}`);
+    node?.scrollIntoView({ behavior: "smooth", block: "center" });
+  }, [urlChargeId, ledgerAccountId, ledger]);
 
   const { data: caseDetail } = useQuery<any>({
     queryKey: ["/api/rent/arrears", caseId],
@@ -617,7 +667,11 @@ export default function RentManagement() {
                   </thead>
                   <tbody>
                     {filteredAccounts.map((a) => (
-                      <tr key={a.id} className="border-b last:border-0">
+                      <tr
+                        key={a.id}
+                        id={`rent-account-${a.id}`}
+                        className={`border-b last:border-0 ${urlAccountId === a.id ? "bg-amber-50" : ""}`}
+                      >
                         <td className="p-3">
                           <div className="font-semibold">{a.propertyName}</div>
                           <div className="text-xs text-muted-foreground">{a.unitLabel}</div>
@@ -675,7 +729,11 @@ export default function RentManagement() {
                     {arrears.map((c) => {
                       const acc = accounts.find((a) => a.id === c.accountId);
                       return (
-                        <tr key={c.id} className="border-b">
+                        <tr
+                          key={c.id}
+                          id={`rent-case-${c.id}`}
+                          className={`border-b ${urlCaseId === c.id ? "bg-amber-50" : ""}`}
+                        >
                           <td className="p-3">
                             <div className="font-semibold">{acc?.tenantName || c.accountId}</div>
                             <div className="text-xs text-muted-foreground">{acc?.propertyName}</div>
@@ -730,7 +788,11 @@ export default function RentManagement() {
                 </thead>
                 <tbody>
                   {receipts.map((r) => (
-                    <tr key={r.id} className="border-b">
+                    <tr
+                      key={r.id}
+                      id={`rent-receipt-${r.id}`}
+                      className={`border-b ${urlReceiptId === r.id ? "bg-amber-50" : ""}`}
+                    >
                       <td className="p-3 font-mono text-xs">{r.id.slice(0, 8)}</td>
                       <td className="p-3">{r.accountId?.slice(0, 8) || "Suspense"}</td>
                       <td className="p-3">{String(r.receivedAt).slice(0, 10)}</td>
@@ -792,7 +854,11 @@ export default function RentManagement() {
                 </thead>
                 <tbody>
                   {bankTx.map((t) => (
-                    <tr key={t.id} className="border-b">
+                    <tr
+                      key={t.id}
+                      id={`rent-tx-${t.id}`}
+                      className={`border-b ${urlTxId === t.id ? "bg-amber-50" : ""}`}
+                    >
                       <td className="p-3 font-mono text-xs">{t.id.slice(0, 8)}</td>
                       <td className="p-3">{String(t.valueDate).slice(0, 10)}</td>
                       <td className="p-3">{t.reference || "—"}</td>
@@ -988,95 +1054,24 @@ export default function RentManagement() {
         </TabsContent>
       </Tabs>
 
-      {/* Tenancy account drawer */}
-      <Sheet open={!!ledgerAccountId} onOpenChange={(o) => !o && setLedgerAccountId(null)}>
-        <SheetContent className="w-[min(92vw,36rem)] sm:max-w-xl overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Tenancy account</SheetTitle>
-            <SheetDescription>
-              {ledger?.tenant?.name} · {ledger?.property?.name}
-            </SheetDescription>
-          </SheetHeader>
-          {ledgerLoading ? (
-            <Loader2 className="h-6 w-6 animate-spin mt-8" />
-          ) : ledger ? (
-            <div className="mt-4 space-y-4">
-              <div className="rounded-lg border p-3 space-y-2 text-sm">
-                <div className="flex justify-between">
-                  <span>Arrears</span>
-                  <b className={ledger.balances.arrearsMinor ? "text-red-700" : ""}>
-                    {money(ledger.balances.arrearsMinor)}
-                  </b>
-                </div>
-                <div className="flex justify-between">
-                  <span>Upcoming</span>
-                  <b>{money(ledger.balances.upcomingMinor)}</b>
-                </div>
-                <div className="flex justify-between">
-                  <span>Unapplied credit</span>
-                  <b>{money(ledger.account.unappliedCreditMinor)}</b>
-                </div>
-                <div className="flex justify-between">
-                  <span>Payer reference</span>
-                  <b className="font-mono text-xs">{ledger.account.payerReference}</b>
-                </div>
-              </div>
-              <div>
-                <h3 className="font-semibold text-sm mb-2">Charges</h3>
-                <div className="space-y-1 max-h-48 overflow-auto">
-                  {ledger.charges.map((c: any) => (
-                    <div key={c.id} className="flex justify-between text-xs border-b py-1.5">
-                      <span>
-                        {String(c.dueDate).slice(0, 10)} · {c.status}
-                      </span>
-                      <span>
-                        {money(c.allocatedMinor)} / {money(c.amountMinor)}
-                      </span>
-                    </div>
-                  ))}
-                </div>
-              </div>
-              <div>
-                <h3 className="font-semibold text-sm mb-2">Receipts</h3>
-                {ledger.receipts.length === 0 ? (
-                  <p className="text-xs text-muted-foreground">No recorded receipts.</p>
-                ) : (
-                  ledger.receipts.map((r: any) => (
-                    <div key={r.id} className="flex justify-between text-xs border-b py-1.5">
-                      <span>
-                        {String(r.receivedAt).slice(0, 10)} · {r.reference || r.id.slice(0, 8)}
-                      </span>
-                      <b>{money(r.amountMinor)}</b>
-                    </div>
-                  ))
-                )}
-              </div>
-              <div className="flex gap-2 w-full">
-                <Button
-                  className="flex-1 min-w-[9.5rem] px-6"
-                  onClick={() => {
-                    setReceiptAccountId(ledger.account.id);
-                    setReceiptOpen(true);
-                  }}
-                >
-                  Record receipt
-                </Button>
-                <Button
-                  variant="outline"
-                  className="flex-1 min-w-[9.5rem] px-6"
-                  onClick={() => {
-                    setStatementAccountId(ledger.account.id);
-                    setTab("statements");
-                    setLedgerAccountId(null);
-                  }}
-                >
-                  Statement
-                </Button>
-              </div>
-            </div>
-          ) : null}
-        </SheetContent>
-      </Sheet>
+      <TenancyAccountSheet
+        open={!!ledgerAccountId}
+        onOpenChange={(open) => {
+          if (!open) setLedgerAccountId(null);
+        }}
+        ledger={ledger}
+        loading={ledgerLoading}
+        highlightChargeId={urlChargeId}
+        onRecordReceipt={(accountId) => {
+          setReceiptAccountId(accountId);
+          setReceiptOpen(true);
+        }}
+        onOpenStatement={(accountId) => {
+          setStatementAccountId(accountId);
+          setTab("statements");
+          setLedgerAccountId(null);
+        }}
+      />
 
       {/* Record receipt */}
       <Sheet open={receiptOpen} onOpenChange={setReceiptOpen}>

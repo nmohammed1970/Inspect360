@@ -1,5 +1,5 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useState, useMemo, useEffect } from "react";
+import { useState, useMemo, useEffect, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useSearch, Link, useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -10,6 +10,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useLocale } from "@/contexts/LocaleContext";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download, QrCode, AlertTriangle } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { AssetInventory, Property, Block } from "@shared/schema";
@@ -127,6 +128,7 @@ export default function AssetInventory() {
   const blockIdFromUrl = urlParams.get("blockId");
   const propertyIdFromUrl = urlParams.get("propertyId");
   const assetIdFromUrl = urlParams.get("assetId");
+  const assetFocusAppliedRef = useRef<string | null>(null);
   
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -168,6 +170,7 @@ export default function AssetInventory() {
       filterCondition,
       filterPropertyBlock,
       filterSpecificLocation,
+      assetIdFromUrl,
     ],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -179,6 +182,9 @@ export default function AssetInventory() {
       if (filterCondition !== "all") params.set("condition", filterCondition);
       if (filterPropertyBlock !== "all") params.set("scopeId", filterPropertyBlock);
       if (filterSpecificLocation !== "all") params.set("location", filterSpecificLocation);
+      if (assetIdFromUrl && assetFocusAppliedRef.current !== assetIdFromUrl) {
+        params.set("focusId", assetIdFromUrl);
+      }
       const response = await fetch(`/api/asset-inventory?${params.toString()}`, {
         credentials: "include",
       });
@@ -215,11 +221,20 @@ export default function AssetInventory() {
     }
   }, [blockIdFromUrl, propertyIdFromUrl]);
 
-  // Deep-link ?assetId= → dedicated edit page; ?qr= → resolve opaque token
   useEffect(() => {
     if (!assetIdFromUrl) return;
-    setLocation(`/asset-inventory/${assetIdFromUrl}/edit`);
-  }, [assetIdFromUrl, setLocation]);
+    setSearchTerm("");
+    setFilterCategory("all");
+    setFilterCondition("all");
+    setFilterSpecificLocation("all");
+    assetFocusAppliedRef.current = null;
+  }, [assetIdFromUrl]);
+
+  useEffect(() => {
+    if (assetPage?.page && assetIdFromUrl && assetPage.page !== page) {
+      setPage(assetPage.page);
+    }
+  }, [assetPage?.page, assetIdFromUrl, page]);
 
   const qrFromUrl = urlParams.get("qr");
   useEffect(() => {
@@ -334,6 +349,14 @@ export default function AssetInventory() {
   const pageAssets = assetPage?.items ?? [];
   const assetTotal = assetPage?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(assetTotal / pageSize));
+
+  useEffect(() => {
+    if (!assetIdFromUrl || !pageAssets.length) return;
+    if (!pageAssets.some((asset) => asset.id === assetIdFromUrl)) return;
+    assetFocusAppliedRef.current = assetIdFromUrl;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`asset-${assetIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [assetIdFromUrl, pageAssets]);
 
   const currentBlock = useMemo(
     () => (blockIdFromUrl ? blocks?.find((b) => b.id === blockIdFromUrl) : undefined),
@@ -655,7 +678,15 @@ export default function AssetInventory() {
       ) : (
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
           {pageAssets.map((asset) => (
-            <Card key={asset.id} className="surface-glass-panel shadow-card" data-testid={`card-asset-${asset.id}`}>
+            <Card
+              key={asset.id}
+              id={`asset-${asset.id}`}
+              className={cn(
+                "surface-glass-panel shadow-card",
+                assetIdFromUrl === asset.id && IVY_FOCUS_CLASS,
+              )}
+              data-testid={`card-asset-${asset.id}`}
+            >
               <CardHeader className="pb-3">
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex-1 min-w-0">

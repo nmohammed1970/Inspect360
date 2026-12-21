@@ -11,6 +11,7 @@ import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
 import { IvyCharacter, type IvyCharacterState } from "./IvyCharacter";
 import { IvyCueStrip } from "./IvyCueStrip";
+import { resolveAttentionHref } from "@shared/ivyAttentionHref";
 
 type Priority = {
   type?: string;
@@ -196,7 +197,13 @@ function ActionRow({
         ) : null}
       </div>
       <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-xs font-semibold text-primary" asChild>
-        <Link href={item.href || fallbackHref}>
+        <Link
+          href={resolveAttentionHref({
+            href: item.href || fallbackHref,
+            recordType: item.type,
+            recordId: item.id,
+          })}
+        >
           {actionLabel}
           <ArrowRight className="ml-1 h-3.5 w-3.5" />
         </Link>
@@ -302,9 +309,19 @@ export function IvyBriefingCard() {
   const urgentMaintenance = metrics.urgentMaintenance ?? 0;
   const expiredCompliance = metrics.expiredCompliance ?? 0;
   const overdueInspections = metrics.overdueInspections ?? 0;
-  const unassignedJobs =
-    (metrics.unassignedMaintenance ?? 0) + (metrics.unassignedInspections ?? 0);
+  const unassignedMaintenance = metrics.unassignedMaintenance ?? 0;
+  const unassignedInspections = metrics.unassignedInspections ?? 0;
+  const unassignedJobs = unassignedMaintenance + unassignedInspections;
   const openWorkOrders = metrics.openWorkOrders ?? 0;
+  const urgentMaintenanceHref = "/maintenance?tab=requests&priority=urgent";
+  const expiredComplianceHref = "/compliance?status=expired";
+  const overdueInspectionsHref = "/inspections?overdue=true";
+  const decisionsHref = "/ivy/decisions";
+  const unassignedJobsHref =
+    unassignedMaintenance === 0 && unassignedInspections > 0
+      ? "/inspections?unassigned=true"
+      : "/maintenance?tab=requests&assigned=unassigned";
+  const openWorkOrdersHref = "/maintenance?tab=work-orders&woStatus=open";
 
   const actNowTotal = urgentMaintenance + expiredCompliance;
   const reviewTotal = overdueInspections + decisionCount;
@@ -336,11 +353,14 @@ export function IvyBriefingCard() {
 
   const primaryCta =
     actNowTotal > 0
-      ? { href: "/maintenance", label: "Open urgent work" }
+      ? {
+          href: urgentMaintenance > 0 ? urgentMaintenanceHref : expiredComplianceHref,
+          label: "Open urgent work",
+        }
       : decisionCount > 0
-        ? { href: "/ivy/decisions", label: "Open Decision Centre" }
+        ? { href: decisionsHref, label: "Open Decision Centre" }
         : overdueInspections > 0
-          ? { href: "/inspections", label: "Open overdue inspections" }
+          ? { href: overdueInspectionsHref, label: "Open overdue inspections" }
           : { href: "/ivy", label: "Open IVY workspace" };
 
   const urgentMore = Math.max(0, urgentCount - Math.min(urgentItems.length, URGENT_PREVIEW));
@@ -485,33 +505,33 @@ export function IvyBriefingCard() {
                 tone="critical"
                 label="Act now"
                 total={actNowTotal}
-                href="/maintenance"
+                href={urgentMaintenance > 0 ? urgentMaintenanceHref : expiredComplianceHref}
                 testId="ivy-briefing-glance-act-now"
                 lines={[
-                  { label: "Urgent maintenance", count: urgentMaintenance, href: "/maintenance" },
-                  { label: "Expired compliance", count: expiredCompliance, href: "/compliance" },
+                  { label: "Urgent maintenance", count: urgentMaintenance, href: urgentMaintenanceHref },
+                  { label: "Expired compliance", count: expiredCompliance, href: expiredComplianceHref },
                 ]}
               />
               <HeroBand
                 tone="warn"
                 label="Review today"
                 total={reviewTotal}
-                href="/inspections"
+                href={overdueInspections > 0 ? overdueInspectionsHref : decisionsHref}
                 testId="ivy-briefing-glance-review-today"
                 lines={[
-                  { label: "Overdue inspections", count: overdueInspections, href: "/inspections" },
-                  { label: "Decisions awaiting", count: decisionCount, href: "/ivy/decisions" },
+                  { label: "Overdue inspections", count: overdueInspections, href: overdueInspectionsHref },
+                  { label: "Decisions awaiting", count: decisionCount, href: decisionsHref },
                 ]}
               />
               <HeroBand
                 tone="calm"
                 label="Keep an eye on"
                 total={watchTotal}
-                href="/maintenance"
+                href={unassignedJobs > 0 ? unassignedJobsHref : openWorkOrdersHref}
                 testId="ivy-briefing-glance-watch"
                 lines={[
-                  { label: "Unassigned jobs", count: unassignedJobs, href: "/maintenance" },
-                  { label: "Open work orders", count: openWorkOrders, href: "/maintenance" },
+                  { label: "Unassigned jobs", count: unassignedJobs, href: unassignedJobsHref },
+                  { label: "Open work orders", count: openWorkOrders, href: openWorkOrdersHref },
                 ]}
               />
             </div>
@@ -541,7 +561,7 @@ export function IvyBriefingCard() {
                   <h3 className="text-sm font-semibold text-foreground">Do next</h3>
                   {urgentCount > 0 ? (
                     <Link
-                      href="/maintenance"
+                      href={urgentMaintenanceHref}
                       className="text-xs font-semibold text-primary hover:underline"
                     >
                       View all {urgentCount}
@@ -562,13 +582,13 @@ export function IvyBriefingCard() {
                       <ActionRow
                         key={item.id || `u-${i}`}
                         item={item}
-                        fallbackHref="/maintenance"
+                        fallbackHref={urgentMaintenanceHref}
                         actionLabel="Open"
                       />
                     ))}
                     {urgentMore > 0 ? (
                       <Link
-                        href="/maintenance"
+                        href={urgentMaintenanceHref}
                         className="mt-2 inline-block text-xs font-semibold text-primary hover:underline"
                       >
                         + {urgentMore} more urgent

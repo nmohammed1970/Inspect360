@@ -1,5 +1,7 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useState } from "react";
+import { useEffect, useState } from "react";
+import { scrollToIvyRecord } from "@/lib/ivyRecordFocus";
+import { useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -52,6 +54,11 @@ function formatShortDate(value?: string | null) {
 
 export default function LegalPage() {
   const { toast } = useToast();
+  const searchParams = useSearch();
+  const urlTab = new URLSearchParams(searchParams).get("tab");
+  const urlFilingId = new URLSearchParams(searchParams).get("filingId");
+  const urlKycId = new URLSearchParams(searchParams).get("kycId");
+  const [tab, setTab] = useState(urlTab || "leases");
   const [blockId, setBlockId] = useState("");
   const [caseType, setCaseType] = useState<string>("alteration_consent");
   const [unitLabel, setUnitLabel] = useState("");
@@ -65,6 +72,21 @@ export default function LegalPage() {
   const [transferFrom, setTransferFrom] = useState("");
   const [transferTo, setTransferTo] = useState("");
   const [transferDate, setTransferDate] = useState(() => new Date().toISOString().slice(0, 10));
+
+  useEffect(() => {
+    if (urlTab) setTab(urlTab);
+  }, [urlTab]);
+
+  useEffect(() => {
+    const target = urlFilingId
+      ? `legal-filing-${urlFilingId}`
+      : urlKycId
+        ? `legal-kyc-${urlKycId}`
+        : "";
+    if (!target) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord(target), 80);
+    return () => window.clearTimeout(timer);
+  }, [urlFilingId, urlKycId, tab]);
   const { data: blocks = [] } = useBmBlocks();
   const blockLabels = useBmBlockLabelMap(blocks);
   const { data: contacts = [] } = useBmContacts();
@@ -192,7 +214,7 @@ export default function LegalPage() {
         <BmBlockSelect value={blockId} onValueChange={setBlockId} optional />
       </BmPanel>
 
-      <Tabs defaultValue="leases">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="flex h-auto flex-wrap gap-1">
           <TabsTrigger value="leases">Lease register</TabsTrigger>
           <TabsTrigger value="cases">Consents/cases</TabsTrigger>
@@ -422,7 +444,13 @@ export default function LegalPage() {
           </BmPanel>
           <BmListSection title="Items" count={coSec.length}>
             {coSec.map((i) => (
-              <BmListCard key={i.id} title={i.title} meta={<BmMetaChip>{i.status}</BmMetaChip>} />
+              <div id={`legal-filing-${i.id}`} key={i.id}>
+              <BmListCard
+                className={urlFilingId === i.id ? "ring-2 ring-amber-300" : undefined}
+                title={i.title}
+                meta={<BmMetaChip>{i.status}</BmMetaChip>}
+              />
+              </div>
             ))}
           </BmListSection>
         </TabsContent>
@@ -447,8 +475,9 @@ export default function LegalPage() {
           </BmPanel>
           <BmListSection title="Reviews" count={kyc.length}>
             {kyc.map((r) => (
+              <div id={`legal-kyc-${r.id}`} key={r.id}>
               <BmListCard
-                key={r.id}
+                className={urlKycId === r.id ? "ring-2 ring-amber-300" : undefined}
                 title={
                   (r.contactId && contactLabels.get(r.contactId)) ||
                   r.contactId ||
@@ -456,6 +485,7 @@ export default function LegalPage() {
                 }
                 meta={<BmMetaChip>{r.status}</BmMetaChip>}
               />
+              </div>
             ))}
           </BmListSection>
         </TabsContent>

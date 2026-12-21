@@ -67,6 +67,7 @@ type Props = {
   asksToday?: number | null;
   /** Live attention items from GET /api/ivy/attention — shown on open, no AI. */
   attentionItems?: DockAttentionItem[];
+  attentionLoading?: boolean;
 };
 
 const WIDTH_KEY = "ivy-de-panel-expanded";
@@ -80,6 +81,7 @@ export function IvyDigitalEmployeePanel({
   onToggleExpand,
   asksToday,
   attentionItems = [],
+  attentionLoading = false,
 }: Props) {
   const { toast } = useToast();
   const { isMobile } = useSidebar();
@@ -444,11 +446,13 @@ export function IvyDigitalEmployeePanel({
   if (!open) return null;
 
   const chips = defaultAskChips(page.pageKey || page.contextType);
-  const reviewItems = attentionItems.filter((i) => {
-    const s = String(i.severity || "").toLowerCase();
-    return s !== "info" && s !== "low";
-  });
+  const reviewItems = attentionItems;
   const hasReviewItems = reviewItems.length > 0;
+  const sectionName = page.label?.trim() || "this section";
+  const clearTitle =
+    sectionName.toLowerCase() === "dashboard"
+      ? "Nothing urgent on the Dashboard"
+      : `Nothing urgent in ${sectionName}`;
   const working = askMut.isPending || previewMut.isPending || confirmMut.isPending;
   const inspectionActOpen =
     actDraft?.actionType === "create_inspection" ||
@@ -678,8 +682,9 @@ export function IvyDigitalEmployeePanel({
             <div className="mt-2 max-h-36 overflow-y-auto overscroll-contain pr-0.5">
               <IvyLivePriorities
                 items={reviewItems}
-                maxItems={2}
+                resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
                 onAsk={(prompt) => askMut.mutate(prompt)}
+                onOpenRecord={onClose}
               />
             </div>
           ) : null}
@@ -708,7 +713,9 @@ export function IvyDigitalEmployeePanel({
                     </p>
                     <IvyLivePriorities
                       items={reviewItems}
+                      resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
                       onAsk={(prompt) => askMut.mutate(prompt)}
+                      onOpenRecord={onClose}
                     />
                   </div>
                 </div>
@@ -723,10 +730,13 @@ export function IvyDigitalEmployeePanel({
               <>
                 <IvyCharacter state="idle" size="xl" />
                 <div>
-                  <p className="text-sm font-semibold">Just ask in plain English</p>
+                  <p className="text-sm font-semibold">
+                    {attentionLoading ? `Checking ${sectionName}…` : clearTitle}
+                  </p>
                   <p className="text-xs text-muted-foreground mt-1 max-w-[280px]">
-                    Hi, I&apos;m IVY — your digital employee for property operations. Answers cite
-                    evidence.
+                    {attentionLoading
+                      ? "Looking for anything that needs attention on this page."
+                      : `No open issues need attention in ${sectionName}. Ask me if you want a closer look.`}
                   </p>
                 </div>
                 <IvySuggestionChips
@@ -781,7 +791,7 @@ export function IvyDigitalEmployeePanel({
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
                             Open related
                           </p>
-                          <IvyEntityCards sources={m.sources} className="mt-0" />
+                          <IvyEntityCards sources={m.sources} className="mt-0" onOpenRecord={onClose} />
                         </div>
                       ) : null}
                       {m.sources?.length && m.snapshotAt ? (

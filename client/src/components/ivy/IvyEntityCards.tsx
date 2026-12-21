@@ -1,5 +1,6 @@
 import { Link } from "wouter";
 import { cn } from "@/lib/utils";
+import { resolveAttentionHref } from "@shared/ivyAttentionHref";
 
 export type IvyEvidenceSource = {
   type?: string;
@@ -13,6 +14,7 @@ type Props = {
   sources: IvyEvidenceSource[];
   className?: string;
   limit?: number;
+  onOpenRecord?: () => void;
 };
 
 function splitLabel(label: string): { badge?: string; title: string } {
@@ -41,7 +43,7 @@ function typeTone(type?: string): string {
 }
 
 /** Charlie-style entity cards under an Ask answer. */
-export function IvyEntityCards({ sources, className, limit = 8 }: Props) {
+export function IvyEntityCards({ sources, className, limit = 8, onOpenRecord }: Props) {
   const items = (sources || []).filter((s) => s?.label).slice(0, limit);
   if (!items.length) return null;
 
@@ -92,10 +94,16 @@ export function IvyEntityCards({ sources, className, limit = 8 }: Props) {
         );
 
         if (s.href) {
+          const href = resolveAttentionHref({
+            href: s.href,
+            recordType: s.type,
+            recordId: s.id,
+          });
           return (
             <li key={key}>
               <Link
-                href={s.href}
+                href={href}
+                onClick={() => onOpenRecord?.()}
                 className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
               >
                 {card}

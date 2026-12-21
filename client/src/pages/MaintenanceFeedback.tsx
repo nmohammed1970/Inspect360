@@ -1,6 +1,7 @@
+import { useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { formatDistanceToNow } from "date-fns";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { MessageSquarePlus, Star } from "lucide-react";
 import { PageHeader } from "@/components/PageHeader";
 import { Badge } from "@/components/ui/badge";
@@ -47,6 +48,8 @@ const StarDisplay = ({ rating }: { rating: number | null }) => {
 };
 
 const MaintenanceFeedback = () => {
+  const searchParams = useSearch();
+  const urlFeedbackId = new URLSearchParams(searchParams).get("feedbackId");
   const { data = [], isLoading, error } = useQuery<FeedbackRow[]>({
     queryKey: ["/api/maintenance/job-feedback"],
     queryFn: async () => {
@@ -58,6 +61,14 @@ const MaintenanceFeedback = () => {
       return res.json();
     },
   });
+
+  useEffect(() => {
+    if (!urlFeedbackId) return;
+    document.getElementById(`feedback-${urlFeedbackId}`)?.scrollIntoView({
+      behavior: "smooth",
+      block: "center",
+    });
+  }, [urlFeedbackId, data]);
 
   return (
     <div className="space-y-6 p-4 sm:p-6" data-testid="page-maintenance-feedback">
@@ -91,7 +102,11 @@ const MaintenanceFeedback = () => {
             </TableHeader>
             <TableBody>
               {data.map((row) => (
-                <TableRow key={row.id}>
+                <TableRow
+                  key={row.id}
+                  id={`feedback-${row.id}`}
+                  className={urlFeedbackId === row.id ? "bg-amber-50" : undefined}
+                >
                   <TableCell>
                     <Link
                       href={`/maintenance/work-orders/${row.workOrderId}`}

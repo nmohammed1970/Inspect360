@@ -25,6 +25,7 @@ import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
 import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 
 export default function Compliance() {
   const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
@@ -32,7 +33,10 @@ export default function Compliance() {
   
   // Filter and sort state
   const [filterType, setFilterType] = useState<string>("all");
-  const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [filterStatus, setFilterStatus] = useState<string>(() => {
+    const status = new URLSearchParams(window.location.search).get("status");
+    return status === "expired" || status === "expiring" || status === "current" ? status : "all";
+  });
   const [filterProperty, setFilterProperty] = useState<string>("all");
   const [filterBlock, setFilterBlock] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -49,7 +53,9 @@ export default function Compliance() {
   const blockIdFromUrl = urlParams.get("blockId");
   const statusFromUrl = urlParams.get("status");
   const documentIdFromUrl = urlParams.get("documentId");
+  const missingTypeFromUrl = urlParams.get("missingType");
   const shouldCreate = urlParams.get("create");
+  const focusAppliedRef = useRef<string | null>(null);
 
   // Apply property/block filter from URL (e.g. Properties card → /compliance?propertyId=...)
   // This applies to EVERY property/block link, not only new ones.
@@ -69,6 +75,16 @@ export default function Compliance() {
       setFilterStatus(statusFromUrl);
     }
   }, [propertyIdFromUrl, blockIdFromUrl, statusFromUrl]);
+
+  useEffect(() => {
+    if (!documentIdFromUrl && !missingTypeFromUrl) return;
+    setFilterType("all");
+    setFilterStatus("all");
+    setSearchTerm("");
+    setSortBy("expiry");
+    setSortOrder("asc");
+    focusAppliedRef.current = null;
+  }, [documentIdFromUrl, missingTypeFromUrl]);
 
   // URL context always wins so a property/block Compliance link cannot show org-wide docs
   const effectivePropertyFilter = propertyIdFromUrl || filterProperty;
@@ -153,11 +169,12 @@ export default function Compliance() {
   const { data: compliancePage, isLoading, isFetching } = useQuery<{
     items: ComplianceDocument[];
     total: number;
+    page: number;
     counts: { total: number; expired: number; dueSoon: number; valid: number; expiring: number };
     documentTypes: string[];
     calendar: Array<{ id: string; documentType: string; validFrom?: string | Date | null; expiryDate: string | Date | null; documentUrl: string | null; createdAt: string | Date | null }>;
   }>({
-    queryKey: ["/api/compliance", "page", page, debouncedSearch, filterType, filterStatus, effectivePropertyFilter, effectiveBlockFilter, sortBy, sortOrder],
+    queryKey: ["/api/compliance", "page", page, debouncedSearch, filterType, filterStatus, effectivePropertyFilter, effectiveBlockFilter, sortBy, sortOrder, documentIdFromUrl],
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -171,6 +188,9 @@ export default function Compliance() {
       if (filterStatus !== "all") params.set("status", filterStatus);
       if (effectivePropertyFilter !== "all") params.set("propertyId", effectivePropertyFilter);
       if (effectiveBlockFilter !== "all") params.set("blockId", effectiveBlockFilter);
+      if (documentIdFromUrl && focusAppliedRef.current !== documentIdFromUrl) {
+        params.set("focusId", documentIdFromUrl);
+      }
       const res = await fetch(`/api/compliance?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load compliance documents");
       return res.json();
@@ -232,17 +252,27 @@ export default function Compliance() {
     setLocation(`/compliance/${doc.id}/edit`);
   };
 
-  // Open document edit page when linked with ?documentId=
-  const openedDocumentIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (compliancePage?.page && documentIdFromUrl && compliancePage.page !== page) {
+      setPage(compliancePage.page);
+    }
+  }, [compliancePage?.page, documentIdFromUrl, page]);
+
   useEffect(() => {
     if (!documentIdFromUrl || !documents.length) return;
-    if (openedDocumentIdRef.current === documentIdFromUrl) return;
     const doc = documents.find((d) => d.id === documentIdFromUrl);
     if (!doc) return;
-    openedDocumentIdRef.current = documentIdFromUrl;
+    focusAppliedRef.current = documentIdFromUrl;
     setSelectedDoc(doc.id);
-    openComplianceEdit(doc);
+    const timer = window.setTimeout(() => scrollToIvyRecord(`compliance-doc-${doc.id}`), 80);
+    return () => window.clearTimeout(timer);
   }, [documentIdFromUrl, documents]);
+
+  useEffect(() => {
+    if (!missingTypeFromUrl) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord("compliance-missing"), 80);
+    return () => window.clearTimeout(timer);
+  }, [missingTypeFromUrl, propertyIdFromUrl, blockIdFromUrl]);
 
   // Redirect legacy ?create=true links to the shared upload page
   useEffect(() => {
@@ -778,6 +808,37 @@ export default function Compliance() {
       </div>
 
       <div className="space-y-4">
+        {missingTypeFromUrl ? (
+          <Card
+            id="compliance-missing"
+            className={cn("border-amber-300", IVY_FOCUS_CLASS)}
+            data-testid="card-missing-compliance"
+          >
+            <CardContent className="p-4 md:p-6 space-y-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-semibold">Missing {missingTypeFromUrl}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {propertyIdFromUrl
+                      ? `${getPropertyName(propertyIdFromUrl) || "This property"} has no ${missingTypeFromUrl} on file.`
+                      : blockIdFromUrl
+                        ? `${getBlockName(blockIdFromUrl) || "This block"} has no ${missingTypeFromUrl} on file.`
+                        : `No ${missingTypeFromUrl} is on file for this record.`}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={`${newComplianceHref}${newComplianceHref.includes("?") ? "&" : "?"}documentType=${encodeURIComponent(missingTypeFromUrl)}`}
+              >
+                <Button size="sm" data-testid="button-upload-missing-document">
+                  <Upload className="w-4 h-4 mr-2" />
+                  Upload {missingTypeFromUrl}
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+        ) : null}
         <h2 className="text-lg md:text-xl font-semibold" data-testid="heading-current">
           Documents ({complianceCounts.total})
         </h2>
@@ -810,6 +871,7 @@ export default function Compliance() {
                 onAddTag={(docId, tagId) => addTagMutation.mutate({ docId, tagId })}
                 onRemoveTag={(docId, tagId) => removeTagMutation.mutate({ docId, tagId })}
                 onEdit={openComplianceEdit}
+                highlighted={documentIdFromUrl === doc.id}
               />
             ))}
           </div>

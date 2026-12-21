@@ -21,13 +21,12 @@ export type AlertListFilters = {
 };
 
 export async function listMonitorAlerts(organizationId: string, filters: AlertListFilters = {}) {
-  const limit = Math.min(filters.limit || 100, 300);
+  const limit = Math.min(Math.max(filters.limit || 100, 1), 20000);
   const rows = await db
     .select()
     .from(ivyMonitorAlerts)
     .where(eq(ivyMonitorAlerts.organizationId, organizationId))
-    .orderBy(desc(ivyMonitorAlerts.lastSeenAt))
-    .limit(500);
+    .orderBy(desc(ivyMonitorAlerts.lastSeenAt));
 
   const statusSet = filters.status
     ? new Set(

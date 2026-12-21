@@ -1,5 +1,6 @@
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useId, useMemo, useState } from "react";
+import { useEffect, useId, useMemo, useState } from "react";
+import { useSearch } from "wouter";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -20,6 +21,7 @@ import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { ContextualLink } from "@/navigation/ContextualLink";
 import { canViewBmFinance } from "@shared/blockManagementSchema";
+import { scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { BmEmptyState, BmMetaChip, BmPanel, BmSection } from "./BmSection";
 import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
 
@@ -157,6 +159,11 @@ export default function FinancePage() {
   const { user } = useAuth();
   const formId = useId();
   const canViewFinance = canViewBmFinance(user?.role);
+  const searchParams = useSearch();
+  const urlTab = new URLSearchParams(searchParams).get("tab");
+  const urlDrawdownId = new URLSearchParams(searchParams).get("drawdownId");
+  const urlBalanceId = new URLSearchParams(searchParams).get("balanceId");
+  const [financeTab, setFinanceTab] = useState(urlTab || "budgets");
   const [filterBlockId, setFilterBlockId] = useState("");
   const [periodLabel, setPeriodLabel] = useState("");
   const [budgetLines, setBudgetLines] = useState<BudgetLineDraft[]>([newBudgetLine()]);
@@ -205,6 +212,21 @@ export default function FinancePage() {
   const [yeBlockId, setYeBlockId] = useState("");
   const [yePeriod, setYePeriod] = useState("FY2026");
   const [yeTitle, setYeTitle] = useState("");
+
+  useEffect(() => {
+    if (urlTab) setFinanceTab(urlTab);
+  }, [urlTab]);
+
+  useEffect(() => {
+    const target = urlDrawdownId
+      ? `bm-drawdown-${urlDrawdownId}`
+      : urlBalanceId
+        ? `bm-balance-${urlBalanceId}`
+        : "";
+    if (!target) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord(target), 80);
+    return () => window.clearTimeout(timer);
+  }, [urlDrawdownId, urlBalanceId, financeTab]);
 
   // Hub link
   const [hubLinkBalanceId, setHubLinkBalanceId] = useState("");
@@ -761,7 +783,7 @@ export default function FinancePage() {
         </Card>
       ) : null}
 
-      <Tabs defaultValue="budgets" className="space-y-4">
+      <Tabs value={financeTab} onValueChange={setFinanceTab} className="space-y-4">
         <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1">
           <TabsTrigger value="budgets">Budgets & schedules</TabsTrigger>
           <TabsTrigger value="apportionment">Apportionment & demand</TabsTrigger>
@@ -1530,7 +1552,11 @@ export default function FinancePage() {
                   </thead>
                   <tbody>
                     {balances.map((b) => (
-                      <tr key={b.id} className="border-b last:border-0">
+                      <tr
+                        key={b.id}
+                        id={`bm-balance-${b.id}`}
+                        className={`border-b last:border-0 ${urlBalanceId === b.id ? "bg-amber-50" : ""}`}
+                      >
                         <td className="px-3 py-2.5 capitalize">{b.balanceType}</td>
                         <td className="px-3 py-2.5 font-medium">{b.accountRef}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
@@ -1714,7 +1740,11 @@ export default function FinancePage() {
                   </thead>
                   <tbody>
                     {drawdowns.map((d) => (
-                      <tr key={d.id} className="border-b last:border-0">
+                      <tr
+                        key={d.id}
+                        id={`bm-drawdown-${d.id}`}
+                        className={`border-b last:border-0 ${urlDrawdownId === d.id ? "bg-amber-50" : ""}`}
+                      >
                         <td className="px-3 py-2.5">{d.purpose}</td>
                         <td className="px-3 py-2.5 text-right tabular-nums">
                           {formatMoney(d.requestedAmount, masked || d.financeMasked)}

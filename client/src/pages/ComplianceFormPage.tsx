@@ -68,6 +68,7 @@ export default function ComplianceFormPage() {
   const searchParams = new URLSearchParams(search);
   const prefillPropertyId = searchParams.get("propertyId") || "";
   const prefillBlockId = searchParams.get("blockId") || "";
+  const prefillDocumentType = searchParams.get("documentType") || "";
   const [isEdit, editParams] = useRoute("/compliance/:id/edit");
   const docId = isEdit ? editParams?.id : undefined;
   const backHref = useBackHref("/compliance");
@@ -78,7 +79,7 @@ export default function ComplianceFormPage() {
     resolver: zodResolver(uploadSchema),
     defaultValues: {
       title: "",
-      documentType: "",
+      documentType: prefillDocumentType,
       propertyId: prefillPropertyId,
       blockId: prefillBlockId,
       validFrom: new Date().toISOString().split("T")[0],

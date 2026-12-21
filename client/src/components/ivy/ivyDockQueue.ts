@@ -12,6 +12,18 @@ export type DockAttentionItem = {
   scope: string;
   source: "briefing" | "alert" | string;
   entityKey?: string;
+  module?: string | null;
+  recordType?: string | null;
+  recordId?: string | null;
+  relatedLabel?: string | null;
+  status?: string | null;
+  dueAt?: string | null;
+  reason?: string | null;
+  recommendedAction?: string | null;
+  priority?: string | null;
+  propertyId?: string | null;
+  blockId?: string | null;
+  updatedAt?: string | null;
 };
 
 /** Fingerprint used to re-announce when content changes. */

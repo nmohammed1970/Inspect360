@@ -273,6 +273,7 @@ import {
 } from "@shared/schema";
 import { normalizePhoneForStorage } from "@shared/phoneCountryCodes";
 import { db } from "./db";
+import { resolveFocusedPage } from "./listFocus";
 import { eq, and, desc, asc, sql, gte, lte, ne, isNull, or, inArray, ilike, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
@@ -311,6 +312,7 @@ export interface IStorage {
     tagId?: string;
     blockId?: string;
     propertyId?: string;
+    focusId?: string;
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }>;
   getContact(id: string): Promise<Contact | undefined>;
   updateContact(id: string, updates: Partial<InsertContact>): Promise<Contact>;
@@ -350,6 +352,7 @@ export interface IStorage {
     tenantId?: string;
     overdue?: boolean;
     dueSoon?: boolean;
+    unassigned?: boolean;
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }>;
   getInspection(id: string): Promise<Inspection | undefined>;
   updateInspectionStatus(id: string, status: string, completedDate?: Date): Promise<Inspection>;
@@ -381,6 +384,7 @@ export interface IStorage {
     blockId?: string;
     sortBy?: string;
     sortOrder?: string;
+    focusId?: string;
   }): Promise<{
     items: ComplianceDocument[];
     total: number;
@@ -450,6 +454,9 @@ export interface IStorage {
     blockId?: string;
     reportedBy?: string;
     search?: string;
+    priority?: string;
+    assigned?: string;
+    focusId?: string;
   }): Promise<{
     items: any[];
     total: number;
@@ -669,6 +676,7 @@ export interface IStorage {
     condition?: string;
     scopeId?: string;
     location?: string;
+    focusId?: string;
   }): Promise<{
     items: AssetInventory[];
     total: number;
@@ -1264,6 +1272,7 @@ export class DatabaseStorage implements IStorage {
     tagId?: string;
     blockId?: string;
     propertyId?: string;
+    focusId?: string;
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }> {
     const filters: SQL[] = [eq(contacts.organizationId, organizationId)];
     if (options.type) filters.push(eq(contacts.type, options.type));
@@ -1302,13 +1311,21 @@ export class DatabaseStorage implements IStorage {
       .select({ total: sql<number>`count(*)::int` })
       .from(contacts)
       .where(where);
+    const page = await resolveFocusedPage(options.focusId, options.page, options.pageSize, async () => {
+      const idRows = await db
+        .select({ id: contacts.id })
+        .from(contacts)
+        .where(where)
+        .orderBy(contacts.lastName, contacts.firstName);
+      return idRows.map((row) => row.id);
+    });
     const rows = await db
       .select()
       .from(contacts)
       .where(where)
       .orderBy(contacts.lastName, contacts.firstName)
       .limit(options.pageSize)
-      .offset((options.page - 1) * options.pageSize);
+      .offset((page - 1) * options.pageSize);
     const ids = rows.map((row) => row.id);
     let tagsByContact = new Map<string, any[]>();
     if (ids.length > 0) {
@@ -1327,7 +1344,7 @@ export class DatabaseStorage implements IStorage {
     return {
       items: rows.map((row) => ({ ...row, tags: tagsByContact.get(row.id) ?? [] })),
       total: Number(total) || 0,
-      page: options.page,
+      page,
       pageSize: options.pageSize,
     };
   }
@@ -1756,6 +1773,7 @@ export class DatabaseStorage implements IStorage {
     tenantId?: string;
     overdue?: boolean;
     dueSoon?: boolean;
+    unassigned?: boolean;
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }> {
     const empty = { items: [], total: 0, page: options.page, pageSize: options.pageSize };
     if (!options.organizationId && !options.inspectorId) return empty;
@@ -1784,6 +1802,14 @@ export class DatabaseStorage implements IStorage {
       filters.push(sql`${inspections.status} is distinct from 'completed'`);
       filters.push(sql`${inspections.scheduledDate}::date >= current_date`);
       filters.push(sql`${inspections.scheduledDate}::date <= current_date + 7`);
+    }
+    if (options.unassigned) {
+      filters.push(sql`${inspections.status} is distinct from 'completed'`);
+      filters.push(sql`${inspections.status} is distinct from 'reviewed'`);
+      filters.push(or(
+        isNull(inspections.inspectorId),
+        eq(inspections.inspectorId, ""),
+      )!);
     }
     const where = and(...filters);
     const [{ total }] = await db
@@ -1929,6 +1955,7 @@ export class DatabaseStorage implements IStorage {
     blockId?: string;
     sortBy?: string;
     sortOrder?: string;
+    focusId?: string;
   }) {
     const filters: SQL[] = [eq(complianceDocuments.organizationId, organizationId)];
     if (options.propertyId) filters.push(eq(complianceDocuments.propertyId, options.propertyId));
@@ -1975,13 +2002,21 @@ export class DatabaseStorage implements IStorage {
         : options.sortBy === "status"
           ? sql`case when ${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} < now() then 1 else 0 end ${options.sortOrder === "desc" ? sql`desc` : sql`asc`}`
           : direction(complianceDocuments.expiryDate);
+    const page = await resolveFocusedPage(options.focusId, options.page, options.pageSize, async () => {
+      const idRows = await db
+        .select({ id: complianceDocuments.id })
+        .from(complianceDocuments)
+        .where(where)
+        .orderBy(order);
+      return idRows.map((row) => row.id);
+    });
     const items = await db
       .select()
       .from(complianceDocuments)
       .where(where)
       .orderBy(order)
       .limit(options.pageSize)
-      .offset((options.page - 1) * options.pageSize);
+      .offset((page - 1) * options.pageSize);
     const calendar = await db
       .select({
         id: complianceDocuments.id,
@@ -2001,7 +2036,7 @@ export class DatabaseStorage implements IStorage {
     return {
       items,
       total: Number(counts?.total) || 0,
-      page: options.page,
+      page,
       pageSize: options.pageSize,
       counts: {
         total: Number(counts?.total) || 0,
@@ -2332,10 +2367,31 @@ export class DatabaseStorage implements IStorage {
     blockId?: string;
     reportedBy?: string;
     search?: string;
+    priority?: string;
+    assigned?: string;
+    focusId?: string;
   }) {
     const filters: SQL[] = [eq(maintenanceRequests.organizationId, organizationId)];
     if (options.propertyId) filters.push(eq(maintenanceRequests.propertyId, options.propertyId));
     if (options.reportedBy) filters.push(eq(maintenanceRequests.reportedBy, options.reportedBy));
+    if (options.priority === "urgent") {
+      filters.push(inArray(maintenanceRequests.priority, ["urgent", "emergency"]));
+      if (!options.status) {
+        filters.push(ne(maintenanceRequests.status, "completed"));
+        filters.push(ne(maintenanceRequests.status, "closed"));
+      }
+    } else if (options.priority) {
+      filters.push(eq(maintenanceRequests.priority, options.priority));
+    }
+    if (options.assigned === "unassigned") {
+      filters.push(or(
+        isNull(maintenanceRequests.assignedTo),
+        eq(maintenanceRequests.assignedTo, ""),
+      )!);
+      if (!options.status) {
+        filters.push(inArray(maintenanceRequests.status, ["open", "in_progress"]));
+      }
+    }
     if (options.blockId) {
       filters.push(or(
         eq(maintenanceRequests.blockId, options.blockId),
@@ -2381,15 +2437,25 @@ export class DatabaseStorage implements IStorage {
         counts[row.status] += count;
       }
     }
+    const page = await resolveFocusedPage(options.focusId, options.page, options.pageSize, async () => {
+      const idRows = await db
+        .select({ id: maintenanceRequests.id })
+        .from(maintenanceRequests)
+        .leftJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
+        .leftJoin(blocks, eq(maintenanceRequests.blockId, blocks.id))
+        .where(statusWhere)
+        .orderBy(desc(maintenanceRequests.createdAt));
+      return idRows.map((row) => row.id);
+    });
     const items = await this.maintenanceDetails(
       statusWhere!,
       options.pageSize,
-      (options.page - 1) * options.pageSize,
+      (page - 1) * options.pageSize,
     );
     return {
       items,
       total: Number(total) || 0,
-      page: options.page,
+      page,
       pageSize: options.pageSize,
       counts,
     };
@@ -3988,6 +4054,7 @@ export class DatabaseStorage implements IStorage {
     condition?: string;
     scopeId?: string;
     location?: string;
+    focusId?: string;
   }): Promise<{
     items: AssetInventory[];
     total: number;
@@ -4032,13 +4099,21 @@ export class DatabaseStorage implements IStorage {
       .select({ total: sql<number>`count(*)::int` })
       .from(assetInventory)
       .where(where);
+    const page = await resolveFocusedPage(options.focusId, options.page, options.pageSize, async () => {
+      const idRows = await db
+        .select({ id: assetInventory.id })
+        .from(assetInventory)
+        .where(where)
+        .orderBy(desc(assetInventory.createdAt));
+      return idRows.map((row) => row.id);
+    });
     const items = await db
       .select()
       .from(assetInventory)
       .where(where)
       .orderBy(desc(assetInventory.createdAt))
       .limit(options.pageSize)
-      .offset((options.page - 1) * options.pageSize);
+      .offset((page - 1) * options.pageSize);
     const locationRows = await db
       .selectDistinct({ location: assetInventory.location })
       .from(assetInventory)
@@ -4050,7 +4125,7 @@ export class DatabaseStorage implements IStorage {
     return {
       items,
       total: Number(total) || 0,
-      page: options.page,
+      page,
       pageSize: options.pageSize,
       locations: locationRows.map((row) => row.location).filter((value): value is string => Boolean(value)),
     };

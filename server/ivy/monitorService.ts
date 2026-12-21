@@ -6,11 +6,11 @@ import {
   ivyMonitorRuns,
   operationalCases,
 } from "@shared/ivySchema";
-import { loadIvyOrgContext } from "./contextLoader";
 import { writeIvyAudit } from "./audit";
 import { getCurrentPolicy } from "./policyService";
 import { resolveMonitorRules } from "./policyRules";
 import { matchDeadlineWindow, matchStaleWindow } from "./retrieval/windows";
+import { collectRegistryCandidates } from "./monitoring/registry";
 import { enqueueIvyEvent, outboxIdempotency } from "./outboxService";
 import { isIvyEnabledForOrg } from "./policyService";
 import { organizations } from "@shared/schema";
@@ -37,203 +37,16 @@ function candidateKey(c: MonitorCandidate): string {
   return `${c.recordType}|${c.recordId}|${c.alertKind}|${c.windowKey}`;
 }
 
-/** Build scan candidates from org context + operational cases (deterministic). */
+/** Build scan candidates from the monitoring registry + operational cases. */
 export async function collectMonitorCandidates(
   organizationId: string,
 ): Promise<{ candidates: MonitorCandidate[]; snapshotAt: string; summary: Record<string, unknown> }> {
-  const context = await loadIvyOrgContext(organizationId);
   const policy = await getCurrentPolicy(organizationId);
   const rules = resolveMonitorRules(policy.rulesJson as Record<string, unknown>);
   const tz = policy.briefingTimezone || "Europe/London";
   const now = new Date();
-  const candidates: MonitorCandidate[] = [];
-
+  const candidates: MonitorCandidate[] = await collectRegistryCandidates(organizationId);
   const push = (c: MonitorCandidate) => candidates.push(c);
-
-  for (const m of context.urgentMaintenanceList) {
-    push({
-      recordType: "maintenance",
-      recordId: String(m.id),
-      alertKind: "urgent_safety",
-      windowKey: "immediate",
-      category: "urgent_safety",
-      severity: "safety",
-      title: String(m.title || "Urgent maintenance"),
-      detail: `Urgent maintenance at ${m.property}`,
-      href: String(m.href || "/maintenance"),
-      propertyId: m.propertyId ? String(m.propertyId) : null,
-      sourceRefs: [
-        {
-          type: "maintenance",
-          id: String(m.id),
-          label: String(m.title || m.id),
-          href: String(m.href || "/maintenance"),
-          updatedAt: m.updatedAt as string | undefined,
-        },
-      ],
-    });
-  }
-
-  for (const m of context.unassignedMaintenanceList) {
-    push({
-      recordType: "maintenance",
-      recordId: String(m.id),
-      alertKind: "unassigned",
-      windowKey: "immediate",
-      category: "unassigned",
-      severity: "medium",
-      title: String(m.title || "Unassigned maintenance"),
-      detail: `Unassigned · ${m.property}`,
-      href: String(m.href || "/maintenance"),
-      propertyId: m.propertyId ? String(m.propertyId) : null,
-    });
-  }
-
-  for (const m of context.delayedMaintenanceList) {
-    push({
-      recordType: "maintenance",
-      recordId: String(m.id),
-      alertKind: "maintenance_delay",
-      windowKey: "stale",
-      category: "delay",
-      severity: "high",
-      title: String(m.title || "Delayed maintenance"),
-      detail: `Open ${m.ageDays} days`,
-      href: String(m.href || "/maintenance"),
-      propertyId: m.propertyId ? String(m.propertyId) : null,
-    });
-  }
-
-  for (const d of context.expiredComplianceList) {
-    push({
-      recordType: "compliance",
-      recordId: String(d.id),
-      alertKind: "compliance_expiry",
-      windowKey: "overdue",
-      category: "compliance_expiry",
-      severity: "urgent",
-      title: `Expired: ${d.documentType}`,
-      detail: String(d.property),
-      href: String(d.href || "/compliance"),
-      dueAt: d.expiryDate ? new Date(String(d.expiryDate)) : null,
-      propertyId: d.propertyId ? String(d.propertyId) : null,
-    });
-  }
-
-  for (const d of context.expiringComplianceList) {
-    const match = matchDeadlineWindow(
-      d.expiryDate ? new Date(String(d.expiryDate)) : null,
-      now,
-      rules.reminderWindowsDays,
-      tz,
-    );
-    if (!match) continue;
-    push({
-      recordType: "compliance",
-      recordId: String(d.id),
-      alertKind: "compliance_upcoming",
-      windowKey: match.windowKey,
-      category: "compliance_upcoming",
-      severity: match.severity,
-      title: `Expiring: ${d.documentType}`,
-      detail: `${d.property} · ${d.expiryDate} · ${match.daysUntilDue}d`,
-      href: String(d.href || "/compliance"),
-      dueAt: d.expiryDate ? new Date(String(d.expiryDate)) : null,
-      propertyId: d.propertyId ? String(d.propertyId) : null,
-    });
-  }
-
-  for (const i of context.overdueInspectionsList) {
-    push({
-      recordType: "inspection",
-      recordId: String(i.id),
-      alertKind: "missed_inspection",
-      windowKey: "overdue",
-      category: "missed_inspection",
-      severity: "high",
-      title: "Overdue inspection",
-      detail: `${i.property} · ${i.scheduledDate}`,
-      href: String(i.href || "/inspections"),
-      dueAt: i.scheduledDate ? new Date(String(i.scheduledDate)) : null,
-      propertyId: i.propertyId ? String(i.propertyId) : null,
-    });
-  }
-
-  for (const q of context.quotesAwaitingList) {
-    const due = q.validUntil || q.expiresAt;
-    const match = due
-      ? matchDeadlineWindow(new Date(String(due)), now, rules.reminderWindowsDays, tz)
-      : { windowKey: "immediate" as const, daysUntilDue: 0, severity: "medium" as const };
-    if (!match) continue;
-    push({
-      recordType: "quote",
-      recordId: String(q.id),
-      alertKind: "quote_awaiting_approval",
-      windowKey: match.windowKey,
-      category: "approvals",
-      severity: match.severity,
-      title: `Quote awaiting approval · ${q.quoteReference}`,
-      detail: String(q.status),
-      href: String(q.href || "/maintenance"),
-      dueAt: due ? new Date(String(due)) : null,
-      propertyId: q.propertyId ? String(q.propertyId) : null,
-      blockId: q.blockId ? String(q.blockId) : null,
-    });
-  }
-
-  for (const r of context.financeArrearsList) {
-    push({
-      recordType: "rent_period",
-      recordId: String(r.id),
-      alertKind: "rent_arrears",
-      windowKey: "overdue",
-      category: "finance",
-      severity: Number(r.daysOverdue) >= 14 ? "urgent" : "high",
-      title: `Rent arrears · ${r.tenantName}`,
-      detail: `${r.amountOutstanding} ${r.currency} · ${r.daysOverdue}d overdue`,
-      href: String(r.href || "/properties"),
-      dueAt: r.dueDate ? new Date(String(r.dueDate)) : null,
-      propertyId: r.propertyId ? String(r.propertyId) : null,
-    });
-  }
-
-  for (const c of context.awaitingResponseList) {
-    push({
-      recordType: "communications",
-      recordId: String(c.id),
-      alertKind: "comms_awaiting_response",
-      windowKey: "stale",
-      category: "communications",
-      severity: "medium",
-      title: `Awaiting response · ${c.subject}`,
-      detail: String(c.waitingOn || c.status || ""),
-      href: String(c.href || "/communications"),
-      propertyId: c.propertyId ? String(c.propertyId) : null,
-    });
-  }
-
-  for (const d of context.documentsList) {
-    if (d.kind !== "building" || !d.expiryDate) continue;
-    const match = matchDeadlineWindow(
-      new Date(String(d.expiryDate)),
-      now,
-      rules.reminderWindowsDays,
-      tz,
-    );
-    if (!match) continue;
-    push({
-      recordType: "document",
-      recordId: String(d.id),
-      alertKind: "document_review_due",
-      windowKey: match.windowKey,
-      category: "documents",
-      severity: match.severity,
-      title: `Document review · ${d.documentType}`,
-      detail: String(d.expiryDate),
-      href: String(d.href || "/block-management"),
-      blockId: d.blockId ? String(d.blockId) : null,
-    });
-  }
 
   // Stale operational cases
   try {
@@ -245,8 +58,7 @@ export async function collectMonitorCandidates(
           eq(operationalCases.organizationId, organizationId),
           sql`${operationalCases.state} NOT IN ('closed', 'cancelled')`,
         ),
-      )
-      .limit(200);
+      );
 
     for (const c of cases) {
       const waiting = c.state === "waiting" || c.state === "blocked";
@@ -314,10 +126,11 @@ export async function collectMonitorCandidates(
     }
   }
 
+  const unique = [...byKey.values()];
   return {
-    candidates: [...byKey.values()],
-    snapshotAt: context.snapshotAt,
-    summary: context.summary as unknown as Record<string, unknown>,
+    candidates: unique,
+    snapshotAt: now.toISOString(),
+    summary: { alertCount: unique.length },
   };
 }
 

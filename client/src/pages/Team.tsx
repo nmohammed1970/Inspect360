@@ -1,5 +1,5 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -36,10 +36,11 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { cn } from "@/lib/utils";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/hooks/useAuth";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
 import { TeamMemberDetailSheet } from "@/components/TeamMemberDetailSheet";
 
 /** Username input removed from UI; API still requires username — derive a safe value from email. */
@@ -200,6 +201,8 @@ export default function Team() {
   const [skillsFilter, setSkillsFilter] = useState("");
   const [educationFilter, setEducationFilter] = useState("");
   const [teamPage, setTeamPage] = useState(1);
+  const userIdFromUrl = new URLSearchParams(useSearch()).get("userId");
+  const teamFocusAppliedRef = useRef<string | null>(null);
   
   // Form states
   const [firstName, setFirstName] = useState("");
@@ -692,6 +695,31 @@ export default function Team() {
     teamPage * LIST_PAGE_SIZE,
   );
 
+  useEffect(() => {
+    if (!userIdFromUrl) return;
+    setSearchQuery("");
+    setRoleFilter("all");
+    setSkillsFilter("");
+    setEducationFilter("");
+    teamFocusAppliedRef.current = null;
+  }, [userIdFromUrl]);
+
+  useEffect(() => {
+    if (!userIdFromUrl || !filteredTeamMembers.length) return;
+    if (teamFocusAppliedRef.current === userIdFromUrl) return;
+    const index = filteredTeamMembers.findIndex((member) => member.id === userIdFromUrl);
+    if (index < 0) return;
+    const nextPage = Math.floor(index / LIST_PAGE_SIZE) + 1;
+    if (nextPage !== teamPage) setTeamPage(nextPage);
+    teamFocusAppliedRef.current = userIdFromUrl;
+  }, [userIdFromUrl, filteredTeamMembers, teamPage]);
+
+  useEffect(() => {
+    if (!userIdFromUrl) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`team-member-${userIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [userIdFromUrl, teamPage, pagedTeamMembers.length]);
+
   if (isLoading) {
     return (
       <div className={cn("container mx-auto min-w-0", pagePad)}>
@@ -896,9 +924,11 @@ export default function Team() {
             return (
               <Card
                 key={member.id}
+                id={`team-member-${member.id}`}
                 className={cn(
                   "surface-glass-panel shadow-card cursor-pointer transition-colors hover:border-primary/40",
                   isSelected && "border-primary ring-1 ring-primary/30",
+                  userIdFromUrl === member.id && IVY_FOCUS_CLASS,
                 )}
                 data-testid={`card-team-member-${member.id}`}
                 onClick={() => setSelectedMemberId(member.id)}

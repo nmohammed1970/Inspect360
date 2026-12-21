@@ -27,6 +27,8 @@ import {
 } from "@/components/ui/command";
 import { StatusBadge } from "@/components/StatusBadge";
 import type { Tag } from "@shared/schema";
+import { IVY_FOCUS_CLASS } from "@/lib/ivyRecordFocus";
+import { cn } from "@/lib/utils";
 
 export type ComplianceDocumentCardDoc = {
   id: string;
@@ -107,6 +109,7 @@ type ComplianceDocumentCardProps = {
   onEdit: (doc: ComplianceDocumentCardDoc) => void;
   /** Hide property/block chips when the page already provides that context */
   hideEntityChips?: boolean;
+  highlighted?: boolean;
 };
 
 export function ComplianceDocumentCard({
@@ -121,13 +124,20 @@ export function ComplianceDocumentCard({
   onRemoveTag,
   onEdit,
   hideEntityChips = false,
+  highlighted = false,
 }: ComplianceDocumentCardProps) {
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const tagsEnabled = Boolean(onExpandTags && onAddTag && onRemoveTag);
   const availableTags = allTags.filter((tag) => !docTags.some((dt) => dt.id === tag.id));
 
   return (
-    <SurfaceCard intensity="panel" lift data-testid={`card-document-${doc.id}`}>
+    <SurfaceCard
+      intensity="panel"
+      lift
+      id={`compliance-doc-${doc.id}`}
+      className={cn(highlighted && IVY_FOCUS_CLASS)}
+      data-testid={`card-document-${doc.id}`}
+    >
       <CardHeader className="p-4 md:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-2">

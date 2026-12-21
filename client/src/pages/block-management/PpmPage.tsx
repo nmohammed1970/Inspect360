@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -81,6 +82,7 @@ export default function PpmPage() {
   const { toast } = useToast();
   const search = useSearch();
   const urlBlockId = new URLSearchParams(search).get("blockId") || "";
+  const urlPlanId = new URLSearchParams(search).get("planId") || "";
 
   const [blockId, setBlockId] = useState(urlBlockId);
   const [title, setTitle] = useState("");
@@ -197,6 +199,12 @@ export default function PpmPage() {
   useEffect(() => {
     if (urlBlockId) setBlockId(urlBlockId);
   }, [urlBlockId]);
+
+  useEffect(() => {
+    if (!urlPlanId) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`ppm-plan-${urlPlanId}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [urlPlanId, plans.length]);
 
   const softBlocked = Boolean(contractorContactId && qualification && !qualification.qualified);
   const canCreate =
@@ -562,8 +570,10 @@ export default function PpmPage() {
           {plans.map((p) => {
             const startLabel = formatDateTime(p.startAt);
             return (
+              <div id={`ppm-plan-${p.id}`}>
               <BmListCard
                 key={p.id}
+                className={urlPlanId === p.id ? "ring-2 ring-amber-300" : undefined}
                 icon={Wrench}
                 title={p.title}
                 subtitle={blockLabels.get(p.blockId) || "Block"}
@@ -654,6 +664,7 @@ export default function PpmPage() {
                   </div>
                 }
               />
+              </div>
             );
           })}
         </BmListSection>

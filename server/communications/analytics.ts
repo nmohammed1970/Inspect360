@@ -6,6 +6,36 @@ import {
 } from "@shared/schema";
 import { db } from "../db";
 
+const STATUS_ORDER = [
+  "new",
+  "triaged",
+  "assigned",
+  "in_progress",
+  "awaiting_tenant",
+  "awaiting_approval",
+  "awaiting_third_party",
+  "resolved",
+  "closed",
+  "cancelled",
+  "duplicate",
+];
+
+const PRIORITY_ORDER = ["urgent", "high", "medium", "low"];
+
+function sortCountedRows(
+  rows: Array<{ key: string; count: number }>,
+  order: string[],
+): Array<{ key: string; count: number }> {
+  return [...rows].sort((left, right) => {
+    const leftIndex = order.indexOf(left.key);
+    const rightIndex = order.indexOf(right.key);
+    const leftRank = leftIndex === -1 ? order.length : leftIndex;
+    const rightRank = rightIndex === -1 ? order.length : rightIndex;
+    if (leftRank !== rightRank) return leftRank - rightRank;
+    return right.count - left.count;
+  });
+}
+
 export async function getCommunicationsAnalytics(
   organizationId: string,
   opts?: { days?: number },
@@ -69,6 +99,24 @@ export async function getCommunicationsAnalytics(
     .where(and(orgEq, sinceEq))
     .groupBy(communicationCases.ownerUserId, users.firstName, users.lastName)
     .orderBy(sql`count(*) filter (where ${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party')) desc`);
+
+  const byStatusRows = await db
+    .select({
+      status: communicationCases.status,
+      count: sql<number>`count(*)`,
+    })
+    .from(communicationCases)
+    .where(and(orgEq, sinceEq))
+    .groupBy(communicationCases.status);
+
+  const byPriorityRows = await db
+    .select({
+      priority: communicationCases.priority,
+      count: sql<number>`count(*)`,
+    })
+    .from(communicationCases)
+    .where(and(orgEq, sinceEq))
+    .groupBy(communicationCases.priority);
 
   const attention = await db
     .select()
@@ -138,6 +186,20 @@ export async function getCommunicationsAnalytics(
       label: r.categoryLabel || "Unknown",
       count: Number(r.count || 0),
     })),
+    byStatus: sortCountedRows(
+      byStatusRows.map((row) => ({
+        key: row.status || "unknown",
+        count: Number(row.count || 0),
+      })),
+      STATUS_ORDER,
+    ),
+    byPriority: sortCountedRows(
+      byPriorityRows.map((row) => ({
+        key: row.priority || "unknown",
+        count: Number(row.count || 0),
+      })),
+      PRIORITY_ORDER,
+    ),
     byTeam: byOwner.map((r) => ({
       ownerUserId: r.ownerUserId,
       name:

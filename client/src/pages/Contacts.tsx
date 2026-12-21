@@ -1,5 +1,5 @@
-import { Link } from "wouter";
-import { useEffect, useState, useMemo } from "react";
+import { Link, useSearch } from "wouter";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { parsePhoneNumber, combinePhoneNumber, getPhoneCodeForCountry, normalizePhoneForStorage } from "@shared/phoneCountryCodes";
 import { useLocale } from "@/contexts/LocaleContext";
 import { cn } from "@/lib/utils";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { pagePad, dialogContentBase, formGrid2, dialogFooterSticky, cardGrid } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { LIST_PAGE_SIZE, ListPagination, useDebouncedValue } from "@/components/ListPagination";
@@ -72,6 +73,8 @@ export default function Contacts() {
 
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(searchTerm);
+  const contactIdFromUrl = new URLSearchParams(useSearch()).get("contactId");
+  const contactFocusAppliedRef = useRef<string | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -83,7 +86,7 @@ export default function Contacts() {
     page: number;
     pageSize: number;
   }>({
-    queryKey: ["/api/contacts", "page", page, debouncedSearch, filterType, filterTag, filterBlock, filterProperty],
+    queryKey: ["/api/contacts", "page", page, debouncedSearch, filterType, filterTag, filterBlock, filterProperty, contactIdFromUrl],
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -95,6 +98,9 @@ export default function Contacts() {
       if (filterTag !== "all") params.set("tagId", filterTag);
       if (filterBlock !== "all") params.set("blockId", filterBlock);
       if (filterProperty !== "all") params.set("propertyId", filterProperty);
+      if (contactIdFromUrl && contactFocusAppliedRef.current !== contactIdFromUrl) {
+        params.set("focusId", contactIdFromUrl);
+      }
       const res = await fetch(`/api/contacts?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load contacts");
       return res.json();
@@ -102,6 +108,30 @@ export default function Contacts() {
   });
   const contacts = contactPage?.items ?? [];
   const contactTotal = contactPage?.total ?? 0;
+
+  useEffect(() => {
+    if (!contactIdFromUrl) return;
+    setSearchTerm("");
+    setFilterType("all");
+    setFilterTag("all");
+    setFilterBlock("all");
+    setFilterProperty("all");
+    contactFocusAppliedRef.current = null;
+  }, [contactIdFromUrl]);
+
+  useEffect(() => {
+    if (contactPage?.page && contactIdFromUrl && contactPage.page !== page) {
+      setPage(contactPage.page);
+    }
+  }, [contactPage?.page, contactIdFromUrl, page]);
+
+  useEffect(() => {
+    if (!contactIdFromUrl || !contacts.length) return;
+    if (!contacts.some((contact) => contact.id === contactIdFromUrl)) return;
+    contactFocusAppliedRef.current = contactIdFromUrl;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`contact-${contactIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [contactIdFromUrl, contacts]);
 
   const { data: allTags } = useQuery<TagType[]>({
     queryKey: ["/api/tags"],
@@ -599,7 +629,15 @@ export default function Contacts() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
             {filteredContacts.map((contact) => (
-              <Card key={contact.id} className="surface-glass-panel shadow-card" data-testid={`card-contact-${contact.id}`}>
+              <Card
+                key={contact.id}
+                id={`contact-${contact.id}`}
+                className={cn(
+                  "surface-glass-panel shadow-card",
+                  contactIdFromUrl === contact.id && IVY_FOCUS_CLASS,
+                )}
+                data-testid={`card-contact-${contact.id}`}
+              >
                 <CardContent className="p-3 md:p-6 space-y-3 md:space-y-4">
                   <div className="flex items-start justify-between gap-2 md:gap-3">
                     <div className="flex items-center gap-2 md:gap-3 flex-1 min-w-0">

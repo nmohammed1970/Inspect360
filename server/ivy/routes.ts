@@ -776,6 +776,14 @@ export function registerIvyRoutes(app: Express) {
         const { getIvyAttention } = await import("./attentionService");
         const payload = await getIvyAttention(req.ivyUser.organizationId, {
           viewerRole: req.ivyUser.role,
+          viewerUserId: req.ivyUser.id,
+          page: {
+            pageKey: typeof req.query.pageKey === "string" ? req.query.pageKey : null,
+            contextType: typeof req.query.contextType === "string" ? req.query.contextType : null,
+            contextId: typeof req.query.contextId === "string" ? req.query.contextId : null,
+            propertyId: typeof req.query.propertyId === "string" ? req.query.propertyId : null,
+            path: typeof req.query.path === "string" ? req.query.path : null,
+          },
         });
         res.json(payload);
       } catch (e: any) {

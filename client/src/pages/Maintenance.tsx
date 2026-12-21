@@ -199,7 +199,16 @@ export default function Maintenance() {
   const urlPropertyId = new URLSearchParams(searchParams).get("propertyId");
   const urlBlockId = new URLSearchParams(searchParams).get("blockId");
   const urlStatus = new URLSearchParams(searchParams).get("status");
+  const urlPriority = new URLSearchParams(searchParams).get("priority");
+  const urlAssigned = new URLSearchParams(searchParams).get("assigned");
+  const urlWoStatus = new URLSearchParams(searchParams).get("woStatus");
+  const urlRequestId = new URLSearchParams(searchParams).get("requestId");
   const shouldCreate = new URLSearchParams(searchParams).get("create");
+  const reservedMaintenanceIds = ["work-orders", "feedback", "finance", "new"];
+  const focusedRequestId =
+    urlRequestId ||
+    (maintenanceId && !reservedMaintenanceIds.includes(maintenanceId) ? maintenanceId : null);
+  const requestFocusAppliedRef = useRef<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isAutoOpening, setIsAutoOpening] = useState(false);
   const [editingRequest, setEditingRequest] = useState<MaintenanceRequestWithDetails | null>(null);
@@ -210,9 +219,27 @@ export default function Maintenance() {
   );
   const [filterProperty, setFilterProperty] = useState<string>(() => urlPropertyId || "all");
   const [filterBlock, setFilterBlock] = useState<string>(() => urlBlockId || "all");
+  const [filterPriority, setFilterPriority] = useState<string>(() =>
+    urlPriority === "urgent" || urlPriority === "high" || urlPriority === "medium" || urlPriority === "low"
+      ? urlPriority
+      : "all",
+  );
+  const [filterAssigned, setFilterAssigned] = useState<string>(() =>
+    urlAssigned === "unassigned" ? "unassigned" : "all",
+  );
   const [requestSearch, setRequestSearch] = useState("");
   const [workOrderSearch, setWorkOrderSearch] = useState("");
-  const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>("all");
+  const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>(() =>
+    urlWoStatus === "open" ||
+    urlWoStatus === "pending_acceptance" ||
+    urlWoStatus === "assigned" ||
+    urlWoStatus === "in_progress" ||
+    urlWoStatus === "waiting_parts" ||
+    urlWoStatus === "completed" ||
+    urlWoStatus === "rejected"
+      ? urlWoStatus
+      : "all",
+  );
   const [requestPage, setRequestPage] = useState(1);
   const [workOrderPage, setWorkOrderPage] = useState(1);
   const [formBlockFilter, setFormBlockFilter] = useState<string>("all");
@@ -291,7 +318,7 @@ export default function Maintenance() {
 
   useEffect(() => {
     setRequestPage(1);
-  }, [selectedStatus, filterProperty, filterBlock, requestSearch]);
+  }, [selectedStatus, filterProperty, filterBlock, filterPriority, filterAssigned, requestSearch]);
 
   useEffect(() => {
     setWorkOrderPage(1);
@@ -311,7 +338,10 @@ export default function Maintenance() {
       selectedStatus,
       filterProperty,
       filterBlock,
+      filterPriority,
+      filterAssigned,
       requestSearch,
+      focusedRequestId,
     ],
     enabled: isMaintenanceEnabled !== false,
     placeholderData: (previous) => previous,
@@ -323,7 +353,12 @@ export default function Maintenance() {
       if (selectedStatus !== "all") params.set("status", selectedStatus);
       if (filterProperty !== "all") params.set("propertyId", filterProperty);
       if (filterBlock !== "all") params.set("blockId", filterBlock);
+      if (filterPriority !== "all") params.set("priority", filterPriority);
+      if (filterAssigned !== "all") params.set("assigned", filterAssigned);
       if (requestSearch.trim()) params.set("search", requestSearch.trim());
+      if (focusedRequestId && requestFocusAppliedRef.current !== focusedRequestId) {
+        params.set("focusId", focusedRequestId);
+      }
       const res = await fetch(`/api/maintenance?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load maintenance requests");
       return res.json();
@@ -873,13 +908,36 @@ export default function Maintenance() {
     }
   };
 
-  // Deep-link /maintenance/:id → dedicated edit page
   useEffect(() => {
-    if (!maintenanceId) return;
-    // Skip if this param is a reserved subpath segment handled by other routes
-    if (["work-orders", "feedback", "finance", "new"].includes(maintenanceId)) return;
-    navigate(`/maintenance/${maintenanceId}/edit`, { replace: true });
-  }, [maintenanceId, navigate]);
+    if (!focusedRequestId) return;
+    setSelectedStatus("all");
+    setFilterPriority("all");
+    setFilterAssigned("all");
+    setRequestSearch("");
+    requestFocusAppliedRef.current = null;
+  }, [focusedRequestId]);
+
+  useEffect(() => {
+    if (maintenancePage?.page && focusedRequestId && maintenancePage.page !== requestPage) {
+      setRequestPage(maintenancePage.page);
+    }
+  }, [maintenancePage?.page, focusedRequestId, requestPage]);
+
+  useEffect(() => {
+    if (!focusedRequestId || !requests.length) return;
+    const match = requests.find((request) => request.id === focusedRequestId);
+    if (!match) return;
+    requestFocusAppliedRef.current = focusedRequestId;
+    const timer = window.setTimeout(() => {
+      const nodes = [
+        document.getElementById(`maintenance-request-${focusedRequestId}`),
+        document.getElementById(`maintenance-request-card-${focusedRequestId}`),
+      ];
+      const node = nodes.find((item) => item && item.offsetParent !== null) || nodes.find(Boolean);
+      node?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusedRequestId, requests]);
 
   // Deep-link: filter list to a property (e.g. from property card Maintenance action)
   useEffect(() => {
@@ -905,6 +963,37 @@ export default function Maintenance() {
       setSelectedStatus(urlStatus);
     }
   }, [urlStatus]);
+
+  useEffect(() => {
+    if (
+      urlPriority === "urgent" ||
+      urlPriority === "high" ||
+      urlPriority === "medium" ||
+      urlPriority === "low"
+    ) {
+      setFilterPriority(urlPriority);
+    }
+  }, [urlPriority]);
+
+  useEffect(() => {
+    if (urlAssigned === "unassigned") {
+      setFilterAssigned("unassigned");
+    }
+  }, [urlAssigned]);
+
+  useEffect(() => {
+    if (
+      urlWoStatus === "open" ||
+      urlWoStatus === "pending_acceptance" ||
+      urlWoStatus === "assigned" ||
+      urlWoStatus === "in_progress" ||
+      urlWoStatus === "waiting_parts" ||
+      urlWoStatus === "completed" ||
+      urlWoStatus === "rejected"
+    ) {
+      setSelectedWorkOrderStatus(urlWoStatus);
+    }
+  }, [urlWoStatus]);
 
   // Handle URL parameters for create → dedicated form page
   useEffect(() => {
@@ -1140,6 +1229,7 @@ export default function Maintenance() {
 
   const workOrderCounts = {
     all: scopedWorkOrders.length,
+    open: 0,
     pending_acceptance: 0,
     assigned: 0,
     in_progress: 0,
@@ -1153,6 +1243,9 @@ export default function Maintenance() {
       case "assigned":
       case "in_progress":
       case "waiting_parts":
+        workOrderCounts[wo.status] += 1;
+        workOrderCounts.open += 1;
+        break;
       case "completed":
       case "rejected":
         workOrderCounts[wo.status] += 1;
@@ -1164,6 +1257,7 @@ export default function Maintenance() {
 
   const workOrderStatusTabs = [
     { id: "all", label: "All", count: workOrderCounts.all },
+    { id: "open", label: "Open", count: workOrderCounts.open },
     { id: "pending_acceptance", label: "Pending", count: workOrderCounts.pending_acceptance },
     { id: "assigned", label: "Assigned", count: workOrderCounts.assigned },
     { id: "in_progress", label: "In progress", count: workOrderCounts.in_progress },
@@ -1172,7 +1266,15 @@ export default function Maintenance() {
     { id: "rejected", label: "Rejected", count: workOrderCounts.rejected },
   ];
 
-  if (selectedWorkOrderStatus !== "all") {
+  if (selectedWorkOrderStatus === "open") {
+    scopedWorkOrders = scopedWorkOrders.filter(
+      (wo) =>
+        wo.status === "pending_acceptance" ||
+        wo.status === "assigned" ||
+        wo.status === "in_progress" ||
+        wo.status === "waiting_parts",
+    );
+  } else if (selectedWorkOrderStatus !== "all") {
     scopedWorkOrders = scopedWorkOrders.filter((wo) => wo.status === selectedWorkOrderStatus);
   }
 
@@ -1783,12 +1885,16 @@ export default function Maintenance() {
                   (filterBlock !== "all" ||
                     filterProperty !== "all" ||
                     selectedStatus !== "all" ||
+                    filterPriority !== "all" ||
+                    filterAssigned !== "all" ||
                     requestSearch.trim()) ? (
                     <ClearFiltersButton
                       onClick={() => {
                         setSelectedStatus("all");
                         setFilterBlock("all");
                         setFilterProperty("all");
+                        setFilterPriority("all");
+                        setFilterAssigned("all");
                         setRequestSearch("");
                       }}
                       data-testid="button-clear-filters"
@@ -1836,6 +1942,27 @@ export default function Maintenance() {
                   onValueChange={(v) => setFilterProperty(v || "all")}
                   data-testid="select-filter-property"
                 />
+                <Select value={filterPriority} onValueChange={setFilterPriority}>
+                  <SelectTrigger className="h-9 w-full sm:w-[10rem]" data-testid="select-filter-priority">
+                    <SelectValue placeholder="All priorities" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All priorities</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="low">Low</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={filterAssigned} onValueChange={setFilterAssigned}>
+                  <SelectTrigger className="h-9 w-full sm:w-[11rem]" data-testid="select-filter-assigned">
+                    <SelectValue placeholder="All assignees" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All assignees</SelectItem>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                  </SelectContent>
+                </Select>
               </FilterToolbar>
                         </div>
           )}
@@ -1902,7 +2029,12 @@ export default function Maintenance() {
                       request.status !== "completed" &&
                       request.status !== "closed";
                     return (
-                      <PortfolioTableRow key={request.id} data-testid={`row-request-${request.id}`}>
+                      <PortfolioTableRow
+                        key={request.id}
+                        id={`maintenance-request-${request.id}`}
+                        data-testid={`row-request-${request.id}`}
+                        className={focusedRequestId === request.id ? "bg-amber-50 ring-2 ring-amber-400" : undefined}
+                      >
                         <PortfolioTableCell className="py-2.5">
                           <div className="min-w-0 max-w-[18rem]">
                             <p className="truncate text-sm font-medium text-foreground">
@@ -2093,10 +2225,12 @@ export default function Maintenance() {
                 return (
                 <Card
                   key={request.id}
+                  id={`maintenance-request-card-${request.id}`}
                   data-testid={`card-request-${request.id}`}
                   className={cn(
                     "overflow-hidden surface-glass-panel shadow-card border-l-4",
                     priorityAccentClass(request.priority),
+                    focusedRequestId === request.id && "ring-2 ring-amber-400 bg-amber-50/80",
                   )}
                 >
                   <CardContent className="p-4 md:p-5 space-y-3">

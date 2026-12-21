@@ -255,6 +255,7 @@ const RULES: Rule[] = [
       key: "block_form",
       label: "Block form",
       contextType: "blocks",
+      contextId: p === "/blocks/new" ? null : p.split("/")[2] || null,
       purpose: "Create or edit a block/building record for this organisation.",
       chips: [...chips.explain],
       path: p,
@@ -309,6 +310,7 @@ const RULES: Rule[] = [
       key: "property_form",
       label: "Property form",
       contextType: "properties",
+      contextId: p === "/properties/new" ? null : p.split("/")[2] || null,
       purpose: "Create or edit a property/unit in this organisation.",
       chips: [...chips.explain],
       path: p,
@@ -419,6 +421,7 @@ const RULES: Rule[] = [
       key: "comparisons",
       label: "Comparisons",
       contextType: "comparisons",
+      contextId: p.split("/")[2] || null,
       purpose: "Inspection comparison reports for this organisation.",
       chips: [...chips.explain],
       path: p,
@@ -493,11 +496,24 @@ const RULES: Rule[] = [
     }),
   },
   {
+    test: (p) => /^\/maintenance\/work-orders\/[^/]+/.test(p),
+    resolve: (p) => ({
+      key: "work_order",
+      label: "Work order",
+      contextType: "work_orders",
+      contextId: p.split("/")[3] || null,
+      purpose: "Work order detail — progress, quotes, and certificates for one work order.",
+      chips: [...chips.explain],
+      path: p,
+    }),
+  },
+  {
     test: (p) =>
       /^\/maintenance\/[^/]+/.test(p) &&
       !p.startsWith("/maintenance/finance") &&
       !p.startsWith("/maintenance/feedback") &&
-      !p.startsWith("/maintenance/new"),
+      !p.startsWith("/maintenance/new") &&
+      !p.startsWith("/maintenance/work-orders"),
     resolve: (p) => ({
       key: "maintenance",
       label: "Maintenance request",
@@ -583,8 +599,13 @@ const RULES: Rule[] = [
   {
     test: (p) => p.startsWith("/communications"),
     resolve: (p) => {
-      const parts = p.split("/");
-      const id = parts[2] && !["inbox", "analytics", "settings"].includes(parts[2]) ? parts[2] : null;
+      const parts = p.split("/").filter(Boolean);
+      const id =
+        parts[1] === "cases" && parts[2] && parts[2] !== "new"
+          ? parts[2]
+          : parts[1] && !["inbox", "analytics", "settings", "cases"].includes(parts[1])
+            ? parts[1]
+            : null;
       return {
         key: id ? "comms_case" : "communications",
         label: id ? "Communications case" : "Communications inbox",
@@ -624,6 +645,39 @@ const RULES: Rule[] = [
   },
 
   // —— Management ——
+  {
+    test: (p) => p.startsWith("/inspection-templates"),
+    resolve: (p) => ({
+      key: "inspection_templates",
+      label: "Inspection templates",
+      contextType: "inspections",
+      purpose: "Inspection templates used when creating inspections.",
+      chips: [...chips.explain],
+      path: p,
+    }),
+  },
+  {
+    test: (p) => p.startsWith("/completion-checklists"),
+    resolve: (p) => ({
+      key: "completion_checklists",
+      label: "Completion checklists",
+      contextType: "inspections",
+      purpose: "Completion checklists attached to inspections and work orders.",
+      chips: [...chips.explain],
+      path: p,
+    }),
+  },
+  {
+    test: (p) => p.startsWith("/team"),
+    resolve: (p) => ({
+      key: "team",
+      label: "Team",
+      contextType: "team",
+      purpose: "Staff team members, certificates, and account status.",
+      chips: [...chips.explain],
+      path: p,
+    }),
+  },
   {
     test: (p) => p.startsWith("/contacts"),
     resolve: (p) => ({
