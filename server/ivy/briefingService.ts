@@ -151,7 +151,7 @@ export async function generateBriefing(input: {
       title: d.title,
       property: null as string | null,
       label: d.title,
-      href: "/ivy/decisions",
+      href: `/ivy/decisions?decisionId=${d.id}`,
       severity: d.severity || "medium",
     }));
 
@@ -166,7 +166,7 @@ export async function generateBriefing(input: {
       title: String(m.title ?? "Urgent maintenance"),
       property: String(m.property ?? "Unknown property"),
       label: `Urgent: ${m.title} (${m.property})`,
-      href: String(m.href || "/maintenance"),
+      href: String(m.href || `/maintenance?tab=requests&requestId=${m.id}`),
       severity: "safety",
     }));
 

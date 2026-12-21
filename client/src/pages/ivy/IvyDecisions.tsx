@@ -1,6 +1,6 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Link } from "wouter";
+import { Link, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -16,8 +16,10 @@ import { cn } from "@/lib/utils";
 
 export default function IvyDecisions() {
   const { toast } = useToast();
+  const search = useSearch();
+  const urlDecisionId = new URLSearchParams(search).get("decisionId");
   const [reasonById, setReasonById] = useState<Record<string, string>>({});
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [selectedId, setSelectedId] = useState<string | null>(urlDecisionId);
   const [filter, setFilter] = useState<"open" | "pending" | "info_requested" | "all">("open");
   const [decisionType, setDecisionType] = useState<string>("");
   const [severity, setSeverity] = useState<string>("");
@@ -39,7 +41,7 @@ export default function IvyDecisions() {
     return s ? `?${s}` : "";
   }, [filter, decisionType, severity, q]);
 
-  const { data: decisions = [], isLoading } = useQuery<any[]>({
+  const { data: decisions = [], isLoading, isFetched } = useQuery<any[]>({
     queryKey: ["/api/ivy/decisions", filter, decisionType, severity, q],
     queryFn: async () =>
       (await apiRequest("GET", `/api/ivy/decisions${queryString}`)).json(),
@@ -51,6 +53,25 @@ export default function IvyDecisions() {
     () => decisions.find((d) => d.id === selectedId) || decisions[0] || null,
     [decisions, selectedId],
   );
+
+  useEffect(() => {
+    if (!urlDecisionId) return;
+    setSelectedId(urlDecisionId);
+  }, [urlDecisionId]);
+
+  useEffect(() => {
+    if (!urlDecisionId || !status?.enabled || isLoading || !isFetched) return;
+    if (decisions.some((d) => d.id === urlDecisionId)) {
+      setSelectedId(urlDecisionId);
+      const timer = window.setTimeout(() => {
+        document
+          .getElementById(`ivy-decision-${urlDecisionId}`)
+          ?.scrollIntoView({ behavior: "smooth", block: "center" });
+      }, 80);
+      return () => window.clearTimeout(timer);
+    }
+    if (filter !== "all") setFilter("all");
+  }, [urlDecisionId, decisions, isLoading, isFetched, filter, status?.enabled]);
 
   const bulkSelectedCount = useMemo(
     () => decisions.filter((d) => selectedBulk[d.id]).length,
@@ -245,9 +266,11 @@ export default function IvyDecisions() {
               {decisions.map((d) => (
                 <div
                   key={d.id}
+                  id={`ivy-decision-${d.id}`}
                   className={cn(
                     "w-full text-left rounded border p-2 text-sm hover:bg-muted/50 flex gap-2",
                     (selected?.id || "") === d.id && "border-primary bg-primary/5",
+                    urlDecisionId === d.id && "ring-2 ring-amber-400 bg-amber-50/80",
                   )}
                 >
                   <input

@@ -301,7 +301,8 @@ export default function Maintenance() {
     user?.role === "owner" || user?.role === "maintenance_admin";
   const tabFromUrl = new URLSearchParams(searchParams).get("tab");
   const defaultWorkOrdersTab =
-    tabFromUrl === "work-orders" || (canFieldAct && tabFromUrl !== "requests");
+    tabFromUrl === "work-orders" ||
+    (canFieldAct && tabFromUrl !== "requests" && !urlRequestId);
   const [activeTab, setActiveTab] = useState(
     defaultWorkOrdersTab && canSeeWorkOrders ? "work-orders" : "requests",
   );
@@ -311,10 +312,10 @@ export default function Maintenance() {
       setActiveTab("work-orders");
     } else if (tabFromUrl === "work-orders" && !canSeeWorkOrders) {
       setActiveTab("requests");
-    } else if (tabFromUrl === "requests") {
+    } else if (tabFromUrl === "requests" || urlRequestId) {
       setActiveTab("requests");
     }
-  }, [tabFromUrl, canSeeWorkOrders]);
+  }, [tabFromUrl, canSeeWorkOrders, urlRequestId]);
 
   useEffect(() => {
     setRequestPage(1);

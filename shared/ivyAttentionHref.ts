@@ -158,7 +158,11 @@ export function resolveAttentionHref(input: AttentionHrefInput): string {
   if (recordType === "compliance") {
     return `/compliance?documentId=${encodeURIComponent(recordId)}`;
   }
-  if (recordType === "maintenance") {
+  if (
+    recordType === "maintenance" ||
+    recordType === "urgent_exception" ||
+    recordType === "urgent_safety"
+  ) {
     const hmoTitle = /HMO:/i.test(String(input.title || ""));
     if (input.propertyId && (hmoTitle || href.includes("tab=hmo"))) {
       const checkId =
@@ -170,6 +174,15 @@ export function resolveAttentionHref(input: AttentionHrefInput): string {
       return `/properties/${input.propertyId}?${params.toString()}`;
     }
     return `/maintenance?tab=requests&requestId=${encodeURIComponent(recordId)}`;
+  }
+  if (recordType === "decision") {
+    return `/ivy/decisions?decisionId=${encodeURIComponent(recordId)}`;
+  }
+  if (recordType === "overdue_obligation") {
+    if (href.startsWith("/inspections")) {
+      return hrefHasRecord(href, recordId) ? href : `/inspections/${encodeURIComponent(recordId)}`;
+    }
+    return `/compliance?documentId=${encodeURIComponent(recordId)}`;
   }
   if (recordType === "inspection" && !hrefHasRecord(href, recordId)) {
     return `/inspections/${encodeURIComponent(recordId)}`;

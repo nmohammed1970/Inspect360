@@ -523,7 +523,7 @@ export async function loadIvyOrgContext(
       type: "maintenance",
       id: m.id,
       label: m.title || "Urgent maintenance",
-      href: `/maintenance`,
+      href: `/maintenance?tab=requests&requestId=${m.id}`,
       updatedAt: toIso((m as any).updatedAt || m.createdAt),
     });
   }
@@ -686,7 +686,7 @@ export async function loadIvyOrgContext(
       status: m.status,
       createdAt: m.createdAt,
       updatedAt: toIso((m as any).updatedAt || m.createdAt),
-      href: `/maintenance`,
+      href: `/maintenance?tab=requests&requestId=${m.id}`,
     })),
     openWorkOrdersList: openWorkOrders.slice(0, 15).map((w) => ({
       id: w.id,

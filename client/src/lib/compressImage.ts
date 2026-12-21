@@ -43,6 +43,10 @@ export function compressImage(
           return;
         }
 
+        // JPEG has no alpha channel. Paint white first so transparent pixels
+        // become white instead of the canvas default black.
+        ctx.fillStyle = "#ffffff";
+        ctx.fillRect(0, 0, width, height);
         ctx.drawImage(img, 0, 0, width, height);
 
         canvas.toBlob(

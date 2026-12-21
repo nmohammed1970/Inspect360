@@ -202,6 +202,7 @@ function ActionRow({
             href: item.href || fallbackHref,
             recordType: item.type,
             recordId: item.id,
+            title: item.title || item.label,
           })}
         >
           {actionLabel}
