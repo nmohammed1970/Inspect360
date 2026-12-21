@@ -327,7 +327,7 @@ export default function HmoDashboard() {
           </p>
           )}
 
-          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-5 gap-3 md:gap-4">
+          <div className="grid gap-3 grid-cols-2 sm:grid-cols-3 lg:grid-cols-5">
             <MetricSummaryCard
               value={kpiCounts.total}
               valueTestId="stat-total-hmos"

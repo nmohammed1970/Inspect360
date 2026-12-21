@@ -151,7 +151,7 @@ export function registerIvyRoutes(app: Express) {
           return res.status(400).json({ message: "User must belong to an organization" });
         }
         // Allow chat even if ivyEnabled is false for legacy FAB, but prefer enabled orgs
-        const { message, history = [], pageLabel, contextType, contextId, location, pageKey, imageUrl } =
+        const { message, history = [], pageLabel, contextType, contextId, location, pageKey, imageUrl, finding } =
           req.body || {};
         if (!message?.trim() && !imageUrl) return res.status(400).json({ message: "Message is required" });
         const page = {
@@ -190,6 +190,7 @@ export function registerIvyRoutes(app: Express) {
           console.warn("[ivy] OpenAI unavailable for chat:", err?.message || err);
           openai = null;
         }
+        const { parseFindingAskInput } = await import("./findingAsk");
         const result = await runIvyAsk({
           organizationId: user.organizationId,
           userId: user.id,
@@ -199,6 +200,7 @@ export function registerIvyRoutes(app: Express) {
           openai,
           page,
           viewerRole: user.role,
+          finding: parseFindingAskInput(finding),
         });
         res.json({
           response: result.response,
@@ -235,6 +237,7 @@ export function registerIvyRoutes(app: Express) {
           location,
           pageKey,
           imageUrl,
+          finding,
         } = req.body || {};
         if (!message?.trim() && !imageUrl) return res.status(400).json({ message: "Message is required" });
         const page = {
@@ -275,6 +278,7 @@ export function registerIvyRoutes(app: Express) {
           console.warn("[ivy] OpenAI unavailable for query:", err?.message || err);
           openai = null;
         }
+        const { parseFindingAskInput } = await import("./findingAsk");
         const result = await runIvyAsk({
           organizationId: req.ivyUser.organizationId,
           userId: req.ivyUser.id,
@@ -284,6 +288,7 @@ export function registerIvyRoutes(app: Express) {
           openai,
           page,
           viewerRole: req.ivyUser.role,
+          finding: parseFindingAskInput(finding),
         });
         res.json({ ...result, maintenanceIntake: null });
       } catch (e: any) {

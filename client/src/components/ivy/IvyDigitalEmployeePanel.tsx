@@ -143,12 +143,16 @@ export function IvyDigitalEmployeePanel({
     !!emailSettings.orgEmailDigestsEnabled;
 
   const askMut = useMutation({
-    mutationFn: async (input: string | { text: string; imageUrl?: string | null }) => {
+    mutationFn: async (
+      input: string | { text: string; imageUrl?: string | null; finding?: DockAttentionItem | null },
+    ) => {
       const text = typeof input === "string" ? input : input.text;
       const imageUrl = typeof input === "string" ? uploadedImage : input.imageUrl ?? uploadedImage;
+      const finding = typeof input === "string" ? null : input.finding || null;
       const res = await apiRequest("POST", "/api/ivy/chat", {
         message: text,
         imageUrl: imageUrl || undefined,
+        finding: finding || undefined,
         conversationId,
         history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
         pageLabel: page.label,
@@ -469,11 +473,19 @@ export function IvyDigitalEmployeePanel({
   const startNewChat = () => {
     setMessages([]);
     setConversationId(undefined);
+    setMaintenanceIntake(null);
+    setMessage("");
+    setUploadedImage(null);
     setPreview(null);
     setActDraft(null);
     setHistoryOpen(false);
     setToolsOpen(false);
     setAttentionExpanded(false);
+  };
+
+  const closeChat = () => {
+    startNewChat();
+    onClose();
   };
 
   return (
@@ -554,8 +566,8 @@ export function IvyDigitalEmployeePanel({
             variant="ghost"
             size="icon"
             className="h-8 w-8 text-muted-foreground"
-            title="Close"
-            onClick={onClose}
+            title="Close chat"
+            onClick={closeChat}
             data-testid="button-ivy-close"
           >
             <X className="h-4 w-4" />
@@ -683,7 +695,7 @@ export function IvyDigitalEmployeePanel({
               <IvyLivePriorities
                 items={reviewItems}
                 resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
-                onAsk={(prompt) => askMut.mutate(prompt)}
+                onAsk={(prompt, item) => askMut.mutate({ text: prompt, finding: item })}
                 onOpenRecord={onClose}
               />
             </div>
@@ -714,7 +726,7 @@ export function IvyDigitalEmployeePanel({
                     <IvyLivePriorities
                       items={reviewItems}
                       resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
-                      onAsk={(prompt) => askMut.mutate(prompt)}
+                      onAsk={(prompt, item) => askMut.mutate({ text: prompt, finding: item })}
                       onOpenRecord={onClose}
                     />
                   </div>

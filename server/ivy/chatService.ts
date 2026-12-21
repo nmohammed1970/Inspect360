@@ -17,6 +17,11 @@ import {
   IVY_ASK_GUARDRAIL_RULES,
 } from "./askGuardrails";
 import { selectRelevantAskSources } from "./askSources";
+import {
+  formatFindingAskMarkdown,
+  loadFindingAskContext,
+  type FindingAskInput,
+} from "./findingAsk";
 
 type OpenAIClient = {
   chat: {
@@ -119,6 +124,7 @@ export async function runIvyAsk(input: {
   openai: OpenAIClient | null;
   page?: AskPageContext | null;
   viewerRole?: string | null;
+  finding?: FindingAskInput | null;
 }) {
   const guard = evaluateAskGuardrails(input.message, input.page?.contextType);
 
@@ -211,7 +217,11 @@ export async function runIvyAsk(input: {
     })),
   ]);
 
-  if (plan.clarifyIfAmbiguous && ambiguous.length > 0) {
+  const findingContext = input.finding
+    ? await loadFindingAskContext(input.organizationId, input.finding)
+    : null;
+
+  if (!findingContext && plan.clarifyIfAmbiguous && ambiguous.length > 0) {
     const clarify = ambiguous
       .map(
         (a) =>
@@ -284,11 +294,24 @@ export async function runIvyAsk(input: {
     orgFallbackMarkdown: orgFallback,
     orgSnapshotAt: context.snapshotAt,
   });
+  const findingFallback = findingContext ? formatFindingAskMarkdown(findingContext) : null;
+  const askData = findingContext
+    ? { finding: findingContext, page: grounded.data }
+    : grounded.data;
+  const findingExtra = findingContext
+    ? `The user asked about one attention item. Use DATA.finding first.
+Explain why this item is on the upcoming/attention list from DATA.finding.whyUpcoming and DATA.finding.alert.
+State the current status from DATA.finding.record.
+Then say what should be done next from DATA.finding.nextStep.
+Do not say you cannot verify the alert when DATA.finding.alert or DATA.finding.record is present.`
+    : "";
 
   let responseText: string;
 
-  // "Explain this page" → deterministic page answer for THIS org.
-  if (grounded.preferDeterministicExplain || !input.openai) {
+  // Attention-card Ask: answer from the loaded alert and live record.
+  if (findingFallback) {
+    responseText = findingFallback;
+  } else if (grounded.preferDeterministicExplain || !input.openai) {
     responseText = grounded.fallbackMarkdown;
     if (context.gaps.length) {
       responseText += `\n\n### Missing / unavailable data\n${context.gaps.map((g) => `- ${g}`).join("\n")}`;
@@ -302,9 +325,10 @@ ${IVY_ASK_GUARDRAIL_RULES}
 IMPORTANT: unit === property in Inspect360. Questions about vacant/occupied units are about vacant/occupied properties (same count). Do not treat them as different entities.
 Do not invent team invites, outbound SMS, or rent ledger writes — those stay gated.
 Call out gaps/missing-data from DATA.gaps explicitly.
+${findingExtra}
 ${grounded.systemExtra}
 ${IVY_RESPONSE_FORMAT_RULES}
-DATA:${JSON.stringify(grounded.data)}`;
+DATA:${JSON.stringify(askData)}`;
     const history = compactChatHistory(input.history, { maxMessages: 4, maxChars: 400 });
     try {
       const completion = await input.openai.chat.completions.create({
@@ -318,16 +342,18 @@ DATA:${JSON.stringify(grounded.data)}`;
         temperature: 0.2,
       });
       responseText =
-        completion.choices[0]?.message?.content?.trim() || grounded.fallbackMarkdown;
+        completion.choices[0]?.message?.content?.trim() || findingFallback || grounded.fallbackMarkdown;
     } catch {
-      responseText = grounded.fallbackMarkdown;
+      responseText = findingFallback || grounded.fallbackMarkdown;
     }
   }
 
   const pageKey = resolvePageKey(input.page || {});
-  const sources = selectRelevantAskSources(input.message, pageKey, context.sources, {
-    preferDeterministicExplain: grounded.preferDeterministicExplain,
-  });
+  const sources = findingContext?.source
+    ? [findingContext.source]
+    : selectRelevantAskSources(input.message, pageKey, context.sources, {
+        preferDeterministicExplain: grounded.preferDeterministicExplain,
+      });
   const conversation = await persistAskTurn({
     organizationId: input.organizationId,
     userId: input.userId,

@@ -67,7 +67,7 @@ function formatDue(value: string | null | undefined): string | null {
 
 type Props = {
   items: DockAttentionItem[];
-  onAsk?: (prompt: string) => void;
+  onAsk?: (prompt: string, item: DockAttentionItem) => void;
   /** Close the IVY panel so the opened record is visible. */
   onOpenRecord?: () => void;
   className?: string;
@@ -274,7 +274,7 @@ export function IvyLivePriorities({
                     type="button"
                     className="inline-flex h-8 items-center gap-1 px-1.5 text-xs font-medium text-primary hover:underline"
                     title="Ask IVY to explain this finding and suggest next steps"
-                    onClick={() => onAsk(buildAskAboutFindingPrompt(item))}
+                    onClick={() => onAsk(buildAskAboutFindingPrompt(item), item)}
                   >
                     <MessageSquare className="h-3.5 w-3.5" />
                     Ask IVY

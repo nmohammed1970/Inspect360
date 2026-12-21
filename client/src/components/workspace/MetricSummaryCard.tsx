@@ -114,7 +114,7 @@ export function MetricSummaryCard({
       onClick={onClick}
       data-testid={testId}
       className={cn(
-        "relative flex min-w-0 flex-col border-t-4 p-4 text-left",
+        "relative flex h-full w-full min-w-0 flex-col border-t-4 p-4 text-left",
         surfaceClass.panel,
         styles.border,
         onClick && "cursor-pointer hover:bg-muted/30",
@@ -150,7 +150,7 @@ export function MetricSummaryCard({
   if (!onClick) return inner;
 
   return (
-    <MotionLift intensity="panel" className="min-w-0">
+    <MotionLift intensity="panel" className="h-full min-w-0 w-full">
       {inner}
     </MotionLift>
   );
