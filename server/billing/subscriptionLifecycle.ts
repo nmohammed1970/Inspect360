@@ -36,15 +36,29 @@ function isStripeTaxConfigError(err: unknown): boolean {
   );
 }
 
+function isStripeIdempotencyMismatch(err: unknown): boolean {
+  const msg = String((err as any)?.message || err || "").toLowerCase();
+  return msg.includes("keys for idempotent requests can only be used with the same parameters");
+}
+
+function checkoutRequestOptions(
+  requestOptions: { idempotencyKey?: string } | undefined,
+  suffix: string,
+) {
+  if (!requestOptions?.idempotencyKey) return requestOptions;
+  return { idempotencyKey: `${requestOptions.idempotencyKey}-${suffix}` };
+}
+
 /**
  * Create a Checkout Session with Stripe Tax when available.
  * - STRIPE_AUTOMATIC_TAX=false → never enable tax
  * - STRIPE_AUTOMATIC_TAX=true → require tax (fail if Stripe Tax is not configured)
  * - unset → try tax, then fall back without tax if Stripe Tax head-office/settings are missing
  */
-async function createCheckoutSessionWithOptionalTax(
+export async function createCheckoutSessionWithOptionalTax(
   stripe: Awaited<ReturnType<typeof getUncachableStripeClient>>,
   params: Record<string, unknown>,
+  requestOptions?: { idempotencyKey?: string },
 ) {
   const flag = (process.env.STRIPE_AUTOMATIC_TAX || "").trim().toLowerCase();
   const forceOff = flag === "false" || flag === "0" || flag === "off";
@@ -58,18 +72,36 @@ async function createCheckoutSessionWithOptionalTax(
     tax_id_collection: { enabled: true },
   };
 
+  const createSession = async (
+    sessionParams: Record<string, unknown>,
+    suffix: string,
+  ) => {
+    try {
+      return await stripe.checkout.sessions.create(
+        sessionParams as any,
+        checkoutRequestOptions(requestOptions, suffix),
+      );
+    } catch (err) {
+      if (!isStripeIdempotencyMismatch(err) || !requestOptions?.idempotencyKey) throw err;
+      return stripe.checkout.sessions.create(
+        sessionParams as any,
+        checkoutRequestOptions(requestOptions, `${suffix}-${Date.now()}`),
+      );
+    }
+  };
+
   if (forceOff) {
-    return stripe.checkout.sessions.create(withoutTax as any);
+    return createSession(withoutTax, "notax");
   }
 
   try {
-    return await stripe.checkout.sessions.create(withTax as any);
+    return await createSession(withTax, "tax");
   } catch (err) {
     if (forceOn || !isStripeTaxConfigError(err)) throw err;
     console.warn(
       "[billing] Stripe Tax not configured (head office / tax settings). Creating checkout without automatic_tax. Set STRIPE_AUTOMATIC_TAX=false to silence, or configure https://dashboard.stripe.com/test/settings/tax",
     );
-    return stripe.checkout.sessions.create(withoutTax as any);
+    return createSession(withoutTax, "notax");
   }
 }
 
@@ -118,6 +150,28 @@ export async function createCheckoutSession(input: {
 }) {
   requireUrl(input.successUrl, "successUrl");
   requireUrl(input.cancelUrl, "cancelUrl");
+  if (input.planCode.startsWith("pm_")) {
+    const err: any = new Error("Operator checkout uses managed-unit pricing. Choose a unit quantity instead of a plan.");
+    err.status = 400;
+    throw err;
+  }
+  if (input.planCode.startsWith("ai_")) {
+    const [existingForAi] = await db
+      .select()
+      .from(billingSubscriptions)
+      .where(eq(billingSubscriptions.organizationId, input.organizationId))
+      .limit(1);
+    if (!existingForAi) {
+      await db.insert(billingSubscriptions).values({
+        organizationId: input.organizationId,
+        planCode: "pending",
+        cycle: input.cycle,
+        status: "incomplete",
+        pricingModel: "legacy",
+        customerSegment: "inspection_company",
+      });
+    }
+  }
 
   // Existing paid/trial subscribers must change plan in-place — a second Checkout
   // session creates a duplicate Stripe subscription and often fails payment.
@@ -417,6 +471,20 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
   const orgId = session.metadata.organizationId as string;
   if (!orgId) return { handled: false };
 
+  if (session.metadata.managedUnitTopup === "true") {
+    const quantity = Number(session.metadata.quantity || 0);
+    const { grantPurchasedInspections } = await import("./managedUnitService");
+    const existing = await (await import("../storage")).storage.getCreditBatchesByOrganization(orgId);
+    const already = existing.some((b: any) => {
+      const meta = (b.metadataJson || {}) as Record<string, unknown>;
+      return meta.sessionId === session.id || meta.grantKey === `managed-topup:${session.id}`;
+    });
+    if (!already && quantity > 0) {
+      await grantPurchasedInspections(orgId, quantity, session.id);
+    }
+    return { handled: true, type: "managed_topup" };
+  }
+
   if (session.metadata.purpose === "topup") {
     const quantity = Number(session.metadata.quantity || 0);
     const kind = (session.metadata.creditKind || "inspection") as "inspection" | "sms";
@@ -464,6 +532,52 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
         });
     }
     return { handled: true, type: "topup" };
+  }
+
+  if (session.metadata.managedUnit === "true") {
+    const capacity = Number(session.metadata.capacity || 0);
+    const cycle = (session.metadata.cycle || "monthly") as "monthly" | "yearly";
+    const stripeSubId =
+      typeof session.subscription === "string"
+        ? session.subscription
+        : session.subscription?.id || null;
+    const now = new Date();
+    await db
+      .insert(billingSubscriptions)
+      .values({
+        organizationId: orgId,
+        planCode: "pm_managed_unit",
+        cycle,
+        status: "active",
+        pricingModel: "managed_unit",
+        customerSegment: "operator",
+        subscribedCapacity: capacity,
+        periodStart: now,
+        creditGrantAnchor: now,
+        subscriptionYearStart: now,
+        stripeCustomerId:
+          typeof session.customer === "string" ? session.customer : session.customer?.id,
+        stripeSubscriptionId: stripeSubId,
+        amountMinorFrozen: Number(session.amount_total || 0) || null,
+        currency: "GBP",
+      })
+      .onConflictDoUpdate({
+        target: billingSubscriptions.organizationId,
+        set: {
+          planCode: "pm_managed_unit",
+          cycle,
+          status: "active",
+          pricingModel: "managed_unit",
+          customerSegment: "operator",
+          subscribedCapacity: capacity,
+          periodStart: now,
+          creditGrantAnchor: now,
+          subscriptionYearStart: now,
+          stripeSubscriptionId: stripeSubId,
+          updatedAt: now,
+        },
+      });
+    return { handled: true, type: "managed_unit" };
   }
 
   if (session.metadata.purpose === "plan_subscribe" || session.mode === "subscription") {
@@ -521,6 +635,8 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
         stripeSubscriptionId: stripeSubId,
         amountMinorFrozen: amountMinor,
         currency: "GBP",
+        pricingModel: "legacy",
+        customerSegment: String(planCode || "").startsWith("ai_") ? "inspection_company" : "operator",
       })
       .onConflictDoUpdate({
         target: billingSubscriptions.organizationId,
@@ -534,6 +650,8 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
           periodEnd,
           stripeSubscriptionId: stripeSubId,
           amountMinorFrozen: amountMinor,
+          pricingModel: "legacy",
+          customerSegment: String(planCode || "").startsWith("ai_") ? "inspection_company" : "operator",
           updatedAt: new Date(),
         },
       });

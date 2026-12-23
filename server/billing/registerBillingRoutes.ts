@@ -16,6 +16,7 @@ import * as planLimits from "./planLimits";
 import type { CompanyModuleAccess, CompanyModuleKey } from "@shared/companyModules";
 import { applyPaymentFailureReadOnly } from "./stripeWebhookService";
 import { blockIfBillingReadOnly } from "./readOnlyGuard";
+import { registerManagedUnitRoutes } from "./registerManagedUnitRoutes";
 
 function adminId(req: any): string {
   return req.session?.adminUser?.id || req.user?.id || "admin";
@@ -29,7 +30,15 @@ export function registerBillingCatalogRoutes(app: Express) {
       const cycle = typeof req.query.cycle === "string" ? req.query.cycle : undefined;
       const data = await catalog.getPublishedCatalog(tab, cycle);
       if (!data) return res.status(404).json({ message: "No published catalog" });
-      res.json(data);
+      const plans = (data.plans || []).filter(
+        (plan: { code?: string; tab?: string }) =>
+          plan.tab !== "property_management" && !String(plan.code || "").startsWith("pm_"),
+      );
+      const planCodes = new Set(plans.map((plan: { code?: string }) => plan.code));
+      const prices = (data.prices || []).filter((price: { planCode?: string }) =>
+        planCodes.has(price.planCode),
+      );
+      res.json({ ...data, plans, prices });
     } catch (error) {
       console.error("[billing] catalog get failed:", error);
       res.status(500).json({ message: "Failed to load catalog" });
@@ -71,6 +80,12 @@ export function registerBillingCatalogRoutes(app: Express) {
   app.get("/api/billing/v2/subscription", isAuthenticated, async (req: any, res) => {
     try {
       const orgId = req.user.organizationId as string;
+      try {
+        const { ensureOperatorOnManagedUnit } = await import("./managedUnitService");
+        await ensureOperatorOnManagedUnit(orgId);
+      } catch (cutoverErr) {
+        console.warn("[billing] managed-unit cutover skipped:", cutoverErr);
+      }
       let companyModuleAccess: Record<CompanyModuleKey, CompanyModuleAccess> | null = null;
       try {
         const {
@@ -604,11 +619,28 @@ export function registerBillingCatalogRoutes(app: Express) {
       const propertyMax = await planLimits.effectivePropertyLimit(orgId);
       const userMax = await planLimits.effectiveUserLimit(orgId);
       const { sub, plan } = await planLimits.getPlanForOrg(orgId);
+      const managedPlan =
+        sub?.pricingModel === "managed_unit" && !(sub.planCode || "").startsWith("ai_")
+          ? {
+              code: "pm_managed_unit",
+              name: "Inspect360 + IVY",
+              allowsPropertyPacks: false,
+              allowsExtraUsers: false,
+              modulesJson: {
+                tenant_portal: true,
+                compliance: true,
+                work_orders: true,
+                hmo: true,
+                communications: true,
+                block_management: true,
+              },
+            }
+          : plan;
       res.json({
         propertyMax,
         userMax,
         subscription: sub,
-        plan,
+        plan: managedPlan,
         readOnly: await planLimits.isOrgReadOnly(orgId),
       });
     } catch (error) {
@@ -627,4 +659,6 @@ export function registerBillingCatalogRoutes(app: Express) {
       res.status(500).json({ message: "Failed" });
     }
   });
+
+  registerManagedUnitRoutes(app);
 }

@@ -890,7 +890,7 @@ export default function Dashboard() {
                 Your free trial expires in {entitlement.daysRemaining} {entitlement.daysRemaining === 1 ? "day" : "days"}
               </p>
               <p className="text-sm text-muted-foreground">
-                Choose a plan to keep full access after your trial ends.
+                Subscribe by managed units to keep full access after your trial ends.
               </p>
             </div>
             <BuyCreditsButton testId="button-buy-credits-trial" label="View pricing" />
@@ -903,7 +903,7 @@ export default function Dashboard() {
             <div className="min-w-0">
               <p className="font-semibold text-destructive">Trial Period Ended</p>
               <p className="text-sm text-muted-foreground">
-                Your free trial has ended and some features are locked. Subscribe or buy credits to continue.
+                Your free trial has ended and some features are locked. Subscribe by managed units to continue.
               </p>
             </div>
             <BuyCreditsButton testId="button-buy-credits-trial-expired" label="View pricing" />

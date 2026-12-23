@@ -661,6 +661,8 @@ export default function AdminBillingPricing() {
         </CardContent>
       </Card>
 
+      <ManagedUnitAdminRates />
+
       {/* Platform config */}
       <Card className="shadow-none">
         <CardHeader>

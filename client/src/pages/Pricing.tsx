@@ -83,6 +83,7 @@ export default function Pricing() {
     parseTopupKind(params.get("topup")),
   );
   const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
+  const [managedUnits, setManagedUnits] = useState("25");
   const [topupBusy, setTopupBusy] = useState<string | null>(null);
 
   useEffect(() => {
@@ -103,6 +104,35 @@ export default function Pricing() {
   }>({
     queryKey: ["/api/billing/self-serve-status"],
     queryFn: async () => (await apiRequest("GET", "/api/billing/self-serve-status")).json(),
+  });
+
+  const { data: managedRates } = useQuery<{
+    enabled: boolean;
+    rates: { annualEnabled: boolean; monthlyUnitMinor: number; monthlyMinimumMinor: number; annualUnitMinor: number };
+  }>({
+    queryKey: ["/api/billing/managed-unit/rates"],
+    queryFn: async () => (await apiRequest("GET", "/api/billing/managed-unit/rates")).json(),
+  });
+
+  const { data: managedQuote } = useQuery<{
+    netMinor: number;
+    annualEntitlement: number;
+    vatNote: string;
+  }>({
+    queryKey: ["/api/billing/managed-unit/quote", managedUnits, cycle],
+    queryFn: async () =>
+      (
+        await apiRequest("POST", "/api/billing/managed-unit/quote", {
+          units: Number(managedUnits),
+          cycle,
+        })
+      ).json(),
+    enabled:
+      tab === "property_management" &&
+      Number.isInteger(Number(managedUnits)) &&
+      Number(managedUnits) >= 1 &&
+      (cycle !== "yearly" || managedRates?.rates?.annualEnabled !== false),
+    retry: false,
   });
 
   const { data: catalog, isLoading } = useQuery<CatalogResponse>({
@@ -146,8 +176,14 @@ export default function Pricing() {
     () => (topupData?.packs || []).filter((p) => p.kind === "sms"),
     [topupData],
   );
-  const visibleTopups = topupKind === "sms" ? smsPacks : inspectionPacks;
-  const hasTopups = inspectionPacks.length > 0 || smsPacks.length > 0;
+  const visibleTopups =
+    topupKind === "sms" ? smsPacks : tab === "property_management" ? [] : inspectionPacks;
+  const hasTopups =
+    tab === "property_management" ? true : inspectionPacks.length > 0 || smsPacks.length > 0;
+
+  useEffect(() => {
+    if (tab === "property_management" && topupKind !== "sms") setTopupKind("sms");
+  }, [tab, topupKind]);
 
   async function trackEnquire(planCode: string) {
     try {
@@ -271,8 +307,7 @@ export default function Pricing() {
         title="Pricing"
         description={
           <>
-            Property management and AI inspections — prices exclude VAT.{" "}
-            {status?.photosPerCredit || 500} photos per inspection credit.
+            Operator pricing is per managed unit. Inspection companies keep volume plans. Prices exclude VAT.
           </>
         }
         actions={
@@ -297,17 +332,77 @@ export default function Pricing() {
         </Tabs>
       </div>
 
-      {isLoading ? (
+      {tab === "property_management" ? (
+        <Card>
+          <CardHeader>
+            <CardTitle>Inspect360 + IVY managed units</CardTitle>
+            <CardDescription>
+              Quote from the billing engine. Monthly minimum applies. Prices exclude VAT.
+            </CardDescription>
+          </CardHeader>
+          <CardContent className="space-y-3">
+            <div className="max-w-xs space-y-1.5">
+              <Label htmlFor="pricing-units">Managed units</Label>
+              <Input
+                id="pricing-units"
+                value={managedUnits}
+                onChange={(e) => setManagedUnits(e.target.value)}
+                inputMode="numeric"
+              />
+            </div>
+            <p className="text-2xl font-semibold">
+              {managedQuote ? formatGbp(managedQuote.netMinor) : "—"}
+              <span className="text-sm font-normal text-muted-foreground">
+                {" "}
+                / {cycle === "yearly" ? "year" : "month"} ex VAT
+              </span>
+            </p>
+            {managedQuote ? (
+              <p className="text-sm text-muted-foreground">
+                {managedQuote.annualEntitlement} AI inspections per year. {managedQuote.vatNote}
+              </p>
+            ) : null}
+            <Button
+              onClick={async () => {
+                if (!isAuthenticated) {
+                  window.location.href = `/auth?returnUrl=${encodeURIComponent("/pricing")}`;
+                  return;
+                }
+                setCheckoutBusy("managed_unit");
+                try {
+                  const res = await apiRequest("POST", "/api/billing/managed-unit/checkout", {
+                    units: Number(managedUnits),
+                    cycle,
+                    successUrl: `${window.location.origin}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
+                    cancelUrl: `${window.location.origin}/pricing`,
+                  });
+                  const data = await res.json();
+                  if (data.url) window.location.href = data.url;
+                } catch (e: any) {
+                  toast({ title: "Checkout failed", description: e.message, variant: "destructive" });
+                } finally {
+                  setCheckoutBusy(null);
+                }
+              }}
+              disabled={checkoutBusy === "managed_unit" || !managedQuote}
+            >
+              {checkoutBusy === "managed_unit" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Subscribe"}
+            </Button>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {tab === "ai_inspections" && isLoading ? (
         <div className="flex justify-center py-16">
           <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
         </div>
-      ) : plans.length === 0 ? (
+      ) : tab === "ai_inspections" && plans.length === 0 ? (
         <Card>
           <CardContent className="py-10 text-center text-muted-foreground">
             Pricing catalog is not published yet. Please check back soon.
           </CardContent>
         </Card>
-      ) : (
+      ) : tab === "ai_inspections" ? (
         <div className="grid gap-3 md:gap-4 md:grid-cols-2 xl:grid-cols-3">
           {plans.map((plan) => {
             const price = plan.prices?.find((p) => p.cycle === cycle) || plan.prices?.[0];
@@ -438,7 +533,7 @@ export default function Pricing() {
             );
           })}
         </div>
-      )}
+      ) : null}
 
       {hasTopups ? (
         <section className="space-y-4 md:space-y-5 pt-2 border-t">
@@ -446,15 +541,19 @@ export default function Pricing() {
             <div className="min-w-0 space-y-1">
               <h2 className="text-xl md:text-2xl font-bold tracking-tight">Credit top-ups</h2>
               <p className="text-sm text-muted-foreground">
-                Prepaid packs — prices exclude VAT
+                {tab === "property_management"
+                  ? "SMS packs stay pay as you go. Extra operator inspections are £3 each from Billing."
+                  : "Prepaid packs — prices exclude VAT"}
               </p>
             </div>
             <Tabs value={topupKind} onValueChange={(v) => setTopupKind(v as typeof topupKind)}>
               <TabsList>
-                <TabsTrigger value="inspection" className="gap-1.5">
-                  <CreditCard className="h-3.5 w-3.5" />
-                  Inspection
-                </TabsTrigger>
+                {tab === "ai_inspections" ? (
+                  <TabsTrigger value="inspection" className="gap-1.5">
+                    <CreditCard className="h-3.5 w-3.5" />
+                    Inspection
+                  </TabsTrigger>
+                ) : null}
                 <TabsTrigger value="sms" className="gap-1.5">
                   <MessageSquare className="h-3.5 w-3.5" />
                   SMS

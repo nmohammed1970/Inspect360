@@ -104,9 +104,29 @@ export async function getCompanyModulePlanContext(
   organizationId: string,
 ): Promise<CompanyModulePlanContext> {
   await ensureEssentialsIncludesTenantPortal();
+  const { ensureOperatorOnManagedUnit, isInspectionCompanyPlan } = await import("./managedUnitService");
+  await ensureOperatorOnManagedUnit(organizationId);
   const { plan, sub } = await getPlanForOrg(organizationId);
   const planCode = sub?.planCode ?? null;
   const planStatus = sub?.status ?? null;
+  if (!isInspectionCompanyPlan(planCode) && sub?.customerSegment !== "inspection_company") {
+    return {
+      planCode,
+      planStatus,
+      locked: false,
+      companyModuleAccess: companyModuleAccessFromPlan(
+        {
+          tenant_portal: true,
+          compliance: true,
+          work_orders: true,
+          hmo: true,
+          communications: true,
+          block_management: true,
+        },
+        { hmoAddon: true },
+      ),
+    };
+  }
   return {
     planCode,
     planStatus,

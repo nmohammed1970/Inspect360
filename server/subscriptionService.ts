@@ -97,6 +97,7 @@ export class SubscriptionService {
         metadata_json: any;
         expires_at: Date | string | null;
         granted_at: Date | string;
+        grant_source?: string | null;
       }>;
 
       const inspectionRows = rows.filter((row) => {
@@ -107,18 +108,45 @@ export class SubscriptionService {
         return kind !== "sms";
       });
 
-      const batches = sortBatchesForConsumption(
-        inspectionRows.map(
-          (row) =>
-            ({
-              id: row.id,
-              remainingQuantity: Number(row.remaining_quantity) || 0,
-              unitCostMinorUnits: row.unit_cost_minor_units,
-              expiresAt: row.expires_at,
-              grantedAt: row.granted_at,
-            }) as CreditBatch,
-        ),
+      const mapped = inspectionRows.map(
+        (row) =>
+          ({
+            id: row.id,
+            remainingQuantity: Number(row.remaining_quantity) || 0,
+            unitCostMinorUnits: row.unit_cost_minor_units,
+            expiresAt: row.expires_at,
+            grantedAt: row.granted_at,
+            grantSource: (row as any).grant_source,
+            metadataJson: row.metadata_json,
+          }) as CreditBatch,
       );
+      let batches = sortBatchesForConsumption(mapped);
+      try {
+        const { billingSubscriptions } = await import("@shared/billingCatalogSchema");
+        const [sub] = await db
+          .select()
+          .from(billingSubscriptions)
+          .where(eq(billingSubscriptions.organizationId, organizationId))
+          .limit(1);
+        if (sub?.pricingModel === "managed_unit") {
+          batches = mapped.slice().sort((a: any, b: any) => {
+            const origin = (batch: any) => {
+              const meta = batch.metadataJson || {};
+              if (meta.origin === "purchased" || batch.grantSource === "topup") return 1;
+              return 0;
+            };
+            const ao = origin(a);
+            const bo = origin(b);
+            if (ao !== bo) return ao - bo;
+            const aExp = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
+            const bExp = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
+            if (aExp !== bExp) return aExp - bExp;
+            return new Date(a.grantedAt).getTime() - new Date(b.grantedAt).getTime();
+          });
+        }
+      } catch {
+        batches = sortBatchesForConsumption(mapped);
+      }
 
       let totalAvailable = 0;
       const plannedDeductions: Array<{

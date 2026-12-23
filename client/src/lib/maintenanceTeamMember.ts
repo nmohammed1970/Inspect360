@@ -51,6 +51,7 @@ export type MaintenanceContactDetailSource = {
   postalCode?: string | null;
   country?: string | null;
   competencies?: string[] | null;
+  skills?: string[] | null;
   profileImageUrl?: string | null;
 };
 
@@ -111,7 +112,7 @@ export function contactToTeamMemberDetail(
     role: "contractor",
     isActive: true,
     address: formatted ? { formatted } : null,
-    skills: contact.competencies ?? [],
+    skills: Array.isArray(contact.skills) ? contact.skills : (contact.competencies ?? []),
     education: null,
     certificateUrls: [],
   };

@@ -1,4 +1,5 @@
 import { Fragment, type ReactNode } from "react";
+import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { isChatFollowUpPrompt } from "@/lib/chatFollowUp";
 
@@ -7,10 +8,20 @@ type ChatMarkdownProps = {
   className?: string;
   /** When true, use inverted (light-on-dark) styles for user bubbles */
   inverted?: boolean;
+  /** Called after an in-app markdown link is clicked, e.g. to close the IVY panel. */
+  onInternalNavigate?: () => void;
 };
 
+function isInternalHref(href: string): boolean {
+  return /^\/(?!\/)/.test(href);
+}
+
+function isSafeHref(href: string): boolean {
+  return isInternalHref(href) || href.startsWith("https://") || href.startsWith("http://");
+}
+
 /** Render common AI markdown: **bold**, *italic*, `code`, lists, headers, links. */
-export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps) {
+export function ChatMarkdown({ content, className, inverted, onInternalNavigate }: ChatMarkdownProps) {
   const lines = (content || "").replace(/\r\n/g, "\n").split("\n");
   const blocks: ReactNode[] = [];
   let i = 0;
@@ -31,9 +42,13 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
                 className="rounded-xl border border-border/60 bg-muted/35 px-3 py-2.5 space-y-1"
               >
                 {row.location ? (
-                  <p className="text-[11px] font-medium text-muted-foreground">{row.location}</p>
+                  <p className="text-[11px] font-medium text-muted-foreground">
+                    {renderInline(row.location, inverted, onInternalNavigate)}
+                  </p>
                 ) : null}
-                <p className="text-sm font-semibold leading-snug text-foreground">{row.title}</p>
+                <p className="text-sm font-semibold leading-snug text-foreground">
+                  {renderInline(row.title, inverted, onInternalNavigate)}
+                </p>
                 <div className="flex flex-wrap items-center gap-1.5 pt-0.5">
                   {row.status ? (
                     <span
@@ -77,7 +92,7 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
               className={cn("leading-relaxed", followUp && "ivy-follow-up")}
               data-follow-up={followUp ? "true" : undefined}
             >
-              {renderInline(item, inverted)}
+              {renderInline(item, inverted, onInternalNavigate)}
             </li>
           );
         })}
@@ -125,7 +140,7 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
             : "text-sm font-semibold mt-1 mb-0.5";
       blocks.push(
         <p key={`h-${i}`} className={headingClass}>
-          {renderInline(text, inverted)}
+          {renderInline(text, inverted, onInternalNavigate)}
         </p>,
       );
       i += 1;
@@ -136,7 +151,7 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
     if (/^(summary|key findings)\b/i.test(trimmed.replace(/[*_]/g, ""))) {
       blocks.push(
         <p key={`lead-${i}`} className="text-sm font-semibold text-foreground mt-1 mb-1">
-          {renderInline(trimmed, inverted)}
+          {renderInline(trimmed, inverted, onInternalNavigate)}
         </p>,
       );
       i += 1;
@@ -153,7 +168,7 @@ export function ChatMarkdown({ content, className, inverted }: ChatMarkdownProps
         )}
         data-follow-up={followUp ? "true" : undefined}
       >
-        {renderInline(trimmed, inverted)}
+        {renderInline(trimmed, inverted, onInternalNavigate)}
       </p>,
     );
     i += 1;
@@ -262,7 +277,7 @@ function formatAskDate(value: string): string {
   return value;
 }
 
-function renderInline(text: string, inverted?: boolean): ReactNode[] {
+function renderInline(text: string, inverted?: boolean, onInternalNavigate?: () => void): ReactNode[] {
   const pattern =
     /(\[([^\]]+)\]\(([^)]+)\)|\*\*([^*]+)\*\*|__([^_]+)__|`([^`]+)`|\*([^*]+)\*|_([^_]+)_)/g;
   const nodes: ReactNode[] = [];
@@ -275,18 +290,33 @@ function renderInline(text: string, inverted?: boolean): ReactNode[] {
       nodes.push(<Fragment key={`t-${key++}`}>{text.slice(last, match.index)}</Fragment>);
     }
 
-    if (match[2] && match[3]) {
+    if (match[2] && match[3] && isSafeHref(match[3])) {
+      const href = match[3];
+      const label = match[2];
       nodes.push(
-        <a
-          key={`a-${key++}`}
-          href={match[3]}
-          target="_blank"
-          rel="noopener noreferrer"
-          className={inverted ? "underline" : undefined}
-        >
-          {match[2]}
-        </a>,
+        isInternalHref(href) ? (
+          <Link
+            key={`a-${key++}`}
+            href={href}
+            onClick={() => onInternalNavigate?.()}
+            className={inverted ? "underline" : undefined}
+          >
+            {label}
+          </Link>
+        ) : (
+          <a
+            key={`a-${key++}`}
+            href={href}
+            target="_blank"
+            rel="noopener noreferrer"
+            className={inverted ? "underline" : undefined}
+          >
+            {label}
+          </a>
+        ),
       );
+    } else if (match[2] && match[3]) {
+      nodes.push(<Fragment key={`t-${key++}`}>{match[2]}</Fragment>);
     } else if (match[4] || match[5]) {
       nodes.push(<strong key={`b-${key++}`}>{match[4] || match[5]}</strong>);
     } else if (match[6]) {

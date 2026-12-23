@@ -65,7 +65,17 @@ export async function listConversationMessages(conversationId: string, organizat
   return rows.filter((r) => r.organizationId === organizationId);
 }
 
-type AskSourceRef = { type: string; id: string; label: string; href?: string; updatedAt?: string };
+type AskSourceRef = {
+  type: string;
+  id: string;
+  label: string;
+  href?: string;
+  updatedAt?: string;
+  propertyId?: string;
+  blockId?: string;
+  propertyName?: string;
+  propertyHref?: string;
+};
 
 export async function persistAskTurn(input: {
   organizationId: string;
@@ -343,6 +353,21 @@ DATA:${JSON.stringify(askData)}`;
       });
       responseText =
         completion.choices[0]?.message?.content?.trim() || findingFallback || grounded.fallbackMarkdown;
+      try {
+        const { recordIvyCost } = await import("../billing/managedUnitService");
+        const usage = completion.usage || {};
+        await recordIvyCost({
+          organizationId: input.organizationId,
+          workflowType: "ask",
+          model: getChatModel(),
+          inputTokens: usage.prompt_tokens || usage.input_tokens || 0,
+          outputTokens: usage.completion_tokens || usage.output_tokens || 0,
+          estimatedCostMinor: 0,
+          outcome: "ok",
+        });
+      } catch {
+        /* cost ledger is internal and non-fatal */
+      }
     } catch {
       responseText = findingFallback || grounded.fallbackMarkdown;
     }

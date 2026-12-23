@@ -69,6 +69,7 @@ RUN npm prune --omit=dev && npm cache clean --force
 COPY --from=build /app/dist ./dist
 COPY shared ./shared
 COPY migrations ./migrations
+COPY server/migrations ./server/migrations
 COPY scripts/migrate.mjs ./scripts/migrate.mjs
 COPY scripts/markDrizzleBaselineApplied.mjs ./scripts/markDrizzleBaselineApplied.mjs
 

@@ -165,8 +165,12 @@ export async function getDefaultTrialDays(): Promise<number> {
     .select()
     .from(platformSettings)
     .where(eq(platformSettings.key, DEFAULT_TRIAL_DAYS_KEY));
-  const parsed = validateTrialExtensionDays(row?.value ?? DEFAULT_TRIAL_DAYS);
-  return parsed.ok ? parsed.days : DEFAULT_TRIAL_DAYS;
+  const stored = row?.value ?? DEFAULT_TRIAL_DAYS;
+  const parsed = validateTrialExtensionDays(stored);
+  if (!parsed.ok) return DEFAULT_TRIAL_DAYS;
+  // Old platform default was 7 days. New signups use 14 unless an admin set a different value.
+  if (parsed.days === 7 && DEFAULT_TRIAL_DAYS === 14) return 14;
+  return parsed.days;
 }
 
 export async function setDefaultTrialDays(days: unknown): Promise<number> {

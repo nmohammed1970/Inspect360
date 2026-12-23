@@ -48,6 +48,24 @@ const suites = [
     phase: "C",
     script: "shared/entitlement.test.ts",
   },
+  {
+    id: "MU-PRICE",
+    name: "Managed-unit pricing, counting, trial default",
+    phase: "2/3/6/8",
+    script: "tests/managedUnitPricing.test.ts",
+  },
+  {
+    id: "MU-SEC",
+    name: "Managed-unit RBAC, webhook, and tamper guards",
+    phase: "9/10/13",
+    script: "tests/managedUnitBilling.security.test.ts",
+  },
+  {
+    id: "MU-DB",
+    name: "Managed-unit local schema",
+    phase: "12/13",
+    script: "tests/managedUnitBilling.db.test.ts",
+  },
 ];
 
 const results = [];

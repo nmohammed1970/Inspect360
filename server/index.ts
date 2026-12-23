@@ -323,6 +323,33 @@ app.use((req, res, next) => {
     }
 
     try {
+      const managedInterval = 60 * 60 * 1000;
+      const runManagedJobs = async () => {
+        const managed = await import("./billing/managedUnitService");
+        await managed.convertAllOperatorOrgsToManagedUnit();
+        await managed.releaseExpiredReservations();
+        await managed.applyScheduledCapacityDowngrades();
+        await managed.applyScheduledPlanChanges();
+        await managed.applyAcceptedMigrations();
+        await managed.recoverManagedUnitLocalState();
+        await managed.runBillingReconciliation();
+      };
+      setImmediate(() => {
+        runManagedJobs().catch((error) =>
+          console.error("[BillingV2] Initial managed-unit jobs failed:", error),
+        );
+      });
+      setInterval(() => {
+        runManagedJobs().catch((error) =>
+          console.error("[BillingV2] Scheduled managed-unit jobs failed:", error),
+        );
+      }, managedInterval);
+      console.log("✅ Managed-unit billing scheduler initialized (hourly)");
+    } catch (error) {
+      console.error("❌ Failed to initialize managed-unit billing scheduler:", error);
+    }
+
+    try {
       const { startReapitWorker } = await import("./reapit/worker");
       startReapitWorker();
     } catch (error) {

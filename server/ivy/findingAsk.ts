@@ -11,6 +11,7 @@ import {
 } from "@shared/schema";
 import { hmoCases, hmoFindings, hmoLicences, hmoTasks } from "@shared/hmoSchema";
 import { ivyMonitorAlerts } from "@shared/ivySchema";
+import { rentAccounts, rentCharges } from "@shared/rentSchema";
 
 export type FindingAskInput = {
   id?: string | null;
@@ -28,12 +29,26 @@ export type FindingAskInput = {
   blockId?: string | null;
 };
 
+export type FindingAskSource = {
+  type: string;
+  id: string;
+  label: string;
+  href?: string;
+  propertyId?: string;
+  blockId?: string;
+  propertyName?: string;
+  propertyHref?: string;
+};
+
 export type FindingAskContext = {
   alert: Record<string, unknown> | null;
   record: Record<string, unknown> | null;
   whyUpcoming: string;
   nextStep: string;
-  source: { type: string; id: string; label: string; href?: string } | null;
+  propertyId: string | null;
+  propertyName: string | null;
+  propertyHref: string | null;
+  source: FindingAskSource | null;
 };
 
 function text(value: unknown, max = 400): string | null {
@@ -126,6 +141,48 @@ async function loadRecord(
     };
   }
 
+  if (recordType === "rent_charge") {
+    const [row] = await db
+      .select()
+      .from(rentCharges)
+      .where(and(eq(rentCharges.id, recordId), eq(rentCharges.organizationId, organizationId)))
+      .limit(1);
+    if (!row) return null;
+    const [account] = await db
+      .select()
+      .from(rentAccounts)
+      .where(and(eq(rentAccounts.id, row.accountId), eq(rentAccounts.organizationId, organizationId)))
+      .limit(1);
+    const propertyId = account?.propertyId || null;
+    return {
+      type: "rent_charge",
+      id: row.id,
+      status: row.status,
+      dueDate: iso(row.dueDate),
+      amountMinor: row.amountMinor,
+      allocatedMinor: row.allocatedMinor,
+      accountId: row.accountId,
+      place: await placeName(organizationId, propertyId, null),
+      propertyId,
+    };
+  }
+
+  if (recordType === "rent_account") {
+    const [row] = await db
+      .select()
+      .from(rentAccounts)
+      .where(and(eq(rentAccounts.id, recordId), eq(rentAccounts.organizationId, organizationId)))
+      .limit(1);
+    if (!row) return null;
+    return {
+      type: "rent_account",
+      id: row.id,
+      status: row.status,
+      place: await placeName(organizationId, row.propertyId, null),
+      propertyId: row.propertyId,
+    };
+  }
+
   if (recordType === "compliance") {
     const [row] = await db
       .select()
@@ -142,6 +199,8 @@ async function loadRecord(
       validFrom: iso(row.validFrom),
       evidenceReviewStatus: row.evidenceReviewStatus,
       place: await placeName(organizationId, row.propertyId, row.blockId),
+      propertyId: row.propertyId,
+      blockId: row.blockId,
     };
   }
 
@@ -156,6 +215,8 @@ async function loadRecord(
         recordType === "property" ? entityId : null,
         recordType === "block" ? entityId : null,
       ),
+      propertyId: recordType === "property" ? entityId : null,
+      blockId: recordType === "block" ? entityId : null,
       status: "missing",
     };
   }
@@ -177,6 +238,8 @@ async function loadRecord(
       assignedTo: row.assignedTo,
       source: row.source,
       place: await placeName(organizationId, row.propertyId, row.blockId),
+      propertyId: row.propertyId,
+      blockId: row.blockId,
     };
   }
 
@@ -196,6 +259,8 @@ async function loadRecord(
       completedDate: iso(row.completedDate),
       inspectorId: row.inspectorId,
       place: await placeName(organizationId, row.propertyId, row.blockId),
+      propertyId: row.propertyId,
+      blockId: row.blockId,
     };
   }
 
@@ -206,6 +271,18 @@ async function loadRecord(
       .where(and(eq(workOrders.id, recordId), eq(workOrders.organizationId, organizationId)))
       .limit(1);
     if (!row) return null;
+    const [request] = row.maintenanceRequestId
+      ? await db
+          .select()
+          .from(maintenanceRequests)
+          .where(
+            and(
+              eq(maintenanceRequests.id, row.maintenanceRequestId),
+              eq(maintenanceRequests.organizationId, organizationId),
+            ),
+          )
+          .limit(1)
+      : [];
     return {
       type: "work_order",
       id: row.id,
@@ -213,6 +290,9 @@ async function loadRecord(
       slaDue: iso(row.slaDue),
       scheduledAt: iso(row.scheduledAt),
       maintenanceRequestId: row.maintenanceRequestId,
+      place: await placeName(organizationId, request?.propertyId, request?.blockId),
+      propertyId: request?.propertyId || null,
+      blockId: request?.blockId || null,
     };
   }
 
@@ -223,7 +303,7 @@ async function loadRecord(
       .where(and(eq(properties.id, recordId), eq(properties.organizationId, organizationId)))
       .limit(1);
     if (!row) return null;
-    return { type: "property", id: row.id, name: row.name, address: row.address };
+    return { type: "property", id: row.id, name: row.name, address: row.address, propertyId: row.id };
   }
 
   if (recordType === "block") {
@@ -233,7 +313,7 @@ async function loadRecord(
       .where(and(eq(blocks.id, recordId), eq(blocks.organizationId, organizationId)))
       .limit(1);
     if (!row) return null;
-    return { type: "block", id: row.id, name: row.name, address: row.address };
+    return { type: "block", id: row.id, name: row.name, address: row.address, blockId: row.id };
   }
 
   if (recordType === "hmo_finding") {
@@ -252,6 +332,7 @@ async function loadRecord(
       explanation: row.explanation,
       suggestedActionCode: row.suggestedActionCode,
       place: await placeName(organizationId, row.propertyId, null),
+      propertyId: row.propertyId,
     };
   }
 
@@ -270,6 +351,7 @@ async function loadRecord(
       expiryDate: iso(row.expiryDate),
       maxPersons: row.maxPersons,
       place: await placeName(organizationId, row.propertyId, null),
+      propertyId: row.propertyId,
     };
   }
 
@@ -288,6 +370,7 @@ async function loadRecord(
       severity: row.severity,
       dueAt: iso(row.dueAt),
       place: await placeName(organizationId, row.propertyId, null),
+      propertyId: row.propertyId,
     };
   }
 
@@ -306,6 +389,7 @@ async function loadRecord(
       dueAt: iso(row.dueAt),
       priority: row.priority,
       place: await placeName(organizationId, row.propertyId, null),
+      propertyId: row.propertyId,
     };
   }
 
@@ -314,6 +398,26 @@ async function loadRecord(
     id: recordId,
     loaded: false,
   };
+}
+
+const STATUS_SKIP_KEYS = new Set(["id", "loaded", "propertyId", "blockId", "accountId", "place"]);
+
+function markdownLinkLabel(value: string): string {
+  return value.replace(/\[/g, "(").replace(/\]/g, ")");
+}
+
+function propertyPageHref(propertyId?: string | null, blockId?: string | null): string | null {
+  if (propertyId) return `/properties/${encodeURIComponent(propertyId)}`;
+  if (blockId) return `/blocks/${encodeURIComponent(blockId)}`;
+  return null;
+}
+
+function linkifyPlaceName(value: string, placeNameValue: string | null, href: string | null): string {
+  if (!value || !placeNameValue || !href) return value;
+  if (value.includes(`](${href})`)) return value;
+  const escaped = placeNameValue.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const pattern = new RegExp(`(?<!\\[)(?<![\\w/])${escaped}(?!\\]\\()(?![\\w])`, "g");
+  return value.replace(pattern, `[${markdownLinkLabel(placeNameValue)}](${href})`);
 }
 
 function currentStatusLine(record: Record<string, unknown> | null, alert: Record<string, unknown> | null): string {
@@ -329,8 +433,17 @@ function currentStatusLine(record: Record<string, unknown> | null, alert: Record
       .filter(Boolean)
       .join(" · ");
   }
+  if (record.type === "rent_charge") {
+    return [
+      record.status,
+      record.dueDate ? `due ${record.dueDate}` : null,
+      record.amountMinor != null ? `amount ${record.amountMinor} pence` : null,
+    ]
+      .filter(Boolean)
+      .join(" · ");
+  }
   return Object.entries(record)
-    .filter(([key, value]) => value != null && value !== "" && key !== "id" && key !== "loaded")
+    .filter(([key, value]) => value != null && value !== "" && !STATUS_SKIP_KEYS.has(key))
     .slice(0, 8)
     .map(([key, value]) => `${key}: ${String(value)}`)
     .join(" · ");
@@ -380,6 +493,8 @@ export async function loadFindingAskContext(
         recordType,
         recordId,
         href: alertRow.href || input.href,
+        propertyId: alertRow.propertyId || input.propertyId,
+        blockId: alertRow.blockId || input.blockId,
       }
     : {
         id: input.id,
@@ -393,13 +508,41 @@ export async function loadFindingAskContext(
         recordType,
         recordId,
         href: input.href,
+        propertyId: input.propertyId,
+        blockId: input.blockId,
       };
 
+  const propertyId =
+    text(record?.propertyId, 80) ||
+    text(alert.propertyId, 80) ||
+    (record?.type === "property" ? text(record.id, 80) : null);
+  const blockId =
+    text(record?.blockId, 80) ||
+    text(alert.blockId, 80) ||
+    (record?.type === "block" ? text(record.id, 80) : null);
+  const resolvedPlace =
+    text(record?.place, 240) ||
+    (record?.type === "property" || record?.type === "block" ? text(record.name, 240) : null) ||
+    (await placeName(organizationId, propertyId, blockId));
+  const relatedLabel = text(alert.relatedLabel, 240);
+  const propertyName =
+    resolvedPlace ||
+    (relatedLabel && !relatedLabel.includes(" · ") ? relatedLabel : null);
+  const propertyHref = propertyPageHref(propertyId, propertyId ? null : blockId);
+
   return {
-    alert,
+    alert: {
+      ...alert,
+      propertyId,
+      blockId,
+      relatedLabel: text(alert.relatedLabel, 240) || propertyName,
+    },
     record,
     whyUpcoming,
     nextStep,
+    propertyId,
+    propertyName,
+    propertyHref,
     source:
       recordType && recordId
         ? {
@@ -407,6 +550,10 @@ export async function loadFindingAskContext(
             id: recordId,
             label: text(alertRow?.title || input.title) || recordType,
             href: text(alertRow?.href || input.href) || undefined,
+            propertyId: propertyId || undefined,
+            blockId: blockId || undefined,
+            propertyName: propertyName || undefined,
+            propertyHref: propertyHref || undefined,
           }
         : null,
   };
@@ -414,13 +561,23 @@ export async function loadFindingAskContext(
 
 export function formatFindingAskMarkdown(finding: FindingAskContext): string {
   const title = text(finding.alert?.title) || "This attention item";
+  const place = finding.propertyName || text(finding.alert?.relatedLabel);
+  const href = finding.propertyHref;
+  const linkedTitle = linkifyPlaceName(title, place, href);
+  const linkedWhy = linkifyPlaceName(finding.whyUpcoming, place, href);
+  const linkedStatus = linkifyPlaceName(currentStatusLine(finding.record, finding.alert), place, href);
+  const whereLabel = place
+    ? href
+      ? `[${markdownLinkLabel(place)}](${href})`
+      : place
+    : null;
   return [
-    `${title} is on the attention list because ${finding.whyUpcoming}`,
+    `${linkedTitle} is on the attention list because ${linkedWhy}`,
     "",
     "## Key findings",
-    `- Current status: ${currentStatusLine(finding.record, finding.alert)}`,
+    `- Current status: ${linkedStatus}`,
     finding.alert?.dueAt ? `- Due: ${finding.alert.dueAt}` : null,
-    finding.alert?.relatedLabel ? `- Where: ${finding.alert.relatedLabel}` : null,
+    whereLabel ? `- Where: ${whereLabel}` : null,
     "",
     "## Next step",
     `- ${finding.nextStep}`,

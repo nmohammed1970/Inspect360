@@ -486,6 +486,13 @@ export async function setupAuth(app: Express) {
             console.error("Warning: Failed to enable trial modules:", moduleError);
           }
 
+          try {
+            const { provisionNewOperatorCapacity } = await import("./billing/managedUnitService");
+            await provisionNewOperatorCapacity(organization.id);
+          } catch (capacityError) {
+            console.error("Warning: Failed to set default managed-unit capacity:", capacityError);
+          }
+
           // Create default inspection templates from platform catalog
           try {
             const { seedOrganizationFromCatalog } = await import("./platformTemplatesService");

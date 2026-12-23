@@ -42,6 +42,12 @@ import {
   isCarryOutInspectionIntent,
 } from "@shared/ivyInspectionCarryOut";
 
+function displayAskUserMessage(text: string): string {
+  return String(text || "")
+    .replace(/\s*Record:\s*\/\S+\.?$/i, "")
+    .trim() || text;
+}
+
 export type IvyPanelMessage = {
   id: string;
   role: "user" | "assistant";
@@ -173,7 +179,9 @@ export function IvyDigitalEmployeePanel({
         {
           id: `${Date.now()}-u`,
           role: "user",
-          content: displayOperatorMaintenanceMessage(text, data.maintenanceIntake),
+          content: displayAskUserMessage(
+            displayOperatorMaintenanceMessage(text, data.maintenanceIntake),
+          ),
         },
         {
           id: `${Date.now()}-a`,
@@ -797,7 +805,7 @@ export function IvyDigitalEmployeePanel({
                 >
                   {m.role === "assistant" ? (
                     <>
-                      <ChatMarkdown content={m.content} />
+                      <ChatMarkdown content={m.content} onInternalNavigate={onClose} />
                       {m.sources?.length ? (
                         <div className="mt-3 pt-3 border-t border-border/50">
                           <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
@@ -814,7 +822,7 @@ export function IvyDigitalEmployeePanel({
                       ) : null}
                     </>
                   ) : (
-                    <p className="whitespace-pre-wrap">{m.content}</p>
+                    <p className="whitespace-pre-wrap">{displayAskUserMessage(m.content)}</p>
                   )}
                 </div>
               </div>

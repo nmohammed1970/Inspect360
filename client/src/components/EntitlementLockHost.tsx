@@ -17,11 +17,11 @@ import { subscribeEntitlementLock } from "@/lib/queryClient";
 const COPY: Record<LockCode, { title: string; body: string }> = {
   TRIAL_EXPIRED: {
     title: "Your trial has ended",
-    body: "Your trial period has expired. Access to Properties, Blocks, Inspections, Comparisons, Maintenance, Work Orders, Disputes, and other modules is locked. Choose a plan to continue.",
+    body: "Your trial period has expired. Access to Properties, Blocks, Inspections, Comparisons, Maintenance, Work Orders, Disputes, and other modules is locked. Subscribe by managed units to continue.",
   },
   CREDITS_EXPIRED: {
     title: "Your credits have expired",
-    body: "Your credits have expired. Access to Properties, Blocks, Inspections, Comparisons, Maintenance, Work Orders, Disputes, and other modules is locked. Top up or upgrade your plan to continue.",
+    body: "Your credits have expired. Access to Properties, Blocks, Inspections, Comparisons, Maintenance, Work Orders, Disputes, and other modules is locked. Buy extra inspections or update billing to continue.",
   },
 };
 

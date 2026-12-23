@@ -83,7 +83,7 @@ export function AppSidebar() {
   const canSeeFinanceBadge =
     !!maintenanceEnabled &&
     !!user &&
-    ["owner", "clerk", "contractor", "maintenance_admin"].includes(user.role || "");
+    ["owner", "contractor", "maintenance_admin"].includes(user.role || "");
 
   const { data: financePending } = useQuery<{ count: number }>({
     queryKey: ["/api/maintenance-finance/pending-count"],
@@ -115,7 +115,7 @@ export function AppSidebar() {
       title: "IVY",
       url: "/ivy",
       icon: Sparkles,
-      roles: ["owner", "clerk", "compliance", "maintenance_admin"],
+      roles: ["owner", "compliance", "maintenance_admin"],
     },
     {
       title: "Blocks",
@@ -217,13 +217,13 @@ export function AppSidebar() {
       title: "Rent Management",
       url: "/rent",
       icon: PoundSterling,
-      roles: ["owner", "clerk"],
+      roles: ["owner"],
     },
     {
       title: "Quotes & Invoicing",
       url: "/maintenance/finance",
       icon: FileText,
-      roles: ["owner", "clerk", "contractor", "maintenance_admin"],
+      roles: ["owner", "contractor", "maintenance_admin"],
     },
   ];
 

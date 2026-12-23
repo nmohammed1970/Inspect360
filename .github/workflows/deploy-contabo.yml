@@ -104,7 +104,7 @@ jobs:
             docker exec postgres pg_dump -U creativecloud -Fc -d inspect360 -f "/tmp/${dump_name}"
             docker cp "postgres:/tmp/${dump_name}" "/opt/inspect360/backups/${dump_name}"
 
-            echo "=== Running pending Drizzle migrations ==="
+            echo "=== Checking and applying pending database migrations ==="
             cd /opt/inspect360
             export IMAGE
             if ! docker compose -f docker-compose.contabo.yml --profile migrate run --rm migrate; then

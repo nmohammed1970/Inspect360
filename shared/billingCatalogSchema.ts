@@ -161,6 +161,15 @@ export const billingSubscriptions = pgTable(
     pendingAmountMinor: integer("pending_amount_minor"),
     pendingPriceVersionId: varchar("pending_price_version_id"),
     amountMinorFrozen: integer("amount_minor_frozen"),
+    /** legacy catalog plan | managed_unit operator subscription */
+    pricingModel: varchar("pricing_model", { length: 32 }).notNull().default("legacy"),
+    customerSegment: varchar("customer_segment", { length: 32 }).notNull().default("operator"),
+    subscribedCapacity: integer("subscribed_capacity"),
+    pendingCapacity: integer("pending_capacity"),
+    pendingCapacityAmountMinor: integer("pending_capacity_amount_minor"),
+    creditGrantAnchor: timestamp("credit_grant_anchor"),
+    subscriptionYearStart: timestamp("subscription_year_start"),
+    graceUntil: timestamp("grace_until"),
     currency: varchar("currency", { length: 3 }).notNull().default("GBP"),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
@@ -238,6 +247,110 @@ export const billingPlatformConfig = pgTable("billing_platform_config", {
 export type BillingPriceVersion = typeof billingPriceVersions.$inferSelect;
 export type BillingPlan = typeof billingPlans.$inferSelect;
 export type BillingPlanPrice = typeof billingPlanPrices.$inferSelect;
+export const billingManagedUnits = pgTable(
+  "billing_managed_units",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").notNull(),
+    parentId: varchar("parent_id"),
+    sourceType: varchar("source_type", { length: 32 }).notNull(), // property | room | bed | block
+    sourceId: varchar("source_id").notNull(),
+    propertyId: varchar("property_id"),
+    blockId: varchar("block_id"),
+    managementLevel: varchar("management_level", { length: 32 }).notNull().default("whole_home"),
+    status: varchar("status", { length: 32 }).notNull().default("active"), // active | excluded | offboarded
+    billable: boolean("billable").notNull().default(true),
+    exclusionReason: varchar("exclusion_reason", { length: 64 }),
+    label: varchar("label", { length: 255 }),
+    effectiveFrom: timestamp("effective_from").defaultNow(),
+    effectiveTo: timestamp("effective_to"),
+    actorId: varchar("actor_id"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uidx_billing_managed_units_source").on(t.organizationId, t.sourceType, t.sourceId),
+    index("idx_billing_managed_units_org_status").on(t.organizationId, t.status),
+  ],
+);
+
+export const billingCreditReservations = pgTable(
+  "billing_credit_reservations",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").notNull(),
+    reportScopeId: varchar("report_scope_id", { length: 128 }).notNull(),
+    quantity: integer("quantity").notNull().default(1),
+    status: varchar("status", { length: 32 }).notNull().default("reserved"),
+    batchId: varchar("batch_id"),
+    expiresAt: timestamp("expires_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uidx_billing_credit_reservations_scope").on(t.organizationId, t.reportScopeId),
+    index("idx_billing_credit_reservations_status").on(t.organizationId, t.status),
+  ],
+);
+
+export const billingQuotes = pgTable(
+  "billing_quotes",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id"),
+    kind: varchar("kind", { length: 32 }).notNull(), // subscription | capacity_change | inspection_topup | migration
+    cycle: varchar("cycle", { length: 16 }),
+    beforeCapacity: integer("before_capacity"),
+    afterCapacity: integer("after_capacity"),
+    beforeAmountMinor: integer("before_amount_minor"),
+    afterAmountMinor: integer("after_amount_minor"),
+    prorationMinor: integer("proration_minor"),
+    taxMinor: integer("tax_minor"),
+    totalMinor: integer("total_minor"),
+    additionalCredits: integer("additional_credits"),
+    currency: varchar("currency", { length: 3 }).notNull().default("GBP"),
+    providerPreviewId: varchar("provider_preview_id"),
+    status: varchar("status", { length: 32 }).notNull().default("draft"),
+    payloadJson: jsonb("payload_json"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [index("idx_billing_quotes_org_status").on(t.organizationId, t.status)],
+);
+
+export const ivyCostLedger = pgTable(
+  "ivy_cost_ledger",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").notNull(),
+    workflowId: varchar("workflow_id"),
+    workflowType: varchar("workflow_type", { length: 64 }),
+    model: varchar("model", { length: 128 }),
+    inputTokens: integer("input_tokens"),
+    outputTokens: integer("output_tokens"),
+    imageCount: integer("image_count"),
+    externalToolCostMinor: integer("external_tool_cost_minor"),
+    retries: integer("retries").notNull().default(0),
+    outcome: varchar("outcome", { length: 32 }),
+    humanReview: boolean("human_review").notNull().default(false),
+    estimatedCostMinor: integer("estimated_cost_minor"),
+    actualCostMinor: integer("actual_cost_minor"),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (t) => [index("idx_ivy_cost_ledger_org_created").on(t.organizationId, t.createdAt)],
+);
+
+export const billingReconciliationRuns = pgTable(
+  "billing_reconciliation_runs",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    status: varchar("status", { length: 32 }).notNull().default("completed"),
+    mismatchCount: integer("mismatch_count").notNull().default(0),
+    findingsJson: jsonb("findings_json"),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+);
+
 export type BillingAddon = typeof billingAddons.$inferSelect;
 export type BillingTopupPack = typeof billingTopupPacks.$inferSelect;
 export type BillingSubscription = typeof billingSubscriptions.$inferSelect;

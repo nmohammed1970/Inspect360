@@ -220,6 +220,7 @@ function AppContent() {
     "/public/invoices",
     "/public/work-orders",
     "/maintenance-feedback",
+    "/pricing",
   ];
 
   // Check if current route is a protected route

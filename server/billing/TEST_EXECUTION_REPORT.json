@@ -1,7 +1,7 @@
 {
-  "generatedAt": "2026-12-02T15:40:41.688Z",
+  "generatedAt": "2026-12-22T16:25:51.081Z",
   "summary": {
-    "automatedPassed": 6,
+    "automatedPassed": 9,
     "automatedFailed": 0,
     "blocked": 0,
     "manualUntested": 10
@@ -12,7 +12,7 @@
       "name": "Financial math (photos, SMS, 10×, floor, proration, readonly, freeze)",
       "phase": "A/C/E",
       "result": "passed",
-      "ms": 7158,
+      "ms": 11267,
       "exitCode": 0,
       "tail": "billingFinancialMath.test.ts: 66 passed, 0 failed"
     },
@@ -21,7 +21,7 @@
       "name": "Catalog validation core",
       "phase": "A",
       "result": "passed",
-      "ms": 8390,
+      "ms": 4320,
       "exitCode": 0,
       "tail": "catalogValidation.test.ts: all assertions passed"
     },
@@ -30,7 +30,7 @@
       "name": "Catalog validation boundaries + seed",
       "phase": "A",
       "result": "passed",
-      "ms": 6949,
+      "ms": 4508,
       "exitCode": 0,
       "tail": "catalogValidation.boundaries.test.ts: 13 passed, 0 failed"
     },
@@ -39,7 +39,7 @@
       "name": "Webhook idempotency / duplicate / recovery",
       "phase": "B",
       "result": "passed",
-      "ms": 9122,
+      "ms": 3942,
       "exitCode": 0,
       "tail": "webhookIdempotency.test.ts: 14 passed, 0 failed"
     },
@@ -48,7 +48,7 @@
       "name": "Workflow guards (capture, evidence, authz, freeze)",
       "phase": "C/E/F",
       "result": "passed",
-      "ms": 9275,
+      "ms": 5284,
       "exitCode": 0,
       "tail": "billingWorkflow.guards.test.ts: 28 passed, 0 failed"
     },
@@ -57,9 +57,36 @@
       "name": "Entitlement + zero-credit capture",
       "phase": "C",
       "result": "passed",
-      "ms": 15359,
+      "ms": 11223,
       "exitCode": 0,
       "tail": "82 passed"
+    },
+    {
+      "id": "MU-PRICE",
+      "name": "Managed-unit pricing, counting, trial default",
+      "phase": "2/3/6/8",
+      "result": "passed",
+      "ms": 10506,
+      "exitCode": 0,
+      "tail": "managedUnitPricing.test.ts passed"
+    },
+    {
+      "id": "MU-SEC",
+      "name": "Managed-unit RBAC, webhook, and tamper guards",
+      "phase": "9/10/13",
+      "result": "passed",
+      "ms": 5084,
+      "exitCode": 0,
+      "tail": "managedUnitBilling.security.test.ts passed"
+    },
+    {
+      "id": "MU-DB",
+      "name": "Managed-unit local schema",
+      "phase": "12/13",
+      "result": "passed",
+      "ms": 5699,
+      "exitCode": 0,
+      "tail": "managedUnitBilling.db.test.ts passed"
     }
   ],
   "manualUntested": [

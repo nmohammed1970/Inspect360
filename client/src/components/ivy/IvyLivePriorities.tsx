@@ -88,11 +88,10 @@ export function buildAskAboutFindingPrompt(item: DockAttentionItem): string {
           ? "maintenance"
           : "portfolio operations";
   const kind = item.source === "alert" ? "monitor alert" : "priority";
-  const hrefBit = item.href ? ` Record: ${item.href}.` : "";
   return (
     `For this organisation's ${domain}: explain the ${item.severity} ${kind} ` +
     `"${item.title}" and what I should do next. ` +
-    `Include current status and recommended actions.${hrefBit}`
+    `Include current status and recommended actions.`
   );
 }
 

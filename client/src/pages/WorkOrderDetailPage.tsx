@@ -153,6 +153,8 @@ type ContactProfile = {
   notes?: string | null;
   profileImageUrl?: string | null;
   linkedUserId?: string | null;
+  skills?: string[] | null;
+  competencies?: string[] | null;
 };
 
 const contactTypeLabels: Record<string, string> = {
@@ -242,6 +244,7 @@ function contactToMember(contact: ContactProfile): AssignedMember {
     jobTitle: contact.jobTitle,
     website: contact.website,
     notes: contact.notes,
+    skills: Array.isArray(contact.skills) ? contact.skills : contact.competencies,
     source: "contact",
   };
 }
@@ -348,7 +351,7 @@ const WorkOrderDetailPage = () => {
   const assignedMember: AssignedMember | null = contactMember
     ? {
         ...contactMember,
-        skills: userProfile?.skills,
+        skills: userProfile?.skills?.length ? userProfile.skills : contactMember.skills,
         qualifications: userProfile?.qualifications,
         education: userProfile?.education,
         certificateUrls: userProfile?.certificateUrls,

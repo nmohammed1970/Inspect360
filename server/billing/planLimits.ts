@@ -15,7 +15,7 @@ export type LimitCheckResult =
   | { ok: true }
   | {
       ok: false;
-      code: "property_limit" | "user_limit" | "read_only" | "no_plan";
+      code: "property_limit" | "user_limit" | "read_only" | "no_plan" | "capacity_exceeded";
       message: string;
       max?: number;
       current?: number;
@@ -32,6 +32,8 @@ export async function getOrgBillingSubscription(organizationId: string) {
 }
 
 export async function getPlanForOrg(organizationId: string) {
+  const { ensureOperatorOnManagedUnit } = await import("./managedUnitService");
+  await ensureOperatorOnManagedUnit(organizationId);
   const sub = await getOrgBillingSubscription(organizationId);
   if (!sub) return { sub: null, plan: null };
   // Incomplete / placeholder rows are not an active plan — checkout must finish first
@@ -52,6 +54,11 @@ export async function getPlanForOrg(organizationId: string) {
 }
 
 export async function effectivePropertyLimit(organizationId: string): Promise<number | null> {
+  const { ensureOperatorOnManagedUnit, isInspectionCompanyPlan } = await import("./managedUnitService");
+  const converted = await ensureOperatorOnManagedUnit(organizationId);
+  if (converted?.pricingModel === "managed_unit" && !isInspectionCompanyPlan(converted.planCode)) {
+    return converted.subscribedCapacity ?? null;
+  }
   const { sub, plan } = await getPlanForOrg(organizationId);
   if (!plan) return null;
   if (plan.maxProperties == null) return null;
@@ -63,6 +70,11 @@ export async function effectivePropertyLimit(organizationId: string): Promise<nu
 }
 
 export async function effectiveUserLimit(organizationId: string): Promise<number | null> {
+  const { ensureOperatorOnManagedUnit, isInspectionCompanyPlan } = await import("./managedUnitService");
+  const converted = await ensureOperatorOnManagedUnit(organizationId);
+  if (converted?.pricingModel === "managed_unit" && !isInspectionCompanyPlan(converted.planCode)) {
+    return null;
+  }
   const { sub, plan } = await getPlanForOrg(organizationId);
   if (!plan) return null;
   if (plan.maxUsers == null) return null;
@@ -70,14 +82,29 @@ export async function effectiveUserLimit(organizationId: string): Promise<number
 }
 
 export async function assertCanAddProperty(organizationId: string): Promise<LimitCheckResult> {
+  const { ensureOperatorOnManagedUnit } = await import("./managedUnitService");
+  await ensureOperatorOnManagedUnit(organizationId);
   const sub = await getOrgBillingSubscription(organizationId);
-  if (sub?.status === "read_only" || sub?.status === "canceled") {
+  if (sub?.status === "read_only" || sub?.status === "canceled" || sub?.status === "grace_expired") {
     return {
       ok: false,
       code: "read_only",
       message: "Billing is read-only. Update payment or reactivate to add properties.",
       action: "portal",
     };
+  }
+  if (sub?.pricingModel === "managed_unit") {
+    const { assertCanAddManagedCapacity } = await import("./managedUnitService");
+    const capacity = await assertCanAddManagedCapacity(organizationId);
+    if (!capacity.ok) {
+      return {
+        ok: false,
+        code: capacity.code === "read_only" ? "read_only" : "capacity_exceeded",
+        message: capacity.message || "Managed-unit capacity reached.",
+        action: "upgrade",
+      };
+    }
+    return { ok: true };
   }
   const max = await effectivePropertyLimit(organizationId);
   if (max == null) return { ok: true };
@@ -135,6 +162,9 @@ export async function isModuleAvailableOnPlan(
   moduleKey: string,
 ): Promise<{ available: boolean; viaAddon?: boolean; planName?: string }> {
   const { plan, sub } = await getPlanForOrg(organizationId);
+  if (sub?.pricingModel === "managed_unit" && !(sub.planCode || "").startsWith("ai_")) {
+    return { available: true, planName: "Inspect360 + IVY" };
+  }
   if (!plan) return { available: true }; // legacy admin-managed
   const modules = (plan.modulesJson || {}) as Record<string, boolean | "addon">;
   const flag = modules[moduleKey];
@@ -350,7 +380,17 @@ export async function changePlan(input: {
   mode: "upgrade_pending_payment" | "upgrade_confirmed" | "downgrade_scheduled";
   subscription: any;
 }> {
+  if (input.planCode.startsWith("pm_")) {
+    const err: any = new Error("Operator billing uses managed units. Change capacity instead of a plan.");
+    err.status = 400;
+    throw err;
+  }
   const { sub, plan: currentPlan } = await getPlanForOrg(input.organizationId);
+  if (sub?.pricingModel === "managed_unit") {
+    const err: any = new Error("Operator billing uses managed units. Change capacity instead of a plan.");
+    err.status = 400;
+    throw err;
+  }
   if (!sub?.stripeSubscriptionId) {
     const err: any = new Error("No active Stripe subscription");
     err.status = 400;
@@ -551,6 +591,11 @@ export async function addPropertyPacks(input: {
   }
   const ceiling = Number(await catalog.getConfigValue("property_pack_ceiling", "15"));
   const { sub, plan } = await getPlanForOrg(input.organizationId);
+  if (sub?.pricingModel === "managed_unit") {
+    const err: any = new Error("Operator billing uses managed-unit capacity instead of property packs");
+    err.status = 400;
+    throw err;
+  }
   if (!sub || !plan?.allowsPropertyPacks) {
     const err: any = new Error("Property packs not available on this plan");
     err.status = 400;
@@ -647,6 +692,11 @@ export async function setExtraUsers(input: {
 }) {
   const n = Math.max(0, Math.floor(input.extraUsers));
   const { sub, plan } = await getPlanForOrg(input.organizationId);
+  if (sub?.pricingModel === "managed_unit") {
+    const err: any = new Error("Operator billing includes users with the managed-unit subscription");
+    err.status = 400;
+    throw err;
+  }
   if (!sub || !plan?.allowsExtraUsers) {
     const err: any = new Error("Extra users not available on this plan");
     err.status = 400;
@@ -699,6 +749,11 @@ export async function setHmoAddon(input: {
   enabled: boolean;
 }) {
   const { sub, plan } = await getPlanForOrg(input.organizationId);
+  if (sub?.pricingModel === "managed_unit") {
+    const err: any = new Error("HMO Compliance is included with the managed-unit subscription");
+    err.status = 400;
+    throw err;
+  }
   if (!sub) {
     const err: any = new Error("No billing subscription");
     err.status = 400;
@@ -792,6 +847,20 @@ export async function applyPlanModulesToOrg(
   opts?: { forceHmo?: boolean },
 ) {
   const { plan, sub } = await getPlanForOrg(organizationId);
+  if (sub?.pricingModel === "managed_unit" && !(sub.planCode || "").startsWith("ai_")) {
+    if (isBillingPaidAccessBlocked(sub.status)) {
+      await stripPlanCompanyModules(organizationId);
+      return;
+    }
+    await storage.updateOrganization(organizationId, {
+      tenanciesEnabled: true,
+      rentalsEnabled: true,
+      complianceEnabled: true,
+      maintenanceEnabled: true,
+      hmoComplianceEnabled: true,
+    } as any);
+    return;
+  }
   if (!plan) return;
 
   // Canceled / read_only / unpaid: strip plan modules — do not leave paid features on.
@@ -851,7 +920,7 @@ export async function cancelAtPeriodEnd(organizationId: string, userId: string) 
 
 export async function isOrgReadOnly(organizationId: string): Promise<boolean> {
   const sub = await getOrgBillingSubscription(organizationId);
-  return sub?.status === "read_only";
+  return sub?.status === "read_only" || sub?.status === "grace_expired";
 }
 
 export async function getOrgBillingStatus(

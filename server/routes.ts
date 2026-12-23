@@ -1773,6 +1773,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
       });
 
       try {
+        const { provisionNewOperatorCapacity } = await import("./billing/managedUnitService");
+        await provisionNewOperatorCapacity(organization.id);
+      } catch (capacityError) {
+        console.error("Warning: Failed to set default managed-unit capacity:", capacityError);
+      }
+
+      try {
         await recordEntitlementEvent({
           organizationId: organization.id,
           eventType: "trial_created",
@@ -5217,13 +5224,49 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "No valid fields to update" });
       }
 
-      const updatedUser = await storage.updateUser(userId, validation.data);
+      if (
+        userId === req.user.id &&
+        validation.data.role &&
+        validation.data.role !== targetUser.role
+      ) {
+        return res.status(400).json({ message: "Cannot change your own role" });
+      }
+
+      const { password, email, username, ...rest } = validation.data;
+      const updatePayload: Record<string, unknown> = { ...rest };
+
+      if (email !== undefined) {
+        const normalizedEmail = email.trim().toLowerCase();
+        const existingEmail = await storage.getUserByEmail(normalizedEmail);
+        if (existingEmail && existingEmail.id !== userId) {
+          return res.status(400).json({ message: "Email is already in use by another user" });
+        }
+        updatePayload.email = normalizedEmail;
+      }
+
+      if (username !== undefined) {
+        const nextUsername = username.trim();
+        const existingUsername = await storage.getUserByUsername(nextUsername);
+        if (existingUsername && existingUsername.id !== userId) {
+          return res.status(400).json({ message: "Username is already in use by another user" });
+        }
+        updatePayload.username = nextUsername;
+      }
+
+      if (password) {
+        updatePayload.password = await hashPassword(password);
+      }
+
+      const updatedUser = await storage.updateUser(userId, updatePayload as any);
 
       // Don't return password
-      const { password, ...userWithoutPassword } = updatedUser;
+      const { password: _password, ...userWithoutPassword } = updatedUser;
       res.json(userWithoutPassword);
-    } catch (error) {
+    } catch (error: any) {
       console.error("Error updating team member:", error);
+      if (error.message?.includes("duplicate") || error.message?.includes("unique")) {
+        return res.status(400).json({ message: "Email or username already exists" });
+      }
       res.status(500).json({ message: "Failed to update team member" });
     }
   });
@@ -5312,8 +5355,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ error: "Invalid request data", details: validation.error });
       }
 
+      const skills = Array.isArray(validation.data.skills)
+        ? validation.data.skills.map((skill) => String(skill || "").trim()).filter(Boolean)
+        : validation.data.skills;
+
       const contact = await storage.createContact({
         ...validation.data,
+        skills,
         organizationId: user.organizationId
       });
 
@@ -5415,7 +5463,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         });
       }
 
-      const updatedContact = await storage.updateContact(req.params.id, validation.data);
+      const skills = Array.isArray(validation.data.skills)
+        ? validation.data.skills.map((skill) => String(skill || "").trim()).filter(Boolean)
+        : validation.data.skills;
+      const updatedContact = await storage.updateContact(req.params.id, {
+        ...validation.data,
+        skills,
+      });
       res.json(updatedContact);
     } catch (error) {
       console.error("Error updating contact:", error);
@@ -9206,14 +9260,27 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Get image count
           const imageCount = await storage.getInspectionImageCount(id);
 
-          // Calculate credits needed (1 base + 1 per 250 images)
+          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
+          const managedCharge = await tryManagedUnitInspectionCharge({
+            organizationId: ownerOrgId,
+            inspectionId: id,
+            aiAnalysisStatus: inspection.aiAnalysisStatus,
+          });
           const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = subscriptionService.calculateInspectionCredits(imageCount);
+          const creditsNeeded = managedCharge.handled
+            ? managedCharge.credits
+            : subscriptionService.calculateInspectionCredits(imageCount);
+          if (managedCharge.handled && !managedCharge.ok) {
+            return res.status(402).json({
+              message: managedCharge.message || "No AI inspection credits available",
+              error: "insufficient_credits",
+            });
+          }
           console.log(`[Complete Inspection] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
 
           // Check if organization has sufficient credits BEFORE attempting to consume
           const finalBalance = creditBalance;
-          if (finalBalance.total < creditsNeeded) {
+          if (!managedCharge.handled && finalBalance.total < creditsNeeded) {
             console.log(`[Complete Inspection] BLOCKED: Insufficient credits (${finalBalance.total} < ${creditsNeeded})`);
             console.log(`[Complete Inspection] Available batches: ${allBatches.length}, Total remaining: ${allBatches.reduce((sum, b) => sum + b.remainingQuantity, 0)}`);
             return res.status(402).json({
@@ -9223,7 +9290,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           // Consume credits
-          await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
+          if (!managedCharge.handled && creditsNeeded > 0) {
+            await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
+          }
 
           // Update inspection with credit info
           updates.creditsConsumed = creditsNeeded;
@@ -9458,13 +9527,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Get image count
           const imageCount = await storage.getInspectionImageCount(id);
 
-          // Calculate credits needed (1 base + 1 per 250 images)
+          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
+          const managedCharge = await tryManagedUnitInspectionCharge({
+            organizationId: ownerOrgId,
+            inspectionId: id,
+            aiAnalysisStatus: inspection.aiAnalysisStatus,
+          });
           const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = subscriptionService.calculateInspectionCredits(imageCount);
+          const creditsNeeded = managedCharge.handled
+            ? managedCharge.credits
+            : subscriptionService.calculateInspectionCredits(imageCount);
+          if (managedCharge.handled && !managedCharge.ok) {
+            return res.status(402).json({
+              message: managedCharge.message || "No AI inspection credits available",
+              error: "insufficient_credits",
+            });
+          }
           console.log(`[PUT Complete] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
 
           // Check if organization has sufficient credits BEFORE attempting to consume
-          if (creditBalance.total < creditsNeeded) {
+          if (!managedCharge.handled && creditBalance.total < creditsNeeded) {
             console.log(`[PUT Complete] BLOCKED: Insufficient credits (${creditBalance.total} < ${creditsNeeded})`);
             return res.status(402).json({
               message: `No credits available for inspection. You need ${creditsNeeded} credits but only have ${creditBalance.total} available. Please subscribe to a plan to get inspection credits.`,
@@ -9473,7 +9555,9 @@ export async function registerRoutes(app: Express): Promise<Server> {
           }
 
           // Consume credits
-          await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
+          if (!managedCharge.handled && creditsNeeded > 0) {
+            await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
+          }
 
           // Update inspection with credit info
           updates.creditsConsumed = creditsNeeded;
@@ -9633,13 +9717,26 @@ export async function registerRoutes(app: Express): Promise<Server> {
           // Get image count
           const imageCount = await storage.getInspectionImageCount(id);
 
-          // Calculate credits needed (1 base + 1 per 250 images)
+          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
+          const managedCharge = await tryManagedUnitInspectionCharge({
+            organizationId: ownerOrgId,
+            inspectionId: id,
+            aiAnalysisStatus: inspection.aiAnalysisStatus,
+          });
           const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = subscriptionService.calculateInspectionCredits(imageCount);
+          const creditsNeeded = managedCharge.handled
+            ? managedCharge.credits
+            : subscriptionService.calculateInspectionCredits(imageCount);
+          if (managedCharge.handled && !managedCharge.ok) {
+            return res.status(402).json({
+              message: managedCharge.message || "No AI inspection credits available",
+              error: "insufficient_credits",
+            });
+          }
           console.log(`[Update Status] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
 
           // Check if organization has sufficient credits BEFORE attempting to consume
-          if (creditBalance.total < creditsNeeded) {
+          if (!managedCharge.handled && creditBalance.total < creditsNeeded) {
             console.log(`[Update Status] BLOCKED: Insufficient credits (${creditBalance.total} < ${creditsNeeded})`);
             return res.status(402).json({
               message: `No credits available for inspection. You need ${creditsNeeded} credits but only have ${creditBalance.total} available. Please subscribe to a plan to get inspection credits.`,

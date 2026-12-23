@@ -436,6 +436,8 @@ export const contacts = pgTable("contacts", {
   vettingStatus: varchar("vetting_status").notNull().default("unverified"),
   insuranceExpiryDate: timestamp("insurance_expiry_date"),
   competencies: text("competencies").array().default(sql`'{}'::text[]`),
+  /** Trade skills used when IVY auto-assigns a maintenance contractor to a work order. */
+  skills: text("skills").array(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -470,6 +472,7 @@ export const blocks = pgTable("blocks", {
   reference: varchar("reference"),
   managementStart: timestamp("management_start"),
   managementEnd: timestamp("management_end"),
+  billingOffboardedAt: timestamp("billing_offboarded_at"),
   dutyholderNotes: text("dutyholder_notes"),
   emergencyContacts: jsonb("emergency_contacts").$type<
     Array<{ name?: string; role?: string; phone?: string; email?: string }>
@@ -3138,6 +3141,8 @@ export const updateTeamMemberSchema = z.object({
   firstName: z.string().min(1).max(255).optional(),
   lastName: z.string().min(1).max(255).optional(),
   email: z.string().email().optional(),
+  username: z.string().min(3, "Username must be at least 3 characters").max(100).optional(),
+  password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`).optional(),
   phone: z.string().max(50).optional(),
   address: z.object({
     street: z.string().optional(),
@@ -3271,6 +3276,7 @@ export const updateContactSchema = z.object({
   vettingStatus: z.enum(["unverified", "pending", "approved", "rejected", "expired"]).optional(),
   insuranceExpiryDate: z.coerce.date().nullable().optional(),
   competencies: z.array(z.string()).optional(),
+  skills: z.array(z.string()).optional(),
 });
 
 // Tag update schema

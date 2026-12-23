@@ -415,19 +415,40 @@ export const actionDefinitions: ActionDefinition[] = [
       };
       const mr = await requireMaintenanceInOrg(p.maintenanceId, ctx.organizationId);
       if (p.assignedToId) await requireUserInOrg(p.assignedToId, ctx.organizationId);
-      if (!p.teamId) {
+      let teamId = p.teamId || null;
+      if (!teamId && mr.category) {
+        const mapped = await storage.getTeamByCategory(ctx.organizationId, mr.category);
+        teamId = mapped?.id || null;
+      }
+      if (!teamId) {
         throw new ActionDeniedError("A maintenance team is required to create a work order", 400);
+      }
+      const team = await storage.getTeam(teamId);
+      if (!team || team.organizationId !== ctx.organizationId) {
+        throw new ActionDeniedError("Team not found or access denied", 403);
       }
       const wo = await storage.createWorkOrder({
         organizationId: ctx.organizationId,
         maintenanceRequestId: mr.id,
         assignedToId: p.assignedToId || null,
         contractorId: p.contractorId || null,
-        teamId: p.teamId,
+        teamId,
         status: p.assignedToId ? "assigned" : "pending_acceptance",
         createdBy: ctx.userId,
         authorisationStatus: "quote_required",
       } as any);
+      if (!p.assignedToId) {
+        try {
+          const { offerWorkOrderToNextMember } = await import("../../maintenance/assignmentOfferService");
+          await offerWorkOrderToNextMember({
+            organizationId: ctx.organizationId,
+            workOrderId: wo.id,
+            category: mr.category,
+          });
+        } catch (offerError) {
+          console.error("[ivy] work order offer failed:", offerError);
+        }
+      }
       return {
         ok: true,
         message: "Work order created",

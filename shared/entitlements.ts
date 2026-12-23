@@ -4,7 +4,7 @@
  * Callers must pass a UTC instant (billingNowUtc).
  */
 
-export const DEFAULT_TRIAL_DAYS = 7;
+export const DEFAULT_TRIAL_DAYS = 14;
 export const EXPIRY_WARNING_DAYS = 5;
 export const MAX_TRIAL_EXTENSION_DAYS = 365;
 export const MS_PER_DAY = 24 * 60 * 60 * 1000;

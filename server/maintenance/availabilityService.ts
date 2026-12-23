@@ -194,6 +194,9 @@ export async function memberSkills(member: { userId?: string | null; contactId?:
   }
   if (member.contactId) {
     const contact = await storage.getContact(member.contactId);
+    if (Array.isArray(contact?.skills)) {
+      return contact!.skills!.map((value) => String(value || "").trim()).filter(Boolean);
+    }
     return Array.isArray(contact?.competencies) ? contact!.competencies! : [];
   }
   return [];

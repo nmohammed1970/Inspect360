@@ -40,6 +40,7 @@ export async function processBillingV2WebhookEvent(event: {
         stripeEventId: event.id,
         eventType: event.type,
         payloadJson: event as any,
+        attemptCount: 1,
       });
     } catch {
       // Unique race — another worker inserted; re-check
@@ -107,7 +108,11 @@ export async function processBillingV2WebhookEvent(event: {
   } catch (err: any) {
     await db
       .update(billingWebhookEvents)
-      .set({ error: err?.message || String(err) })
+      .set({
+        error: err?.message || String(err),
+        lastError: err?.message || String(err),
+        attemptCount: (existing?.attemptCount || 1) + 1,
+      })
       .where(eq(billingWebhookEvents.stripeEventId, event.id));
     throw err;
   }
@@ -168,6 +173,7 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
     .set({
       status: "active",
       firstPaymentFailureAt: null,
+      graceUntil: null,
       periodStart,
       periodEnd: periodEnd || sub.periodEnd,
       updatedAt: new Date(),
@@ -206,7 +212,42 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
       reason === "subscription_update" ||
       !reason);
 
-  if (shouldGrantPlanCredits) {
+  if (sub.pricingModel === "managed_unit" && amountPaid > 0) {
+    try {
+      const { grantManagedUnitCreditsAfterPaidInvoice, applyPaidCapacity } = await import(
+        "./managedUnitService"
+      );
+      if (sub.pendingCapacity && sub.pendingCapacity > (sub.subscribedCapacity || 0)) {
+        let extra = 0;
+        try {
+          const { previewCapacityChange } = await import("./managedUnitService");
+          const preview = await previewCapacityChange({
+            organizationId: sub.organizationId,
+            nextCapacity: sub.pendingCapacity,
+          });
+          extra = preview.additionalCredits || 0;
+        } catch {
+          extra = 0;
+        }
+        await applyPaidCapacity(
+          sub.organizationId,
+          sub.pendingCapacity,
+          extra,
+          `invoice-${invoice.id}`,
+        );
+      }
+      await grantManagedUnitCreditsAfterPaidInvoice({
+        organizationId: sub.organizationId,
+        cycle: sub.cycle === "yearly" ? "yearly" : "monthly",
+        capacity: sub.pendingCapacity || sub.subscribedCapacity || 1,
+        invoiceId: String(invoice.id),
+        periodStart,
+        periodEnd,
+      });
+    } catch (e) {
+      console.error("[billing] managed-unit credit grant failed:", e);
+    }
+  } else if (shouldGrantPlanCredits) {
     const stripeSubId =
       typeof invoice.subscription === "string"
         ? invoice.subscription
@@ -304,11 +345,14 @@ async function handlePaymentFailed(invoice: any): Promise<boolean> {
   }
 
   const firstFail = sub.firstPaymentFailureAt || new Date();
+  const graceDays = Number(await catalog.getConfigValue("payment_failure_readonly_days", "7"));
+  const graceUntil = new Date(firstFail.getTime() + Math.max(1, graceDays) * 24 * 60 * 60 * 1000);
   await db
     .update(billingSubscriptions)
     .set({
-      status: "past_due",
+      status: "grace",
       firstPaymentFailureAt: firstFail,
+      graceUntil,
       updatedAt: new Date(),
     })
     .where(eq(billingSubscriptions.organizationId, sub.organizationId));
@@ -518,12 +562,15 @@ export async function applyPaymentFailureReadOnly(): Promise<number> {
   const rows = await db.select().from(billingSubscriptions);
   let n = 0;
   for (const row of rows) {
-    if (row.status !== "past_due") continue;
-    if (!row.firstPaymentFailureAt) continue;
-    if (new Date(row.firstPaymentFailureAt).getTime() > cutoff.getTime()) continue;
+    if (row.status !== "past_due" && row.status !== "grace") continue;
+    if (!row.firstPaymentFailureAt && !row.graceUntil) continue;
+    const graceExpired = row.graceUntil
+      ? new Date(row.graceUntil).getTime() <= Date.now()
+      : new Date(row.firstPaymentFailureAt as Date).getTime() <= cutoff.getTime();
+    if (!graceExpired) continue;
     await db
       .update(billingSubscriptions)
-      .set({ status: "read_only", updatedAt: new Date() })
+      .set({ status: "grace_expired", updatedAt: new Date() })
       .where(eq(billingSubscriptions.organizationId, row.organizationId));
     try {
       const { stripPlanCompanyModules } = await import("./planLimits");

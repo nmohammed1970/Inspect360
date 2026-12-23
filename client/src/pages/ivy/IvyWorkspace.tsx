@@ -327,7 +327,11 @@ export default function IvyWorkspace() {
                                   : "bg-background border border-border/70",
                               )}
                             >
-                              {m.role === "assistant" ? <ChatMarkdown content={m.content} /> : m.content}
+                              {m.role === "assistant" ? (
+                                <ChatMarkdown content={m.content} />
+                              ) : (
+                                String(m.content || "").replace(/\s*Record:\s*\/\S+\.?$/i, "").trim() || m.content
+                              )}
                             </div>
                             {m.role === "assistant" && (m.snapshotAt || m.gaps?.length) ? (
                               <div className="mt-1 text-left text-[11px] text-muted-foreground space-y-0.5">

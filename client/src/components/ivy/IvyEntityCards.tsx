@@ -8,7 +8,16 @@ export type IvyEvidenceSource = {
   label: string;
   href?: string;
   updatedAt?: string;
+  propertyId?: string;
+  blockId?: string;
+  propertyName?: string;
+  propertyHref?: string;
 };
+
+function internalPath(href?: string | null): string | null {
+  const value = String(href || "");
+  return /^\/(?!\/)/.test(value) ? value : null;
+}
 
 type Props = {
   sources: IvyEvidenceSource[];
@@ -52,12 +61,43 @@ export function IvyEntityCards({ sources, className, limit = 8, onOpenRecord }: 
       {items.map((s, i) => {
         const { badge, title } = splitLabel(s.label);
         const key = `${s.id || s.href || s.label}-${i}`;
+        const recordHref = s.href
+          ? resolveAttentionHref({
+              href: s.href,
+              recordType: s.type,
+              recordId: s.id,
+              propertyId: s.propertyId,
+            })
+          : null;
+        const propertyHref =
+          internalPath(s.propertyHref) ||
+          (s.propertyId ? `/properties/${encodeURIComponent(s.propertyId)}` : null) ||
+          (s.blockId ? `/blocks/${encodeURIComponent(s.blockId)}` : null);
+        const propertyName = s.propertyName || null;
+        const titleNode =
+          propertyHref && propertyName && title.includes(propertyName) ? (
+            <>
+              {title.slice(0, title.indexOf(propertyName))}
+              <Link
+                href={propertyHref}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onOpenRecord?.();
+                }}
+                className="text-primary underline underline-offset-2"
+              >
+                {propertyName}
+              </Link>
+              {title.slice(title.indexOf(propertyName) + propertyName.length)}
+            </>
+          ) : (
+            title
+          );
         const card = (
           <div
             className={cn(
               "rounded-2xl border border-border/70 bg-background px-3.5 py-3 shadow-sm",
               "transition-colors hover:border-primary/35 hover:bg-primary/[0.03]",
-              s.href && "cursor-pointer",
             )}
           >
             <div className="flex items-start justify-between gap-3">
@@ -79,38 +119,35 @@ export function IvyEntityCards({ sources, className, limit = 8, onOpenRecord }: 
                     </span>
                   ) : null}
                 </div>
-                <p className="text-sm font-semibold leading-snug text-foreground">{title}</p>
+                <p className="text-sm font-semibold leading-snug text-foreground">{titleNode}</p>
+                {propertyHref && propertyName && !title.includes(propertyName) ? (
+                  <Link
+                    href={propertyHref}
+                    onClick={() => onOpenRecord?.()}
+                    className="inline-block text-xs font-medium text-primary underline underline-offset-2"
+                  >
+                    {propertyName}
+                  </Link>
+                ) : null}
                 {s.updatedAt ? (
                   <p className="text-[11px] text-muted-foreground">
                     Updated {new Date(s.updatedAt).toLocaleString("en-GB")}
                   </p>
                 ) : null}
               </div>
-              {s.href ? (
-                <span className="shrink-0 text-xs font-semibold text-primary pt-0.5">Open →</span>
+              {recordHref ? (
+                <Link
+                  href={recordHref}
+                  onClick={() => onOpenRecord?.()}
+                  className="shrink-0 text-xs font-semibold text-primary pt-0.5"
+                >
+                  Open →
+                </Link>
               ) : null}
             </div>
           </div>
         );
 
-        if (s.href) {
-          const href = resolveAttentionHref({
-            href: s.href,
-            recordType: s.type,
-            recordId: s.id,
-          });
-          return (
-            <li key={key}>
-              <Link
-                href={href}
-                onClick={() => onOpenRecord?.()}
-                className="block rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary/40"
-              >
-                {card}
-              </Link>
-            </li>
-          );
-        }
         return <li key={key}>{card}</li>;
       })}
     </ul>
