@@ -81,6 +81,47 @@ export function registerManagedUnitRoutes(app: Express) {
   );
 
   app.post(
+    "/api/billing/managed-unit/cycle/schedule",
+    isAuthenticated,
+    requireRole("owner"),
+    blockIfBillingReadOnly,
+    async (req: any, res) => {
+      try {
+        const { scheduleManagedUnitCycleChange } = await import("./managedUnitCycleChange");
+        res.json(
+          await scheduleManagedUnitCycleChange({
+            organizationId: orgId(req),
+            cycle: req.body?.cycle,
+            actorId: req.user.id,
+          }),
+        );
+      } catch (error: any) {
+        res.status(error.status || 400).json({ message: error.message || "Could not schedule billing-cycle change" });
+      }
+    },
+  );
+
+  app.post(
+    "/api/billing/managed-unit/cycle/cancel",
+    isAuthenticated,
+    requireRole("owner"),
+    blockIfBillingReadOnly,
+    async (req: any, res) => {
+      try {
+        const { cancelManagedUnitCycleChange } = await import("./managedUnitCycleChange");
+        res.json(
+          await cancelManagedUnitCycleChange({
+            organizationId: orgId(req),
+            actorId: req.user.id,
+          }),
+        );
+      } catch (error: any) {
+        res.status(error.status || 400).json({ message: error.message || "Could not cancel billing-cycle change" });
+      }
+    },
+  );
+
+  app.post(
     "/api/billing/managed-unit/capacity/preview",
     isAuthenticated,
     requireRole("owner"),

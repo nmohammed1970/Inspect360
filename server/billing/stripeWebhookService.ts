@@ -212,6 +212,24 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
       reason === "subscription_update" ||
       !reason);
 
+  if (sub.pricingModel === "managed_unit") {
+    try {
+      const { applyScheduledManagedUnitCycleAfterPaidInvoice } = await import("./managedUnitCycleChange");
+      const cycleResult = await applyScheduledManagedUnitCycleAfterPaidInvoice({
+        organizationId: sub.organizationId,
+        invoiceId: String(invoice.id),
+        billingReason: reason,
+        amountPaid,
+      });
+      if (cycleResult.applied || cycleResult.alreadyApplied) {
+        const refreshed = await findSubByStripe(invoice);
+        if (refreshed) Object.assign(sub, refreshed);
+      }
+    } catch (e) {
+      console.error("[billing] scheduled cycle change apply failed:", e);
+    }
+  }
+
   if (sub.pricingModel === "managed_unit" && amountPaid > 0) {
     try {
       const { grantManagedUnitCreditsAfterPaidInvoice, applyPaidCapacity } = await import(

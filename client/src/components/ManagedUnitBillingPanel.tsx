@@ -36,6 +36,14 @@ type Overview = {
   annualEntitlement: number;
   creditsAvailable: number;
   pendingCapacity: number | null;
+  scheduledCycleChange: {
+    cycle: "monthly" | "yearly";
+    frequency: string;
+    amountMinor: number;
+    effectiveAt: string | null;
+    currentCycle: "monthly" | "yearly";
+    currentFrequency: string;
+  } | null;
   ivyIncluded: boolean;
   units: Array<{
     sourceType: string;
@@ -181,6 +189,40 @@ export function ManagedUnitBillingPanel() {
     onError: (e: any) => toast({ title: "Confirm failed", description: e.message, variant: "destructive" }),
   });
 
+  const scheduleCycleMut = useMutation({
+    mutationFn: async (nextCycle: "monthly" | "yearly") =>
+      (
+        await apiRequest("POST", "/api/billing/managed-unit/cycle/schedule", {
+          cycle: nextCycle,
+        })
+      ).json(),
+    onSuccess: (data) => {
+      toast({
+        title: data?.canceled ? "Scheduled cycle change canceled" : "Billing-cycle change scheduled",
+        description: data?.canceled
+          ? "The current billing cycle stays in place."
+          : `${data.frequency} billing starts on the next renewal. The current paid period is unchanged.`,
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/billing/managed-unit/overview"] });
+    },
+    onError: (e: any) =>
+      toast({ title: "Could not update billing cycle", description: e.message, variant: "destructive" }),
+  });
+
+  const cancelCycleMut = useMutation({
+    mutationFn: async () =>
+      (await apiRequest("POST", "/api/billing/managed-unit/cycle/cancel", {})).json(),
+    onSuccess: () => {
+      toast({
+        title: "Scheduled cycle change canceled",
+        description: "The current billing cycle stays in place.",
+      });
+      queryClient.invalidateQueries({ queryKey: ["/api/billing/managed-unit/overview"] });
+    },
+    onError: (e: any) =>
+      toast({ title: "Could not cancel cycle change", description: e.message, variant: "destructive" }),
+  });
+
   const topupMut = useMutation({
     mutationFn: async () =>
       (
@@ -267,7 +309,13 @@ export function ManagedUnitBillingPanel() {
             <MetricTile
               label="Next invoice"
               value={overview.amountMinor != null ? formatGbp(overview.amountMinor) : "—"}
-              hint={overview.cycle}
+              hint={
+                overview.scheduledCycleChange
+                  ? `Current: ${overview.cycle === "yearly" ? "Annual" : "Monthly"}`
+                  : overview.cycle === "yearly"
+                    ? "Annual"
+                    : "Monthly"
+              }
             />
             <MetricTile
               label="Credits available"
@@ -302,6 +350,14 @@ export function ManagedUnitBillingPanel() {
                 IVY {overview.ivyIncluded ? "included" : "not included"}
               </span>
               {overview.pendingCapacity ? <span>Pending capacity: {overview.pendingCapacity}</span> : null}
+              {overview.scheduledCycleChange ? (
+                <span>
+                  Scheduled: {overview.scheduledCycleChange.frequency} from{" "}
+                  {overview.scheduledCycleChange.effectiveAt
+                    ? new Date(overview.scheduledCycleChange.effectiveAt).toLocaleDateString("en-GB")
+                    : "next renewal"}
+                </span>
+              ) : null}
             </div>
           </div>
         </div>
@@ -334,22 +390,75 @@ export function ManagedUnitBillingPanel() {
               </div>
               <div className="flex flex-wrap gap-2">
                 <Button
-                  variant={cycle === "monthly" ? "default" : "outline"}
-                  onClick={() => setCycle("monthly")}
-                  disabled={paidStatus}
+                  variant={
+                    (paidStatus ? overview.cycle : cycle) === "monthly" ? "default" : "outline"
+                  }
+                  onClick={() => {
+                    if (!paidStatus) {
+                      setCycle("monthly");
+                      return;
+                    }
+                    scheduleCycleMut.mutate("monthly");
+                  }}
+                  disabled={scheduleCycleMut.isPending || cancelCycleMut.isPending}
                 >
                   Monthly
+                  {overview.scheduledCycleChange?.cycle === "monthly" ? " · scheduled" : ""}
                 </Button>
                 {overview.rates.annualEnabled ? (
                   <Button
-                    variant={cycle === "yearly" ? "default" : "outline"}
-                    onClick={() => setCycle("yearly")}
-                    disabled={paidStatus}
+                    variant={
+                      (paidStatus ? overview.cycle : cycle) === "yearly" ? "default" : "outline"
+                    }
+                    onClick={() => {
+                      if (!paidStatus) {
+                        setCycle("yearly");
+                        return;
+                      }
+                      scheduleCycleMut.mutate("yearly");
+                    }}
+                    disabled={scheduleCycleMut.isPending || cancelCycleMut.isPending}
                   >
                     Annual
+                    {overview.scheduledCycleChange?.cycle === "yearly" ? " · scheduled" : ""}
                   </Button>
                 ) : null}
               </div>
+              {paidStatus ? (
+                <p className="text-sm text-muted-foreground">
+                  Current cycle: {overview.cycle === "yearly" ? "Annual" : "Monthly"}. A switch
+                  applies at the next renewal. The current paid period is not charged, refunded, or
+                  prorated.
+                </p>
+              ) : null}
+              {overview.scheduledCycleChange ? (
+                <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-3 text-sm space-y-2">
+                  <p className="font-medium">Scheduled billing-cycle change</p>
+                  <p>
+                    Current: {overview.scheduledCycleChange.currentFrequency}. Scheduled:{" "}
+                    {overview.scheduledCycleChange.frequency}.
+                  </p>
+                  <p>
+                    New price: {formatGbp(overview.scheduledCycleChange.amountMinor)} ex VAT, billed{" "}
+                    {overview.scheduledCycleChange.cycle === "yearly" ? "annually" : "monthly"}.
+                  </p>
+                  <p>
+                    Effective renewal date:{" "}
+                    {overview.scheduledCycleChange.effectiveAt
+                      ? new Date(overview.scheduledCycleChange.effectiveAt).toLocaleDateString("en-GB")
+                      : "next renewal"}
+                    .
+                  </p>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => cancelCycleMut.mutate()}
+                    disabled={cancelCycleMut.isPending || scheduleCycleMut.isPending}
+                  >
+                    Cancel scheduled change
+                  </Button>
+                </div>
+              ) : null}
               <div className="max-w-xs">
                 <Label htmlFor="mu-units">Managed units</Label>
                 <Input

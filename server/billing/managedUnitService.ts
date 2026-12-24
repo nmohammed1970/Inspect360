@@ -386,6 +386,7 @@ export async function getManagedUnitOverview(organizationId: string) {
     annualEntitlement: capacity ? annualInspectionEntitlement(capacity, rates) : 0,
     creditsAvailable: balances.total,
     pendingCapacity: sub?.pendingCapacity ?? null,
+    scheduledCycleChange: await (await import("./managedUnitCycleChange")).getScheduledCycleChange(organizationId),
     ivyIncluded: sub?.pricingModel === "managed_unit",
     units: counted.units,
     rates,
@@ -586,8 +587,13 @@ export async function previewCapacityChange(input: {
   const persist = input.persist !== false;
   const next = parseWholeUnits(input.nextCapacity);
   const current = sub.subscribedCapacity || 1;
-  const cycle =
-    input.cycle === "yearly" || input.cycle === "monthly"
+  const paidStatus = ["active", "trialing", "past_due", "grace"].includes(sub.status || "");
+  // Paid capacity quotes stay on the active cycle. A scheduled future cycle must not reprice the current period.
+  const cycle = paidStatus
+    ? sub.cycle === "yearly"
+      ? "yearly"
+      : "monthly"
+    : input.cycle === "yearly" || input.cycle === "monthly"
       ? input.cycle
       : sub.cycle === "yearly"
         ? "yearly"
@@ -784,6 +790,12 @@ export async function applyPaidCapacity(
       expiresAt: sub?.periodEnd || null,
       metadata: { grantKey: `managed-upgrade:${grantKey}`, origin: "included" },
     });
+  }
+  try {
+    const { refreshScheduledCyclePrice } = await import("./managedUnitCycleChange");
+    await refreshScheduledCyclePrice(organizationId);
+  } catch (error) {
+    console.warn("[billing] scheduled cycle price refresh failed:", error);
   }
 }
 
