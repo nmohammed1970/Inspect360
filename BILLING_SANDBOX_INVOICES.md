@@ -1,5 +1,7 @@
 # Example sandbox invoices
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 These are expected exclusive amounts for Stripe test-mode checkout. VAT is added by Stripe Tax when configured.
 
 - 1 unit monthly: £79.00

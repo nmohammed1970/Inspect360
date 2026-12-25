@@ -1,5 +1,7 @@
 # Managed-unit billing architecture
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 Operator billing can run in two models:
 
 - `legacy`: Essentials / Professional / Business catalog plans and photo-based credits

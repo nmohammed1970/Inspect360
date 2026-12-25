@@ -558,6 +558,14 @@ import {
 import { pricingService } from "./pricingService";
 import { planChangeStripeUpdateParams } from "@shared/stripeProrationPolicy";
 import {
+  assertAdminPermission,
+  assertMayManageAdmin,
+  getAdminPermissions,
+  requireAdminPermission,
+  setAdminPermissions,
+} from "./billing/adminPermissions";
+import { sendBillingError } from "./billing/billingErrors";
+import {
   computeDocumentComplianceRate,
   DEFAULT_COMPLIANCE_DOC_TYPES,
   filterApplicableComplianceTypes,
@@ -1122,6 +1130,24 @@ Be thorough but concise, specific, and objective about "${inspectionPointTitle}"
     aiAnalysisProgress: entriesWithPhotos.length,
     aiAnalysisError: null
   } as any);
+  const analysed = await storage.getInspection(inspectionId);
+  if (analysed?.status === "completed" && analysed.organizationId) {
+    try {
+      const { chargeLateAnalysis } = await import("./billing/inspectionCreditGate");
+      const credits = await chargeLateAnalysis(analysed.organizationId, inspectionId);
+      if (credits > 0) await storage.updateInspection(inspectionId, { creditsConsumed: credits } as any);
+    } catch (creditError) {
+      console.error(`[FullInspectAI] Credit charge failed for ${inspectionId}:`, creditError);
+      const { raiseBillingException } = await import("./billing/billingExceptions");
+      await raiseBillingException({
+        organizationId: analysed.organizationId,
+        type: "uncharged_ai_report",
+        dedupeKey: `uncharged_ai_report:${inspectionId}`,
+        message: "An AI report finished after completion and no credit could be taken for it.",
+        details: { inspectionId },
+      });
+    }
+  }
 
   console.log(`[FullInspectAI] Completed analysis for inspection ${inspectionId}. Processed ${processedCount} entries.`);
 }
@@ -9241,83 +9267,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (validation.data.status === "completed" &&
         inspection.status !== "completed" &&
         !inspection.creditsConsumed) {
-        // Check credits BEFORE allowing completion - this must succeed or block completion
         try {
-          // Check credits BEFORE allowing completion
-          const creditBalance = await storage.getCreditBalance(ownerOrgId);
-          console.log(`[Complete Inspection] Credit check for org ${ownerOrgId}: total=${creditBalance.total}, current=${creditBalance.current}, rolled=${creditBalance.rolled}`);
-          
-          // Debug: Get all batches to see what's available
-          const allBatches = await storage.getCreditBatchesByOrganization(ownerOrgId);
-          console.log(`[Complete Inspection] All credit batches for org ${ownerOrgId}:`, allBatches.map(b => ({
-            id: b.id,
-            source: b.grantSource,
-            remaining: b.remainingQuantity,
-            expiresAt: b.expiresAt,
-            metadata: b.metadataJson
-          })));
-          
-          // Get image count
-          const imageCount = await storage.getInspectionImageCount(id);
-
-          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
-          const managedCharge = await tryManagedUnitInspectionCharge({
-            organizationId: ownerOrgId,
-            inspectionId: id,
-            aiAnalysisStatus: inspection.aiAnalysisStatus,
-          });
-          const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = managedCharge.handled
-            ? managedCharge.credits
-            : subscriptionService.calculateInspectionCredits(imageCount);
-          if (managedCharge.handled && !managedCharge.ok) {
-            return res.status(402).json({
-              message: managedCharge.message || "No AI inspection credits available",
-              error: "insufficient_credits",
-            });
-          }
-          console.log(`[Complete Inspection] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
-
-          // Check if organization has sufficient credits BEFORE attempting to consume
-          const finalBalance = creditBalance;
-          if (!managedCharge.handled && finalBalance.total < creditsNeeded) {
-            console.log(`[Complete Inspection] BLOCKED: Insufficient credits (${finalBalance.total} < ${creditsNeeded})`);
-            console.log(`[Complete Inspection] Available batches: ${allBatches.length}, Total remaining: ${allBatches.reduce((sum, b) => sum + b.remainingQuantity, 0)}`);
-            return res.status(402).json({
-              message: `No credits available for inspection. You need ${creditsNeeded} credits but only have ${finalBalance.total} available. Please subscribe to a plan to get inspection credits.`,
-              error: "insufficient_credits"
-            });
-          }
-
-          // Consume credits
-          if (!managedCharge.handled && creditsNeeded > 0) {
-            await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
-          }
-
-          // Update inspection with credit info
-          updates.creditsConsumed = creditsNeeded;
-          updates.imagesCount = imageCount;
-
-          try {
-            const { notifyLowBalanceIfNeeded } = await import("./billing/creditRules");
-            await notifyLowBalanceIfNeeded(ownerOrgId);
-          } catch {
-            /* non-fatal */
-          }
-        } catch (creditError: any) {
-          console.error('[Complete Inspection] Failed to check/consume credits:', creditError);
-          // If insufficient credits or any credit-related error, block completion
-          if (creditError.message.includes("Insufficient credits") || creditError.message.includes("No subscription found")) {
-            return res.status(402).json({
-              message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-              error: "insufficient_credits"
-            });
-          }
-          // For other errors, also block to be safe
-          return res.status(402).json({
-            message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-            error: "insufficient_credits"
-          });
+          const { chargeInspectionCompletion } = await import("./billing/inspectionCreditGate");
+          Object.assign(updates, await chargeInspectionCompletion(ownerOrgId, inspection));
+        } catch (creditError) {
+          const { sendBillingError } = await import("./billing/billingErrors");
+          return sendBillingError(res, creditError, "Could not charge this inspection. Please try again.");
         }
       }
 
@@ -9518,69 +9473,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (req.body.status === "completed" &&
         inspection.status !== "completed" &&
         !inspection.creditsConsumed) {
-        // Check credits BEFORE allowing completion - this must succeed or block completion
         try {
-          // Check credits BEFORE allowing completion
-          const creditBalance = await storage.getCreditBalance(ownerOrgId);
-          console.log(`[PUT Complete] Credit check for org ${ownerOrgId}: total=${creditBalance.total}`);
-          
-          // Get image count
-          const imageCount = await storage.getInspectionImageCount(id);
-
-          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
-          const managedCharge = await tryManagedUnitInspectionCharge({
-            organizationId: ownerOrgId,
-            inspectionId: id,
-            aiAnalysisStatus: inspection.aiAnalysisStatus,
-          });
-          const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = managedCharge.handled
-            ? managedCharge.credits
-            : subscriptionService.calculateInspectionCredits(imageCount);
-          if (managedCharge.handled && !managedCharge.ok) {
-            return res.status(402).json({
-              message: managedCharge.message || "No AI inspection credits available",
-              error: "insufficient_credits",
-            });
-          }
-          console.log(`[PUT Complete] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
-
-          // Check if organization has sufficient credits BEFORE attempting to consume
-          if (!managedCharge.handled && creditBalance.total < creditsNeeded) {
-            console.log(`[PUT Complete] BLOCKED: Insufficient credits (${creditBalance.total} < ${creditsNeeded})`);
-            return res.status(402).json({
-              message: `No credits available for inspection. You need ${creditsNeeded} credits but only have ${creditBalance.total} available. Please subscribe to a plan to get inspection credits.`,
-              error: "insufficient_credits"
-            });
-          }
-
-          // Consume credits
-          if (!managedCharge.handled && creditsNeeded > 0) {
-            await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
-          }
-
-          // Update inspection with credit info
-          updates.creditsConsumed = creditsNeeded;
-          updates.imagesCount = imageCount;
-
-          try {
-            const { notifyLowBalanceIfNeeded } = await import("./billing/creditRules");
-            await notifyLowBalanceIfNeeded(ownerOrgId);
-          } catch {
-            /* non-fatal */
-          }
-        } catch (creditError: any) {
-          console.error('[PUT Complete] Failed to check/consume credits:', creditError);
-          if (creditError.message.includes("Insufficient credits") || creditError.message.includes("No subscription found")) {
-            return res.status(402).json({
-              message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-              error: "insufficient_credits"
-            });
-          }
-          return res.status(402).json({
-            message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-            error: "insufficient_credits"
-          });
+          const { chargeInspectionCompletion } = await import("./billing/inspectionCreditGate");
+          Object.assign(updates, await chargeInspectionCompletion(ownerOrgId, inspection));
+        } catch (creditError) {
+          const { sendBillingError } = await import("./billing/billingErrors");
+          return sendBillingError(res, creditError, "Could not charge this inspection. Please try again.");
         }
       }
 
@@ -9708,71 +9606,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (status === "completed" &&
         inspection.status !== "completed" &&
         !inspection.creditsConsumed && ownerOrgId) {
-        // Check credits BEFORE allowing completion - this must succeed or block completion
         try {
-          // Check credits BEFORE allowing completion
-          const creditBalance = await storage.getCreditBalance(ownerOrgId);
-          console.log(`[Update Status] Credit check for org ${ownerOrgId}: total=${creditBalance.total}`);
-          
-          // Get image count
-          const imageCount = await storage.getInspectionImageCount(id);
-
-          const { tryManagedUnitInspectionCharge } = await import("./billing/inspectionCreditGate");
-          const managedCharge = await tryManagedUnitInspectionCharge({
-            organizationId: ownerOrgId,
-            inspectionId: id,
-            aiAnalysisStatus: inspection.aiAnalysisStatus,
-          });
-          const subscriptionService = (await import("./subscriptionService")).subscriptionService;
-          const creditsNeeded = managedCharge.handled
-            ? managedCharge.credits
-            : subscriptionService.calculateInspectionCredits(imageCount);
-          if (managedCharge.handled && !managedCharge.ok) {
-            return res.status(402).json({
-              message: managedCharge.message || "No AI inspection credits available",
-              error: "insufficient_credits",
-            });
-          }
-          console.log(`[Update Status] Credits needed: ${creditsNeeded} (images: ${imageCount})`);
-
-          // Check if organization has sufficient credits BEFORE attempting to consume
-          if (!managedCharge.handled && creditBalance.total < creditsNeeded) {
-            console.log(`[Update Status] BLOCKED: Insufficient credits (${creditBalance.total} < ${creditsNeeded})`);
-            return res.status(402).json({
-              message: `No credits available for inspection. You need ${creditsNeeded} credits but only have ${creditBalance.total} available. Please subscribe to a plan to get inspection credits.`,
-              error: "insufficient_credits"
-            });
-          }
-
-          // Consume credits
-          await subscriptionService.consumeInspectionCredits(ownerOrgId, creditsNeeded, id);
-
-          // Update inspection with credit info
-          await storage.updateInspection(id, {
-            creditsConsumed: creditsNeeded,
-            imagesCount: imageCount
-          } as any);
-
-          try {
-            const { notifyLowBalanceIfNeeded } = await import("./billing/creditRules");
-            await notifyLowBalanceIfNeeded(ownerOrgId);
-          } catch {
-            /* non-fatal */
-          }
-        } catch (creditError: any) {
-          console.error('[Update Status] Failed to check/consume credits:', creditError);
-          // If insufficient credits or any credit-related error, block completion
-          if (creditError.message.includes("Insufficient credits") || creditError.message.includes("No subscription found")) {
-            return res.status(402).json({
-              message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-              error: "insufficient_credits"
-            });
-          }
-          // For other errors, also block to be safe
-          return res.status(402).json({
-            message: "No credits available for inspection. Please subscribe to a plan to get inspection credits.",
-            error: "insufficient_credits"
-          });
+          const { chargeInspectionCompletion } = await import("./billing/inspectionCreditGate");
+          await storage.updateInspection(id, (await chargeInspectionCompletion(ownerOrgId, inspection)) as any);
+        } catch (creditError) {
+          const { sendBillingError } = await import("./billing/billingErrors");
+          return sendBillingError(res, creditError, "Could not charge this inspection. Please try again.");
         }
       }
 
@@ -23346,8 +23185,13 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get current admin user
-  app.get("/api/admin/me", isAdminAuthenticated, (req: any, res) => {
-    res.json(req.session.adminUser);
+  app.get("/api/admin/me", isAdminAuthenticated, async (req: any, res) => {
+    try {
+      const { adminUser } = req.session;
+      res.json({ ...adminUser, ...(await getAdminPermissions(adminUser.id)) });
+    } catch (error) {
+      sendBillingError(res, error, "Failed to load your account");
+    }
   });
 
   // ==================== ADMIN INSTANCE MANAGEMENT ====================
@@ -23498,6 +23342,13 @@ ${optionalNotes || "No details provided."}`;
         }
       }
 
+      if (credits != null || smsCredits != null) {
+        await assertAdminPermission((req.session as any).adminUser.id, "pricing");
+        if (!String(creditReason || "").trim()) {
+          return res.status(400).json({ message: "Give a reason for the credit adjustment" });
+        }
+      }
+
       // If credits is being updated, grant credits via the credit batch system
       // This ensures the credits show up on the operator's billing page
       if (credits !== undefined && credits !== null) {
@@ -23514,9 +23365,7 @@ ${optionalNotes || "No details provided."}`;
         // Target balance should match credits
         const creditsToAdjust = targetCredits - currentBalanceTotal;
         const adminId = (req.session as any).adminUser?.id || "admin";
-        const notes = creditReason
-          ? String(creditReason)
-          : `Admin adjustment: Updated from ${currentBalanceTotal} to ${targetCredits} credits`;
+        const notes = String(creditReason).trim();
         
         const { billingNowUtc } = await import("@shared/billingClock");
         const { parseCreditExpiryInput } = await import("@shared/entitlements");
@@ -23584,9 +23433,7 @@ ${optionalNotes || "No details provided."}`;
         const currentSms = balances.sms;
         const smsToAdjust = targetSms - currentSms;
         const adminId = (req.session as any).adminUser?.id || "admin";
-        const notes = creditReason
-          ? String(creditReason)
-          : `Admin SMS adjustment: Updated from ${currentSms} to ${targetSms}`;
+        const notes = String(creditReason).trim();
 
         const { billingNowUtc } = await import("@shared/billingClock");
         const { parseCreditExpiryInput } = await import("@shared/entitlements");
@@ -23747,8 +23594,7 @@ ${optionalNotes || "No details provided."}`;
         smsBalance: kindBalances.sms,
       });
     } catch (error: any) {
-      console.error("Error updating instance:", error);
-      res.status(500).json({ message: error?.message || "Failed to update instance" });
+      sendBillingError(res, error, "Failed to update instance");
     }
   });
 
@@ -23948,6 +23794,7 @@ ${optionalNotes || "No details provided."}`;
   app.patch("/api/admin/team/:id", isAdminAuthenticated, async (req, res) => {
     try {
       const { email, firstName, lastName, password } = req.body;
+      await assertMayManageAdmin((req.session as any).adminUser.id, req.params.id, "edit");
       const updateData: any = { email, firstName, lastName };
 
       if (password) {
@@ -23958,8 +23805,22 @@ ${optionalNotes || "No details provided."}`;
       const { password: _, resetToken: _rt, resetTokenExpiry: _rte, ...sanitizedAdmin } = admin;
       res.json(sanitizedAdmin);
     } catch (error) {
-      console.error("Error updating admin:", error);
-      res.status(500).json({ message: "Failed to update admin" });
+      sendBillingError(res, error, "Failed to update admin");
+    }
+  });
+
+  app.put("/api/admin/team/:id/permissions", requireAdminPermission("pricing"), async (req: any, res) => {
+    try {
+      res.json(
+        await setAdminPermissions({
+          actorId: req.session.adminUser.id,
+          targetId: req.params.id,
+          canManagePricing: req.body?.canManagePricing,
+          canManageSales: req.body?.canManageSales,
+        }),
+      );
+    } catch (error) {
+      sendBillingError(res, error, "Failed to update permissions");
     }
   });
 
@@ -23971,11 +23832,11 @@ ${optionalNotes || "No details provided."}`;
         return res.status(400).json({ message: "Cannot delete your own account" });
       }
 
+      await assertMayManageAdmin(req.session.adminUser.id, req.params.id, "delete");
       await storage.deleteAdmin(req.params.id);
       res.json({ message: "Admin deleted successfully" });
     } catch (error) {
-      console.error("Error deleting admin:", error);
-      res.status(500).json({ message: "Failed to delete admin" });
+      sendBillingError(res, error, "Failed to delete admin");
     }
   });
 
@@ -23988,6 +23849,7 @@ ${optionalNotes || "No details provided."}`;
       if (!password) {
         return res.status(400).json({ message: "Password is required" });
       }
+      await assertMayManageAdmin(req.session.adminUser.id, adminId, "edit");
 
       const hashedPassword = await bcrypt.hash(password, 10);
       console.log(`[Reset Admin Password] Hash length: ${hashedPassword.length}, starts with: ${hashedPassword.substring(0, 10)}`);
@@ -24006,8 +23868,7 @@ ${optionalNotes || "No details provided."}`;
       const { password: _, resetToken: _rt, resetTokenExpiry: _rte, ...sanitizedAdmin } = updatedAdmin;
       res.json({ message: "Password reset successfully", admin: sanitizedAdmin });
     } catch (error: any) {
-      console.error("Error resetting admin password:", error);
-      res.status(500).json({ message: "Failed to reset password" });
+      sendBillingError(res, error, "Failed to reset password");
     }
   });
 
@@ -26293,22 +26154,17 @@ ${optionalNotes || "No details provided."}`;
 
       console.log(`[Stripe Webhook] Processing event: ${event.type}`);
 
+      // Self-serve billing sees every event first; older subscriptions fall through to the switch.
+      const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
+      const selfServe = await processBillingV2WebhookEvent(event);
+      if (selfServe.handled) {
+        console.log(`[Stripe Webhook] Self-serve ${event.type} handled (duplicate=${!!selfServe.duplicate})`);
+        return res.json({ received: true });
+      }
+
       switch (event.type) {
         case "checkout.session.completed": {
           const session = event.data.object;
-
-          // Nov 2026 self-serve catalog (billingV2) — idempotent handler
-          if (session?.metadata?.billingV2 === "true") {
-            try {
-              const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
-              await processBillingV2WebhookEvent(event);
-              console.log(`[Stripe Webhook] billingV2 checkout handled: ${session.id}`);
-            } catch (v2Err: any) {
-              console.error(`[Stripe Webhook] billingV2 checkout failed:`, v2Err);
-              throw v2Err;
-            }
-            break;
-          }
 
           const { organizationId, planId, includedCredits, topupOrderId, packSize } = session.metadata || {};
 
@@ -26795,14 +26651,6 @@ ${optionalNotes || "No details provided."}`;
         }
 
         case "invoice.paid": {
-          {
-            const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
-            const v2 = await processBillingV2WebhookEvent(event);
-            if (v2.handled) {
-              console.log(`[Stripe Webhook] billingV2 invoice.paid handled (duplicate=${!!v2.duplicate})`);
-              break;
-            }
-          }
           const invoice = event.data.object;
 
           if (invoice.subscription) {
@@ -27958,14 +27806,6 @@ ${optionalNotes || "No details provided."}`;
         }
 
         case "invoice.payment_failed": {
-          {
-            const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
-            const v2 = await processBillingV2WebhookEvent(event);
-            if (v2.handled) {
-              console.log(`[Stripe Webhook] billingV2 invoice.payment_failed handled`);
-              break;
-            }
-          }
           const invoice = event.data.object;
 
           if (invoice.subscription) {
@@ -28100,14 +27940,6 @@ ${optionalNotes || "No details provided."}`;
         }
 
         case "customer.subscription.updated": {
-          {
-            const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
-            const v2 = await processBillingV2WebhookEvent(event);
-            if (v2.handled) {
-              console.log(`[Stripe Webhook] billingV2 subscription.updated handled`);
-              break;
-            }
-          }
           const subscription = event.data.object;
           const dbSubscription = await storage.getSubscriptionByStripeId(subscription.id);
 
@@ -28253,14 +28085,6 @@ ${optionalNotes || "No details provided."}`;
         }
 
         case "customer.subscription.deleted": {
-          {
-            const { processBillingV2WebhookEvent } = await import("./billing/stripeWebhookService");
-            const v2 = await processBillingV2WebhookEvent(event);
-            if (v2.handled) {
-              console.log(`[Stripe Webhook] billingV2 subscription.deleted handled`);
-              break;
-            }
-          }
           const subscription = event.data.object;
           const dbSubscription = await storage.getSubscriptionByStripeId(subscription.id);
 
@@ -28466,13 +28290,17 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Admin: Grant credits (eco-admin session)
-  app.post("/api/admin/credits/grant", isAdminAuthenticated, async (req: any, res) => {
+  app.post("/api/admin/credits/grant", requireAdminPermission("pricing"), async (req: any, res) => {
     try {
       const { organizationId, quantity, reason, expiresAt, kind: rawKind } = req.body;
       const kind = rawKind === "sms" ? "sms" : "inspection";
 
       if (!organizationId || !quantity || Number(quantity) <= 0) {
         return res.status(400).json({ message: "organizationId and a positive quantity are required" });
+      }
+      const grantNote = String(reason || "").trim();
+      if (!grantNote) {
+        return res.status(400).json({ message: "Give a reason for the credit adjustment" });
       }
 
       const { billingNowUtc } = await import("@shared/billingClock");
@@ -28489,7 +28317,6 @@ ${optionalNotes || "No details provided."}`;
 
       const adminId = (req.session as any).adminUser?.id || "admin";
       const { recordEntitlementEvent } = await import("./entitlementService");
-      const grantNote = reason || (kind === "sms" ? "Admin SMS grant" : "Admin grant");
 
       if (kind === "sms") {
         const creditRules = await import("./billing/creditRules");
@@ -28844,7 +28671,7 @@ ${optionalNotes || "No details provided."}`;
     }
   });
 
-  app.put("/api/admin/unit-pricing", isAdminAuthenticated, async (req, res) => {
+  app.put("/api/admin/unit-pricing", requireAdminPermission("pricing"), async (req, res) => {
     try {
       await ensureUnitPricingCatalogTable();
       const { unitPricingCatalog } = await import("@shared/schema");
@@ -28917,7 +28744,7 @@ ${optionalNotes || "No details provided."}`;
     }
   });
 
-  app.put("/api/admin/instances/:id/unit-pricing", isAdminAuthenticated, async (req, res) => {
+  app.put("/api/admin/instances/:id/unit-pricing", requireAdminPermission("pricing"), async (req, res) => {
     try {
       const organizationId = req.params.id;
       const org = await storage.getOrganization(organizationId);

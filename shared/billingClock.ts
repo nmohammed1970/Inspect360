@@ -40,7 +40,14 @@ export const BILLING_CLOCK_POLICY = {
 
 /** Current billing instant (UTC). Prefer this over bare `new Date()` in billing paths. */
 export function billingNowUtc(): Date {
-  return new Date(); // Date is always an absolute UTC instant; helpers below use getUTC*
+  return testNow ? new Date(testNow) : new Date(); // Date is always an absolute UTC instant
+}
+
+let testNow: number | null = null;
+/** Lets billing tests follow a Stripe test clock. Has no effect outside tests. */
+export function setBillingClockForTests(instant: Date | null): void {
+  if (process.env.BILLING_TEST_CLOCK !== "true") throw new Error("Billing test clock is disabled");
+  testNow = instant ? instant.getTime() : null;
 }
 
 /** Parse Stripe period end (seconds since epoch) → UTC Date */

@@ -1,5 +1,7 @@
 # Billing changelog
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 ## Managed-unit transformation
 
 - Added versioned managed-unit rates, quote APIs, and admin controls.

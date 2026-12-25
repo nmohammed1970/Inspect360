@@ -1,5 +1,7 @@
 # Managed-unit billing rollback
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 The schema change is additive. Do not drop financial tables.
 
 To stop new managed-unit sales:

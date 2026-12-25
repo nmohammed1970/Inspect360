@@ -354,15 +354,14 @@ DATA:${JSON.stringify(askData)}`;
       responseText =
         completion.choices[0]?.message?.content?.trim() || findingFallback || grounded.fallbackMarkdown;
       try {
-        const { recordIvyCost } = await import("../billing/managedUnitService");
+        const { recordCostEvent } = await import("../billing/costEvents");
         const usage = completion.usage || {};
-        await recordIvyCost({
+        await recordCostEvent({
           organizationId: input.organizationId,
           workflowType: "ask",
           model: getChatModel(),
           inputTokens: usage.prompt_tokens || usage.input_tokens || 0,
           outputTokens: usage.completion_tokens || usage.output_tokens || 0,
-          estimatedCostMinor: 0,
           outcome: "ok",
         });
       } catch {

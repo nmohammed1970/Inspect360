@@ -167,6 +167,10 @@ export const adminUsers = pgTable("admin_users", {
   lastName: varchar("last_name").notNull(),
   resetToken: varchar("reset_token"),
   resetTokenExpiry: timestamp("reset_token_expiry"),
+  /** Billing prices, enterprise quotes and credit corrections. */
+  canManagePricing: boolean("can_manage_pricing").notNull().default(false),
+  /** Enterprise enquiries. */
+  canManageSales: boolean("can_manage_sales").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -177,6 +181,8 @@ export const insertAdminUserSchema = createInsertSchema(adminUsers).omit({
   updatedAt: true,
   resetToken: true,
   resetTokenExpiry: true,
+  canManagePricing: true,
+  canManageSales: true,
 });
 
 export const loginAdminSchema = z.object({
@@ -489,6 +495,7 @@ export const blocks = pgTable("blocks", {
 export const insertBlockSchema = createInsertSchema(blocks).omit({
   id: true,
   organizationId: true,
+  billingOffboardedAt: true,
   createdAt: true,
   updatedAt: true,
 });
@@ -569,6 +576,13 @@ export const properties = pgTable("properties", {
   floorPlanAnalysedAt: timestamp("floor_plan_analysed_at"),
   /** HMO setup: HMO | NOT_HMO | UNSURE | null (unset). */
   hmoClassification: varchar("hmo_classification", { length: 32 }),
+  /** Billing classification. Written only by the billing service, never by property forms. */
+  billingManagementLevel: varchar("billing_management_level", { length: 32 }),
+  billingLetMode: varchar("billing_let_mode", { length: 32 }),
+  billingLettableUnits: integer("billing_lettable_units"),
+  billingInspectionOnly: boolean("billing_inspection_only").default(false),
+  billingOffboardedAt: timestamp("billing_offboarded_at"),
+  billingOfflineRetained: boolean("billing_offline_retained").default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -580,6 +594,12 @@ export const hmoClassificationSchema = z
   .optional();
 
 export const insertPropertySchema = createInsertSchema(properties).omit({
+  billingManagementLevel: true,
+  billingLetMode: true,
+  billingLettableUnits: true,
+  billingInspectionOnly: true,
+  billingOffboardedAt: true,
+  billingOfflineRetained: true,
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -3527,6 +3547,8 @@ export const creditBatches = pgTable("credit_batches", {
   rolled: boolean("rolled").default(false), // Indicates if this batch came from a rollover
   /** Nov 2026: inspection | sms (defaults inspection for legacy rows) */
   creditKind: varchar("credit_kind", { length: 32 }).notNull().default("inspection"),
+  /** Unique per organisation and kind: the same grant can never be issued twice. */
+  grantKey: varchar("grant_key", { length: 255 }),
   metadataJson: jsonb("metadata_json").$type<{
     subscriptionId?: string;
     topupOrderId?: string;
@@ -3534,6 +3556,7 @@ export const creditBatches = pgTable("credit_batches", {
     /** signup_bonus credits do not count as paid entitlement */
     kind?: string;
     creditKind?: string;
+    [key: string]: unknown;
   }>(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -3541,6 +3564,7 @@ export const creditBatches = pgTable("credit_batches", {
   index("idx_credit_batches_org_expires").on(table.organizationId, table.expiresAt),
   index("idx_credit_batches_org_granted").on(table.organizationId, table.grantedAt),
   index("idx_credit_batches_org_kind_expires").on(table.organizationId, table.creditKind, table.expiresAt),
+  uniqueIndex("uidx_credit_batches_grant_key").on(table.organizationId, table.creditKind, table.grantKey),
 ]);
 
 export const insertCreditBatchSchema = createInsertSchema(creditBatches).omit({

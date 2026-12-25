@@ -3,12 +3,15 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 export class ApiError extends Error {
   status: number;
   code?: string;
+  /** Per-field messages from form validation. */
+  fields?: Record<string, string>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, fields?: Record<string, string>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.fields = fields;
   }
 }
 
@@ -31,6 +34,7 @@ async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     let errorMessage = res.statusText;
     let code: string | undefined;
+    let fields: Record<string, string> | undefined;
 
     try {
       const contentType = res.headers.get("content-type");
@@ -38,6 +42,7 @@ async function throwIfResNotOk(res: Response) {
         const errorData = await res.json();
         errorMessage = errorData.message || errorData.error || JSON.stringify(errorData);
         code = typeof errorData.code === "string" ? errorData.code : undefined;
+        fields = errorData.fields;
       } else {
         errorMessage = await res.text() || res.statusText;
       }
@@ -49,7 +54,7 @@ async function throwIfResNotOk(res: Response) {
       notifyEntitlementLock(code);
     }
 
-    throw new ApiError(errorMessage, res.status, code);
+    throw new ApiError(errorMessage, res.status, code, fields);
   }
 }
 

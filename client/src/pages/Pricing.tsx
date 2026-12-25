@@ -12,6 +12,11 @@ import { PageHeader } from "@/components/PageHeader";
 import { apiRequest } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { useToast } from "@/hooks/use-toast";
+import { DEFAULT_NEW_OPERATOR_CAPACITY } from "@shared/managedUnitPricing";
+import { useManagedOverview } from "@/components/ManagedUnitBillingPanel";
+import { PackDetails } from "@/components/billing/CreditPacks";
+import { PlanCalculator } from "@/components/billing/PlanCalculator";
+import { creditName, formatGbp, parseCycle, usePublicPricing, type BillingCycle } from "@/lib/billing";
 
 type CatalogPlan = {
   code: string;
@@ -43,27 +48,127 @@ type TopupPack = {
   amountMinor: number;
 };
 
-function formatGbp(minor: number) {
-  return new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency: "GBP",
-    maximumFractionDigits: minor % 100 === 0 ? 0 : 2,
-  }).format(minor / 100);
-}
-
 function parseTab(raw: string | null): "property_management" | "ai_inspections" {
   if (!raw) return "property_management";
   if (raw === "ai" || raw === "ai_inspections") return "ai_inspections";
   return "property_management";
 }
 
-function parseCycle(raw: string | null): "monthly" | "yearly" {
-  if (raw === "yearly") return "yearly";
-  return "monthly";
-}
-
 function parseTopupKind(raw: string | null): "inspection" | "sms" {
   return raw === "sms" ? "sms" : "inspection";
+}
+
+/** The unit price list, with the same calculator customers use in Billing. */
+function PropertyOperationsPricing({
+  units,
+  cycle,
+  onUnitsChange,
+  onCycleChange,
+}: {
+  units: string;
+  cycle: BillingCycle;
+  onUnitsChange: (units: string) => void;
+  onCycleChange: (cycle: BillingCycle) => void;
+}) {
+  const { user, isAuthenticated } = useAuth();
+  const { data, error, isLoading, refetch } = usePublicPricing();
+  const { data: overview } = useManagedOverview(isAuthenticated);
+
+  if (overview?.managed && !overview.pricing) {
+    return (
+      <section className="billing-glass-card space-y-3 p-5 md:p-6">
+        <h2 className="text-xl font-semibold tracking-tight">Your organisation has its own agreement</h2>
+        <p className="text-sm text-muted-foreground">Your price and allowances are set by your enterprise agreement.</p>
+        <Button asChild>
+          <Link href="/billing">See your agreement</Link>
+        </Button>
+      </section>
+    );
+  }
+  if (isLoading) {
+    return (
+      <p role="status" className="flex items-center justify-center gap-2 py-16 text-sm text-muted-foreground">
+        <Loader2 className="h-5 w-5 animate-spin" aria-hidden /> Loading prices…
+      </p>
+    );
+  }
+  if (error || !data) {
+    return (
+      <div role="alert" className="billing-glass-card space-y-3 p-5 text-sm">
+        <p className="text-destructive">We couldn't load our prices.</p>
+        <Button size="sm" variant="outline" onClick={() => void refetch()}>
+          Try again
+        </Button>
+      </div>
+    );
+  }
+  const billingPath = `/billing?units=${encodeURIComponent(units)}&billing=${cycle}#capacity`;
+  const { pricing, creditPacks } = data;
+  return (
+    <div className="space-y-6">
+      <section className="billing-glass-card p-5 md:p-6">
+        <div className="space-y-6">
+          <h2 className="max-w-2xl text-xl font-semibold tracking-tight text-balance md:text-2xl">
+            One platform. One AI property operations employee.
+            {pricing.bands.length > 1 ? " Volume discounts as your portfolio grows." : ""}
+          </h2>
+          <PlanCalculator pricing={pricing} units={units} cycle={cycle} onUnitsChange={onUnitsChange} onCycleChange={onCycleChange}>
+            {(live) =>
+              live.state === "enterprise" || live.state === "invalid" ? null : overview?.managed === false ? (
+                <p className="text-sm text-muted-foreground">
+                  Your workspace is on an inspection plan. Contact us if you want to move to unit pricing.
+                </p>
+              ) : isAuthenticated && user?.role !== "owner" ? (
+                <p className="text-sm text-muted-foreground">Ask your organisation's owner to change the plan in Billing.</p>
+              ) : live.state === "ready" ? (
+                <Button asChild data-testid="button-continue">
+                  <a href={isAuthenticated ? billingPath : `/register?returnUrl=${encodeURIComponent(billingPath)}`}>
+                    {isAuthenticated ? "Continue in Billing" : "Create your account"}
+                  </a>
+                </Button>
+              ) : (
+                <Button disabled>{isAuthenticated ? "Continue in Billing" : "Create your account"}</Button>
+              )
+            }
+          </PlanCalculator>
+        </div>
+      </section>
+      <section className="billing-glass-card p-5 md:p-6">
+        <div className="space-y-4">
+          <div className="space-y-1">
+            <h2 className="text-xl font-semibold tracking-tight">Extra credits</h2>
+            <p className="text-sm text-muted-foreground">
+              Buy more only when you need them. Credits last {creditPacks.expiryMonths} months. Prices exclude VAT.
+            </p>
+          </div>
+          <div className="grid gap-6 md:grid-cols-2">
+            {(["inspection", "sms"] as const).map((kind) =>
+              creditPacks[kind].length ? (
+                <div key={kind} className="min-w-0 space-y-2">
+                  <h3 className="font-medium">{creditName(kind)} credits</h3>
+                  <ul className="space-y-2 text-sm">
+                    {creditPacks[kind].map((pack) => (
+                      <li key={pack.quantity} className="surface-glass-row flex px-3 py-2.5">
+                        <PackDetails kind={kind} pack={pack} />
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              ) : null,
+            )}
+          </div>
+          {creditPacks.anyInspectionQuantity ? (
+            <p className="text-sm">AI inspection credits are {formatGbp(creditPacks.singleInspectionMinor)} each.</p>
+          ) : null}
+          {overview?.managed && user?.role === "owner" ? (
+            <Button variant="outline" asChild>
+              <a href="/billing#extra-inspections">Buy credits in Billing</a>
+            </Button>
+          ) : null}
+        </div>
+      </section>
+    </div>
+  );
 }
 
 export default function Pricing() {
@@ -83,19 +188,20 @@ export default function Pricing() {
     parseTopupKind(params.get("topup")),
   );
   const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
-  const [managedUnits, setManagedUnits] = useState("25");
+  const [units, setUnits] = useState(() => params.get("units") || String(DEFAULT_NEW_OPERATOR_CAPACITY));
   const [topupBusy, setTopupBusy] = useState<string | null>(null);
 
   useEffect(() => {
     const next = new URLSearchParams();
     next.set("tab", tab === "ai_inspections" ? "ai" : "pm");
     next.set("billing", cycle);
-    next.set("topup", topupKind);
+    if (tab === "ai_inspections") next.set("topup", topupKind);
+    else next.set("units", units);
     const qs = next.toString();
     if (qs !== search.replace(/^\?/, "")) {
       setLocation(`/pricing?${qs}`, { replace: true });
     }
-  }, [tab, cycle, topupKind]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [tab, cycle, topupKind, units]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: status } = useQuery<{
     enabled: boolean;
@@ -106,37 +212,9 @@ export default function Pricing() {
     queryFn: async () => (await apiRequest("GET", "/api/billing/self-serve-status")).json(),
   });
 
-  const { data: managedRates } = useQuery<{
-    enabled: boolean;
-    rates: { annualEnabled: boolean; monthlyUnitMinor: number; monthlyMinimumMinor: number; annualUnitMinor: number };
-  }>({
-    queryKey: ["/api/billing/managed-unit/rates"],
-    queryFn: async () => (await apiRequest("GET", "/api/billing/managed-unit/rates")).json(),
-  });
-
-  const { data: managedQuote } = useQuery<{
-    netMinor: number;
-    annualEntitlement: number;
-    vatNote: string;
-  }>({
-    queryKey: ["/api/billing/managed-unit/quote", managedUnits, cycle],
-    queryFn: async () =>
-      (
-        await apiRequest("POST", "/api/billing/managed-unit/quote", {
-          units: Number(managedUnits),
-          cycle,
-        })
-      ).json(),
-    enabled:
-      tab === "property_management" &&
-      Number.isInteger(Number(managedUnits)) &&
-      Number(managedUnits) >= 1 &&
-      (cycle !== "yearly" || managedRates?.rates?.annualEnabled !== false),
-    retry: false,
-  });
-
   const { data: catalog, isLoading } = useQuery<CatalogResponse>({
     queryKey: ["/api/billing/catalog", tab, cycle],
+    enabled: tab === "ai_inspections",
     queryFn: async () => {
       const res = await fetch(
         `/api/billing/catalog?tab=${encodeURIComponent(tab)}&cycle=${encodeURIComponent(cycle)}`,
@@ -176,14 +254,8 @@ export default function Pricing() {
     () => (topupData?.packs || []).filter((p) => p.kind === "sms"),
     [topupData],
   );
-  const visibleTopups =
-    topupKind === "sms" ? smsPacks : tab === "property_management" ? [] : inspectionPacks;
-  const hasTopups =
-    tab === "property_management" ? true : inspectionPacks.length > 0 || smsPacks.length > 0;
-
-  useEffect(() => {
-    if (tab === "property_management" && topupKind !== "sms") setTopupKind("sms");
-  }, [tab, topupKind]);
+  const visibleTopups = topupKind === "sms" ? smsPacks : inspectionPacks;
+  const hasTopups = tab === "ai_inspections" && (inspectionPacks.length > 0 || smsPacks.length > 0);
 
   async function trackEnquire(planCode: string) {
     try {
@@ -301,95 +373,41 @@ export default function Pricing() {
   }
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
+    <div className={cn("billing-page container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
       <PageHeader
         icon={CreditCard}
         title="Pricing"
         description={
-          <>
-            Operator pricing is per managed unit. Inspection companies keep volume plans. Prices exclude VAT.
-          </>
+          "Pay by the units you manage, or choose a plan for inspections only. Prices exclude VAT."
         }
         actions={
-          <Button variant="outline" asChild className="shrink-0 w-fit">
-            <Link href="/billing">Manage billing</Link>
-          </Button>
+          isAuthenticated ? (
+            <Button variant="outline" asChild className="shrink-0 w-fit">
+              <Link href="/billing">Manage billing</Link>
+            </Button>
+          ) : undefined
         }
       />
 
       <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
         <Tabs value={tab} onValueChange={(v) => setTab(v as typeof tab)}>
           <TabsList>
-                  <TabsTrigger value="property_management">Property Operations</TabsTrigger>
+            <TabsTrigger value="property_management">Property Operations</TabsTrigger>
             <TabsTrigger value="ai_inspections">AI Inspections Only</TabsTrigger>
           </TabsList>
         </Tabs>
-        <Tabs value={cycle} onValueChange={(v) => setCycle(v as typeof cycle)}>
-          <TabsList>
-            <TabsTrigger value="monthly">Monthly</TabsTrigger>
-            <TabsTrigger value="yearly">Yearly</TabsTrigger>
-          </TabsList>
-        </Tabs>
+        {tab === "ai_inspections" ? (
+          <Tabs value={cycle} onValueChange={(v) => setCycle(v as typeof cycle)}>
+            <TabsList>
+              <TabsTrigger value="monthly">Monthly</TabsTrigger>
+              <TabsTrigger value="yearly">Yearly</TabsTrigger>
+            </TabsList>
+          </Tabs>
+        ) : null}
       </div>
 
       {tab === "property_management" ? (
-        <Card>
-          <CardHeader>
-            <CardTitle>Inspect360 + IVY managed units</CardTitle>
-            <CardDescription>
-              Quote from the billing engine. Monthly minimum applies. Prices exclude VAT.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-3">
-            <div className="max-w-xs space-y-1.5">
-              <Label htmlFor="pricing-units">Managed units</Label>
-              <Input
-                id="pricing-units"
-                value={managedUnits}
-                onChange={(e) => setManagedUnits(e.target.value)}
-                inputMode="numeric"
-              />
-            </div>
-            <p className="text-2xl font-semibold">
-              {managedQuote ? formatGbp(managedQuote.netMinor) : "—"}
-              <span className="text-sm font-normal text-muted-foreground">
-                {" "}
-                / {cycle === "yearly" ? "year" : "month"} ex VAT
-              </span>
-            </p>
-            {managedQuote ? (
-              <p className="text-sm text-muted-foreground">
-                {managedQuote.annualEntitlement} AI inspections per year. {managedQuote.vatNote}
-              </p>
-            ) : null}
-            <Button
-              onClick={async () => {
-                if (!isAuthenticated) {
-                  window.location.href = `/auth?returnUrl=${encodeURIComponent("/pricing")}`;
-                  return;
-                }
-                setCheckoutBusy("managed_unit");
-                try {
-                  const res = await apiRequest("POST", "/api/billing/managed-unit/checkout", {
-                    units: Number(managedUnits),
-                    cycle,
-                    successUrl: `${window.location.origin}/billing?checkout=success&session_id={CHECKOUT_SESSION_ID}`,
-                    cancelUrl: `${window.location.origin}/pricing`,
-                  });
-                  const data = await res.json();
-                  if (data.url) window.location.href = data.url;
-                } catch (e: any) {
-                  toast({ title: "Checkout failed", description: e.message, variant: "destructive" });
-                } finally {
-                  setCheckoutBusy(null);
-                }
-              }}
-              disabled={checkoutBusy === "managed_unit" || !managedQuote}
-            >
-              {checkoutBusy === "managed_unit" ? <Loader2 className="h-4 w-4 animate-spin" /> : "Subscribe"}
-            </Button>
-          </CardContent>
-        </Card>
+        <PropertyOperationsPricing units={units} cycle={cycle} onUnitsChange={setUnits} onCycleChange={setCycle} />
       ) : null}
 
       {tab === "ai_inspections" && isLoading ? (
@@ -405,7 +423,7 @@ export default function Pricing() {
       ) : tab === "ai_inspections" ? (
         <div className="grid gap-3 md:gap-4 md:grid-cols-2 xl:grid-cols-3">
           {plans.map((plan) => {
-            const price = plan.prices?.find((p) => p.cycle === cycle) || plan.prices?.[0];
+            const price = plan.prices?.find((p: { cycle: string }) => p.cycle === cycle) || plan.prices?.[0];
             const amount = price?.amountMinor ?? 0;
             const sub = billingSub?.subscription;
             const hasLiveSub =
@@ -541,19 +559,15 @@ export default function Pricing() {
             <div className="min-w-0 space-y-1">
               <h2 className="text-xl md:text-2xl font-bold tracking-tight">Credit top-ups</h2>
               <p className="text-sm text-muted-foreground">
-                {tab === "property_management"
-                  ? "SMS packs stay pay as you go. Extra operator inspections are £3 each from Billing."
-                  : "Prepaid packs — prices exclude VAT"}
+                Prepaid packs. Prices exclude VAT.
               </p>
             </div>
             <Tabs value={topupKind} onValueChange={(v) => setTopupKind(v as typeof topupKind)}>
               <TabsList>
-                {tab === "ai_inspections" ? (
-                  <TabsTrigger value="inspection" className="gap-1.5">
-                    <CreditCard className="h-3.5 w-3.5" />
-                    Inspection
-                  </TabsTrigger>
-                ) : null}
+                <TabsTrigger value="inspection" className="gap-1.5">
+                  <CreditCard className="h-3.5 w-3.5" />
+                  Inspection
+                </TabsTrigger>
                 <TabsTrigger value="sms" className="gap-1.5">
                   <MessageSquare className="h-3.5 w-3.5" />
                   SMS

@@ -326,13 +326,7 @@ app.use((req, res, next) => {
       const managedInterval = 60 * 60 * 1000;
       const runManagedJobs = async () => {
         const managed = await import("./billing/managedUnitService");
-        await managed.convertAllOperatorOrgsToManagedUnit();
-        await managed.releaseExpiredReservations();
-        await managed.applyScheduledCapacityDowngrades();
-        await managed.applyScheduledPlanChanges();
-        await managed.applyAcceptedMigrations();
-        await managed.recoverManagedUnitLocalState();
-        await managed.runBillingReconciliation();
+        await managed.runManagedUnitJobs();
       };
       setImmediate(() => {
         runManagedJobs().catch((error) =>

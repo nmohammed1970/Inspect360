@@ -1,5 +1,7 @@
 # Migration dry-run output
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 Admin dry-run returns one row per `billing_subscriptions` record:
 
 - organisation id

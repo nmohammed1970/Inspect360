@@ -1,21 +1,47 @@
-import { eq, sql } from "drizzle-orm";
+import { and, eq, gt, isNull, or, sql } from "drizzle-orm";
 import { storage } from "./storage";
 import { db } from "./db";
+import type { DbExecutor } from "./billing/orgLock";
 import { creditBatches, creditLedger, type CreditBatch } from "@shared/schema";
 import { creditsConsumed } from "../shared/billingUnits";
 import { billingNowUtc } from "@shared/billingClock";
 
+/** Legacy rows recorded the kind only in metadata. */
+export function creditKindOf(batch: { creditKind?: string | null; metadataJson?: any }): "inspection" | "sms" {
+  if (batch.creditKind === "sms") return "sms";
+  const meta = batch.metadataJson || {};
+  return (meta.creditKind || meta.kind) === "sms" ? "sms" : "inspection";
+}
+
+type ConsumableBatch = Pick<CreditBatch, "id" | "grantSource" | "metadataJson"> & {
+  expiresAt: Date | string | null;
+  grantedAt: Date | string;
+};
+
+function isPurchased(batch: ConsumableBatch): boolean {
+  const meta = (batch.metadataJson || {}) as Record<string, unknown>;
+  return meta.origin === "purchased" || batch.grantSource === "topup" || batch.grantSource === "addon_pack";
+}
+
 /**
- * PDF §4: FIFO by earliest expiry first (non-expiring last), then oldest grant.
- * Source priority is secondary only when expiry ties.
+ * The one consumption order for every credit kind: earliest expiry first (non-expiring last),
+ * then included before purchased, then oldest grant, then id so ties are always deterministic.
  */
-function sortBatchesForConsumption(batches: CreditBatch[]): CreditBatch[] {
-  return batches.slice().sort((a, b) => {
-    const aExp = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
-    const bExp = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
-    if (aExp !== bExp) return aExp - bExp;
-    return new Date(a.grantedAt).getTime() - new Date(b.grantedAt).getTime();
-  });
+export function compareForConsumption(a: ConsumableBatch, b: ConsumableBatch): number {
+  const expiry = (x: ConsumableBatch) =>
+    x.expiresAt ? new Date(x.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
+  return (
+    expiry(a) - expiry(b) ||
+    Number(isPurchased(a)) - Number(isPurchased(b)) ||
+    new Date(a.grantedAt).getTime() - new Date(b.grantedAt).getTime() ||
+    (a.id < b.id ? -1 : a.id > b.id ? 1 : 0)
+  );
+}
+
+/** Raised when a balance cannot cover a charge. */
+export class InsufficientCreditsError extends Error {
+  readonly code = "INSUFFICIENT_CREDITS";
+  readonly status = 402;
 }
 
 export class SubscriptionService {
@@ -28,176 +54,117 @@ export class SubscriptionService {
     return creditsConsumed(imageCount);
   }
 
-  /**
-   * Consume inspection credits: bonus first, then packs/top-ups, then plan inclusion.
-   * @param organizationId - Organization consuming credits
-   * @param creditsNeeded - Number of credits to consume
-   * @param inspectionId - ID of the inspection
-   * @returns true if successful, throws error if insufficient credits
-   */
+  /** Consume AI inspection credits. Throws InsufficientCreditsError when the balance is short. */
   async consumeInspectionCredits(
     organizationId: string,
     creditsNeeded: number,
-    inspectionId: string
+    inspectionId: string,
+    executor: DbExecutor = db,
   ): Promise<void> {
-    if (creditsNeeded <= 0) {
-      throw new Error("Credits needed must be positive");
-    }
-
-    // Check if organization has sufficient credits (from batches, signup rewards, etc.)
-    // This works even without a subscription - users can have signup reward credits
-    const creditBalance = await storage.getCreditBalance(organizationId);
-    if (creditBalance.total < creditsNeeded) {
-      throw new Error(`Insufficient credits: need ${creditsNeeded}, have ${creditBalance.total}`);
-    }
-
-    // Use the existing credit batch system to consume credits
-    // This works for all credit sources: signup rewards, plan inclusion, topups, addon packs
     await this.consumeCredits(
       organizationId,
       creditsNeeded,
       "inspection",
       inspectionId,
-      `Inspection credits consumed (${creditsNeeded} credits)`
+      `Inspection credits consumed (${creditsNeeded} credits)`,
+      "inspection",
+      executor,
     );
   }
+
   /**
-   * Consume credits from available batches.
-   * Order: bonus (admin_grant) → pack-on/top-up (addon_pack, topup) → plan (plan_inclusion).
-   * Within each group: earliest expiry first, then oldest grant.
+   * Consume credits of one kind across batches, in compareForConsumption order.
+   * Single transaction + row locks: concurrent consumes cannot double-spend.
    */
   async consumeCredits(
     organizationId: string,
     quantity: number,
     linkedEntityType: string,
     linkedEntityId: string,
-    notes?: string
+    notes?: string,
+    kind: "inspection" | "sms" = "inspection",
+    executor: DbExecutor = db,
   ): Promise<void> {
     if (quantity <= 0) {
       throw new Error("Quantity must be positive");
     }
 
-    // Single transaction + row locks: concurrent consumes cannot double-spend.
-    await db.transaction(async (tx) => {
-      const now = billingNowUtc();
-      const locked = await tx.execute(sql`
-        SELECT id, remaining_quantity, unit_cost_minor_units, credit_kind, metadata_json, expires_at, granted_at
-        FROM ${creditBatches}
-        WHERE organization_id = ${organizationId}
-          AND remaining_quantity > 0
-          AND (expires_at IS NULL OR expires_at >= ${now})
-        FOR UPDATE
-      `);
+    await executor.transaction(async (tx) => {
+      const open = await tx
+        .select()
+        .from(creditBatches)
+        .where(
+          and(
+            eq(creditBatches.organizationId, organizationId),
+            gt(creditBatches.remainingQuantity, 0),
+            or(isNull(creditBatches.expiresAt), gt(creditBatches.expiresAt, billingNowUtc())),
+          ),
+        )
+        .orderBy(creditBatches.id)
+        .for("update");
+      const batches = open.filter((batch) => creditKindOf(batch) === kind).sort(compareForConsumption);
 
-      const rows = (locked.rows || []) as Array<{
-        id: string;
-        remaining_quantity: number;
-        unit_cost_minor_units: number | null;
-        credit_kind: string | null;
-        metadata_json: any;
-        expires_at: Date | string | null;
-        granted_at: Date | string;
-        grant_source?: string | null;
-      }>;
-
-      const inspectionRows = rows.filter((row) => {
-        const kind =
-          row.credit_kind ||
-          row.metadata_json?.creditKind ||
-          row.metadata_json?.kind;
-        return kind !== "sms";
-      });
-
-      const mapped = inspectionRows.map(
-        (row) =>
-          ({
-            id: row.id,
-            remainingQuantity: Number(row.remaining_quantity) || 0,
-            unitCostMinorUnits: row.unit_cost_minor_units,
-            expiresAt: row.expires_at,
-            grantedAt: row.granted_at,
-            grantSource: (row as any).grant_source,
-            metadataJson: row.metadata_json,
-          }) as CreditBatch,
-      );
-      let batches = sortBatchesForConsumption(mapped);
-      try {
-        const { billingSubscriptions } = await import("@shared/billingCatalogSchema");
-        const [sub] = await db
-          .select()
-          .from(billingSubscriptions)
-          .where(eq(billingSubscriptions.organizationId, organizationId))
-          .limit(1);
-        if (sub?.pricingModel === "managed_unit") {
-          batches = mapped.slice().sort((a: any, b: any) => {
-            const origin = (batch: any) => {
-              const meta = batch.metadataJson || {};
-              if (meta.origin === "purchased" || batch.grantSource === "topup") return 1;
-              return 0;
-            };
-            const ao = origin(a);
-            const bo = origin(b);
-            if (ao !== bo) return ao - bo;
-            const aExp = a.expiresAt ? new Date(a.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
-            const bExp = b.expiresAt ? new Date(b.expiresAt).getTime() : Number.MAX_SAFE_INTEGER;
-            if (aExp !== bExp) return aExp - bExp;
-            return new Date(a.grantedAt).getTime() - new Date(b.grantedAt).getTime();
-          });
-        }
-      } catch {
-        batches = sortBatchesForConsumption(mapped);
-      }
-
-      let totalAvailable = 0;
-      const plannedDeductions: Array<{
-        batchId: string;
-        toConsume: number;
-        newRemaining: number;
-        unitCost?: number;
-      }> = [];
-      let remainingToConsume = quantity;
-
-      for (const batch of batches) {
-        totalAvailable += batch.remainingQuantity;
-        if (remainingToConsume <= 0) continue;
-        const toConsume = Math.min(batch.remainingQuantity, remainingToConsume);
-        plannedDeductions.push({
-          batchId: batch.id,
-          toConsume,
-          newRemaining: batch.remainingQuantity - toConsume,
-          unitCost: batch.unitCostMinorUnits ?? undefined,
-        });
-        remainingToConsume -= toConsume;
-      }
-
-      if (remainingToConsume > 0) {
-        throw new Error(
-          `Insufficient credits. Needed ${quantity}, available ${totalAvailable}.`,
+      const available = batches.reduce((sum, batch) => sum + batch.remainingQuantity, 0);
+      if (available < quantity) {
+        throw new InsufficientCreditsError(
+          `Insufficient ${kind} credits: need ${quantity}, have ${available}`,
         );
       }
 
-      for (const deduction of plannedDeductions) {
+      let remaining = quantity;
+      for (const batch of batches) {
+        if (remaining <= 0) break;
+        const take = Math.min(batch.remainingQuantity, remaining);
         await tx
           .update(creditBatches)
-          .set({
-            remainingQuantity: deduction.newRemaining,
-            updatedAt: new Date(),
-          })
-          .where(eq(creditBatches.id, deduction.batchId));
-
+          .set({ remainingQuantity: batch.remainingQuantity - take, updatedAt: new Date() })
+          .where(eq(creditBatches.id, batch.id));
         await tx.insert(creditLedger).values({
           organizationId,
           source: "consumption" as any,
-          quantity: -deduction.toConsume,
-          batchId: deduction.batchId,
-          unitCostMinorUnits: deduction.unitCost ?? null,
-          notes:
-            notes ||
-            `Consumed ${deduction.toConsume} credits for ${linkedEntityType}`,
+          quantity: -take,
+          batchId: batch.id,
+          unitCostMinorUnits: batch.unitCostMinorUnits ?? null,
+          notes: notes || `Consumed ${take} credits for ${linkedEntityType}`,
+          linkedEntityType,
+          linkedEntityId,
+        });
+        remaining -= take;
+      }
+    });
+  }
+
+  /**
+   * Puts consumed credits back in the batches they came from, keeping their original expiry.
+   * Does nothing if they were already returned.
+   */
+  async returnConsumedCredits(linkedEntityType: string, linkedEntityId: string, notes: string): Promise<number> {
+    return db.transaction(async (tx) => {
+      const rows = await tx
+        .select()
+        .from(creditLedger)
+        .where(
+          and(eq(creditLedger.linkedEntityType, linkedEntityType), eq(creditLedger.linkedEntityId, linkedEntityId)),
+        )
+        .for("update");
+      const outstanding = -rows.reduce((sum, row) => sum + row.quantity, 0);
+      if (outstanding <= 0) return 0;
+      for (const row of rows.filter((r) => r.quantity < 0 && r.batchId)) {
+        await tx
+          .update(creditBatches)
+          .set({ remainingQuantity: sql`${creditBatches.remainingQuantity} + ${-row.quantity}`, updatedAt: new Date() })
+          .where(eq(creditBatches.id, row.batchId!));
+        await tx.insert(creditLedger).values({
+          organizationId: row.organizationId,
+          source: "adjustment" as any,
+          quantity: -row.quantity,
+          batchId: row.batchId,
+          notes,
           linkedEntityType,
           linkedEntityId,
         });
       }
+      return outstanding;
     });
   }
 
@@ -224,9 +191,12 @@ export class SubscriptionService {
       createdBy?: string;
       kind?: string;
       creditKind?: string;
+      /** Makes the grant once-only: a second grant with the same key returns the first batch. */
+      grantKey?: string;
       [key: string]: unknown;
     },
-    unitCostMinorUnits?: number
+    unitCostMinorUnits?: number,
+    executor: DbExecutor = db,
   ): Promise<CreditBatch> {
     if (quantity <= 0) {
       throw new Error("Quantity must be positive");
@@ -253,7 +223,8 @@ export class SubscriptionService {
       : `Granted ${quantity} credits from ${source}`;
 
     // Batch + ledger commit together so a partial grant cannot leave orphaned state.
-    return await db.transaction(async (tx) => {
+    return await executor.transaction(async (tx) => {
+      const grantKey = metadata?.grantKey || null;
       const [batch] = await tx
         .insert(creditBatches)
         .values({
@@ -261,14 +232,33 @@ export class SubscriptionService {
           grantedQuantity: quantity,
           remainingQuantity: quantity,
           grantSource: source as any,
-          grantedAt: new Date(),
+          grantedAt: billingNowUtc(),
           expiresAt: expiresAt ?? null,
           unitCostMinorUnits: unitCostMinorUnits ?? null,
           rolled: false,
           creditKind,
+          grantKey,
           metadataJson: metadata ?? null,
         } as any)
+        .onConflictDoNothing({
+          target: [creditBatches.organizationId, creditBatches.creditKind, creditBatches.grantKey],
+        })
         .returning();
+
+      if (!batch) {
+        const [existing] = await tx
+          .select()
+          .from(creditBatches)
+          .where(
+            and(
+              eq(creditBatches.organizationId, organizationId),
+              eq(creditBatches.creditKind, creditKind),
+              eq(creditBatches.grantKey, grantKey!),
+            ),
+          )
+          .limit(1);
+        return existing;
+      }
 
       await tx.insert(creditLedger).values({
         organizationId,

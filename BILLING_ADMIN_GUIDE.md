@@ -1,5 +1,7 @@
 # Managed-unit admin guide
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 Open Admin → Billing Catalog.
 
 Managed-unit rates are integer pence stored as:

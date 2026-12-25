@@ -10,6 +10,7 @@ import {
 } from "@shared/billingCatalogSchema";
 import { storage as appStorage } from "../storage";
 import * as catalog from "./catalogService";
+import { BillingError } from "./billingErrors";
 import {
   grantPdfCredits,
   grantPlanIncludedCredits,
@@ -105,7 +106,7 @@ export async function createCheckoutSessionWithOptionalTax(
   }
 }
 
-async function ensureStripeCustomer(orgId: string, email: string): Promise<string> {
+export async function ensureStripeCustomer(orgId: string, email: string): Promise<string> {
   const [sub] = await db
     .select()
     .from(billingSubscriptions)
@@ -319,7 +320,6 @@ export async function createTopupCheckout(input: {
   packCode: string;
   successUrl: string;
   cancelUrl: string;
-  auto?: boolean;
 }) {
   requireUrl(input.successUrl, "successUrl");
   requireUrl(input.cancelUrl, "cancelUrl");
@@ -329,27 +329,23 @@ export async function createTopupCheckout(input: {
     .from(billingTopupPacks)
     .where(eq(billingTopupPacks.code, input.packCode))
     .limit(1);
+  // Managed-unit customers have their own price list; the general catalogue only fills its gaps.
+  const [orgSub] = await db
+    .select()
+    .from(billingSubscriptions)
+    .where(eq(billingSubscriptions.organizationId, input.organizationId))
+    .limit(1);
+  if (pack && orgSub?.pricingModel === "managed_unit") {
+    const { getCreditPacks } = await import("./creditPacks");
+    const own = await getCreditPacks();
+    if (pack.kind !== "sms" || own.sms.length > 0) {
+      throw new BillingError(400, "Choose one of the credit packs shown for your subscription");
+    }
+  }
   if (!pack || !pack.enabled) {
     const err: any = new Error("Top-up pack not found");
     err.status = 404;
     throw err;
-  }
-
-  if (input.auto) {
-    const max = Number(await catalog.getConfigValue("auto_topup_max_per_month", "3"));
-    const monthKey = new Date().toISOString().slice(0, 7);
-    const [settings] = await db
-      .select()
-      .from(billingOrgSettings)
-      .where(eq(billingOrgSettings.organizationId, input.organizationId))
-      .limit(1);
-    const count =
-      settings?.autoTopupMonthKey === monthKey ? settings.autoTopupCountThisMonth || 0 : 0;
-    if (count >= max) {
-      const err: any = new Error(`Auto top-up limited to ${max} purchases per month`);
-      err.status = 400;
-      throw err;
-    }
   }
 
   const stripe = await getUncachableStripeClient();
@@ -386,7 +382,6 @@ export async function createTopupCheckout(input: {
       creditKind: pack.kind,
       quantity: String(pack.quantity),
       amountMinor: String(pack.amountMinor),
-      auto: input.auto ? "true" : "false",
       billingV2: "true",
       purpose: "topup",
     },
@@ -471,17 +466,25 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
   const orgId = session.metadata.organizationId as string;
   if (!orgId) return { handled: false };
 
+  if (session.metadata.purpose === "credit_pack") {
+    const { fulfilTopupSession } = await import("./creditPacks");
+    return { handled: true, type: "credit_pack", fulfilled: await fulfilTopupSession(session) };
+  }
+
+  const isTopup = session.metadata.purpose === "topup" || session.metadata.managedUnitTopup === "true";
+  // Slower payment methods complete checkout first; async_payment_succeeded follows once paid.
+  if (isTopup && session.payment_status !== "paid") return { handled: true, type: "awaiting_payment" };
+
+  // Checkouts opened before credit packs were introduced.
   if (session.metadata.managedUnitTopup === "true") {
-    const quantity = Number(session.metadata.quantity || 0);
-    const { grantPurchasedInspections } = await import("./managedUnitService");
-    const existing = await (await import("../storage")).storage.getCreditBatchesByOrganization(orgId);
-    const already = existing.some((b: any) => {
-      const meta = (b.metadataJson || {}) as Record<string, unknown>;
-      return meta.sessionId === session.id || meta.grantKey === `managed-topup:${session.id}`;
+    await grantPdfCredits({
+      organizationId: orgId,
+      kind: "inspection",
+      quantity: Number(session.metadata.quantity),
+      source: "topup",
+      expiryMonths: 12,
+      metadata: { grantKey: `managed-topup:${session.id}`, origin: "purchased", sessionId: session.id },
     });
-    if (!already && quantity > 0) {
-      await grantPurchasedInspections(orgId, quantity, session.id);
-    }
     return { handled: true, type: "managed_topup" };
   }
 
@@ -489,94 +492,31 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
     const quantity = Number(session.metadata.quantity || 0);
     const kind = (session.metadata.creditKind || "inspection") as "inspection" | "sms";
     const packCode = session.metadata.packCode as string;
-    // Idempotent: skip if this session already granted
-    const existing = await (await import("../storage")).storage.getCreditBatchesByOrganization(orgId);
-    const already = existing.some((b: any) => {
-      const meta = (b.metadataJson || {}) as Record<string, unknown>;
-      return meta.sessionId === session.id;
+    await grantPdfCredits({
+      organizationId: orgId,
+      kind,
+      quantity,
+      source: "topup",
+      expiryMonths: 12,
+      metadata: {
+        packCode,
+        sessionId: session.id,
+        paymentIntentId:
+          typeof session.payment_intent === "string" ? session.payment_intent : session.payment_intent?.id,
+        grantKey: `topup:${session.id}`,
+      },
     });
-    if (!already) {
-      await grantPdfCredits({
-        organizationId: orgId,
-        kind,
-        quantity,
-        source: "topup",
-        expiryMonths: 12,
-        metadata: { packCode, sessionId: session.id, grantKey: `topup:${session.id}` },
-      });
-    }
-    if (session.metadata.auto === "true") {
-      const monthKey = new Date().toISOString().slice(0, 7);
-      const [settings] = await db
-        .select()
-        .from(billingOrgSettings)
-        .where(eq(billingOrgSettings.organizationId, orgId))
-        .limit(1);
-      const prev =
-        settings?.autoTopupMonthKey === monthKey ? settings.autoTopupCountThisMonth || 0 : 0;
-      await db
-        .insert(billingOrgSettings)
-        .values({
-          organizationId: orgId,
-          autoTopupCountThisMonth: prev + 1,
-          autoTopupMonthKey: monthKey,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: billingOrgSettings.organizationId,
-          set: {
-            autoTopupCountThisMonth: prev + 1,
-            autoTopupMonthKey: monthKey,
-            updatedAt: new Date(),
-          },
-        });
-    }
     return { handled: true, type: "topup" };
   }
 
   if (session.metadata.managedUnit === "true") {
-    const capacity = Number(session.metadata.capacity || 0);
-    const cycle = (session.metadata.cycle || "monthly") as "monthly" | "yearly";
-    const stripeSubId =
-      typeof session.subscription === "string"
-        ? session.subscription
-        : session.subscription?.id || null;
-    const now = new Date();
-    await db
-      .insert(billingSubscriptions)
-      .values({
-        organizationId: orgId,
-        planCode: "pm_managed_unit",
-        cycle,
-        status: "active",
-        pricingModel: "managed_unit",
-        customerSegment: "operator",
-        subscribedCapacity: capacity,
-        periodStart: now,
-        creditGrantAnchor: now,
-        subscriptionYearStart: now,
-        stripeCustomerId:
-          typeof session.customer === "string" ? session.customer : session.customer?.id,
-        stripeSubscriptionId: stripeSubId,
-        amountMinorFrozen: Number(session.amount_total || 0) || null,
-        currency: "GBP",
-      })
-      .onConflictDoUpdate({
-        target: billingSubscriptions.organizationId,
-        set: {
-          planCode: "pm_managed_unit",
-          cycle,
-          status: "active",
-          pricingModel: "managed_unit",
-          customerSegment: "operator",
-          subscribedCapacity: capacity,
-          periodStart: now,
-          creditGrantAnchor: now,
-          subscriptionYearStart: now,
-          stripeSubscriptionId: stripeSubId,
-          updatedAt: now,
-        },
-      });
+    const { syncManagedSubscription } = await import("./managedUnitSubscription");
+    const { ensureOperatorOnManagedUnit } = await import("./managedUnitService");
+    await ensureOperatorOnManagedUnit(orgId);
+    await syncManagedSubscription(orgId, {
+      stripeSubscriptionId:
+        typeof session.subscription === "string" ? session.subscription : session.subscription?.id,
+    });
     return { handled: true, type: "managed_unit" };
   }
 

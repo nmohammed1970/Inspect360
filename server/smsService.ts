@@ -174,20 +174,39 @@ async function markSmsLog(
     .where(eq(smsDeliveryLog.id, id));
 }
 
-export type SendTenantSmsInput = {
+type SmsDelivery = {
   organizationId: string;
   tenantUserId?: string | null;
   phone?: string | null;
   eventType: string;
   eventKey: string;
-  templateBody: string;
-  vars: Record<string, string>;
+  text: string;
 };
 
 /**
- * Idempotent tenant SMS. Never throws — failures are logged only.
+ * Credits one message costs this organisation, or null when it cannot be sent on its terms.
+ * Managed-unit allowances are priced for UK numbers. Other destinations cost more, so they are only
+ * sent once an administrator has set how many credits each segment uses.
  */
-export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
+async function smsCreditsFor(organizationId: string, e164: string, text: string): Promise<number | null> {
+  const { smsCreditsForMessage } = await import("@shared/billingFinancialMath");
+  const segments = smsCreditsForMessage(text);
+  if (e164.startsWith("+44")) return segments;
+  const { getOrgSubscription } = await import("./billing/managedUnitService");
+  const sub = await getOrgSubscription(organizationId);
+  if (sub?.pricingModel !== "managed_unit") return segments;
+  const { getSubscriptionConfig } = await import("./billing/pricingVersions");
+  if ((await getSubscriptionConfig(sub)).smsPerUnitPerMonth === 0) return segments;
+  const { getConfigValue } = await import("./billing/catalogService");
+  const perSegment = Number(await getConfigValue("sms_international_credits_per_segment", ""));
+  return Number.isInteger(perSegment) && perSegment > 0 ? segments * perSegment : null;
+}
+
+/**
+ * The one path for customer SMS: claim (so a message is never sent twice), take credits, send, and
+ * give the credits back if the provider refuses it. Never throws.
+ */
+async function deliverSms(input: SmsDelivery): Promise<void> {
   try {
     if (!isSmsEnabled()) {
       console.log(
@@ -197,14 +216,7 @@ export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
     }
 
     const e164 = normalizePhoneForSms(input.phone);
-    const claim = await claimSmsLog({
-      organizationId: input.organizationId,
-      tenantUserId: input.tenantUserId,
-      eventType: input.eventType,
-      eventKey: input.eventKey,
-      recipientPhone: e164,
-    });
-
+    const claim = await claimSmsLog({ ...input, recipientPhone: e164 });
     if (claim === "duplicate") {
       console.log(
         `[SMS] Duplicate skipped type=${input.eventType} key=${input.eventKey} org=${input.organizationId}`,
@@ -212,83 +224,55 @@ export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
       return;
     }
     if ("error" in claim) return;
+    const stop = async (status: string, lastError: string) => {
+      await markSmsLog(claim.id, { status, lastError, recipientPhone: e164 });
+      console.log(`[SMS] ${status} type=${input.eventType} org=${input.organizationId}`);
+    };
 
-    if (!e164) {
-      await markSmsLog(claim.id, {
-        status: "skipped_no_phone",
-        lastError: "Missing or invalid tenant phone number",
+    if (!e164) return void (await stop("skipped_no_phone", "Missing or invalid phone number"));
+    const text = input.text.trim();
+    if (!text) return void (await stop("failed", "Empty SMS body"));
+
+    const { alertOwners } = await import("./billing/ownerAlerts");
+    const credits = await smsCreditsFor(input.organizationId, e164, text);
+    if (credits === null) {
+      await stop("skipped_international", "International SMS is not enabled for this account");
+      await alertOwners(input.organizationId, {
+        type: "sms_international_blocked",
+        title: "An SMS to a non-UK number was not sent",
+        message: "Your SMS allowance covers UK numbers. Contact support to enable international messages.",
       });
-      console.log(
-        `[SMS] skipped_no_phone type=${input.eventType} tenant=${input.tenantUserId || "n/a"} org=${input.organizationId}`,
-      );
       return;
     }
 
-    const text = substituteSmsVars(input.templateBody, input.vars).trim();
-    if (!text) {
-      await markSmsLog(claim.id, {
-        status: "failed",
-        lastError: "Empty SMS body after template render",
-        recipientPhone: e164,
-      });
-      return;
-    }
-
-    // SMS credits for orgs on self-serve billing_subscriptions. Insufficient → skip (email fallback).
-    let smsCreditsNeeded = 1;
-    let trackSmsCredits = false;
+    const { subscriptionService } = await import("./subscriptionService");
+    const { consumeKindCredits } = await import("./billing/creditRules");
     try {
-      const { getOrgBillingSubscription } = await import("./billing/planLimits");
-      const sub = await getOrgBillingSubscription(input.organizationId);
-      if (sub) {
-        const { smsCreditsForMessage, getBalances } = await import("./billing/creditRules");
-        smsCreditsNeeded = smsCreditsForMessage(text);
-        const bal = await getBalances(input.organizationId);
-        trackSmsCredits = true;
-        if (bal.sms < smsCreditsNeeded) {
-          await markSmsLog(claim.id, {
-            status: "skipped_no_credits",
-            lastError: `Insufficient SMS credits (need ${smsCreditsNeeded}, have ${bal.sms})`,
-            recipientPhone: e164,
-          });
-          console.log(
-            `[SMS] skipped_no_credits type=${input.eventType} org=${input.organizationId}`,
-          );
-          return;
-        }
+      await consumeKindCredits({
+        organizationId: input.organizationId,
+        kind: "sms",
+        quantity: credits,
+        linkedEntityType: "sms_delivery",
+        linkedEntityId: claim.id,
+        notes: `SMS ${input.eventType}`,
+      });
+    } catch (error: any) {
+      if (error?.code !== "INSUFFICIENT_CREDITS") {
+        return void (await stop("failed", error?.message || "Could not take SMS credits"));
       }
-    } catch (creditErr: any) {
-      console.warn("[SMS] credit check skipped:", creditErr?.message || creditErr);
-      trackSmsCredits = false;
+      await stop("skipped_no_credits", error.message);
+      await alertOwners(input.organizationId, {
+        type: "sms_credits_exhausted",
+        title: "SMS messages are not being sent",
+        message: "You have run out of SMS credits. Buy more in Billing to resume text messages.",
+      });
+      return;
     }
 
     const result = await sendTextMagicSms({ to: e164, text });
     if (!result.ok) {
-      await markSmsLog(claim.id, {
-        status: "failed",
-        lastError: result.error,
-        recipientPhone: e164,
-      });
-      console.error(
-        `[SMS] Send failed type=${input.eventType} org=${input.organizationId}: ${result.error}`,
-      );
-      return;
-    }
-
-    if (trackSmsCredits) {
-      try {
-        const { consumeKindCredits } = await import("./billing/creditRules");
-        await consumeKindCredits({
-          organizationId: input.organizationId,
-          kind: "sms",
-          quantity: smsCreditsNeeded,
-          linkedEntityType: "sms_delivery",
-          linkedEntityId: claim.id,
-          notes: `SMS ${input.eventType}`,
-        });
-      } catch (consumeErr: any) {
-        console.error("[SMS] credit consume failed after send:", consumeErr?.message || consumeErr);
-      }
+      await subscriptionService.returnConsumedCredits("sms_delivery", claim.id, "SMS was not sent");
+      return void (await stop("failed", result.error));
     }
 
     await markSmsLog(claim.id, {
@@ -297,18 +281,31 @@ export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
       recipientPhone: e164,
       sentAt: new Date(),
     });
-    console.log(
-      `[SMS] Sent type=${input.eventType} org=${input.organizationId} tenant=${input.tenantUserId || "n/a"}`,
-    );
+    const { recordCostEvent } = await import("./billing/costEvents");
+    await recordCostEvent({
+      organizationId: input.organizationId,
+      workflowType: "sms",
+      workflowId: claim.id,
+      sourceRef: `sms:${claim.id}`,
+      smsSegments: credits,
+    });
+    console.log(`[SMS] Sent type=${input.eventType} org=${input.organizationId}`);
   } catch (e: any) {
     console.error("[SMS] Unexpected error (non-fatal):", e?.message || e);
   }
 }
 
-/**
- * Org-scoped SMS for work-order accept offers (staff/contractor phones).
- * Reuses claim → credit check → TextMagic → consume; never throws.
- */
+export type SendTenantSmsInput = Omit<SmsDelivery, "text"> & {
+  templateBody: string;
+  vars: Record<string, string>;
+};
+
+/** Idempotent tenant SMS from a template. */
+export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
+  await deliverSms({ ...input, text: substituteSmsVars(input.templateBody, input.vars) });
+}
+
+/** Work-order accept offers to staff and contractors. */
 export async function sendWorkOrderAcceptOfferSms(input: {
   organizationId: string;
   workOrderId: string;
@@ -317,107 +314,13 @@ export async function sendWorkOrderAcceptOfferSms(input: {
   text: string;
   attemptId?: string;
 }): Promise<void> {
-  try {
-    if (!isSmsEnabled()) {
-      console.log(
-        `[SMS] Skipped (disabled) type=wo_accept_offer org=${input.organizationId}`,
-      );
-      return;
-    }
-
-    const e164 = normalizePhoneForSms(input.phone);
-    const eventType = "wo_accept_offer";
-    const eventKey = `wo_accept:${input.workOrderId}:${input.teamMemberId}`;
-    const claim = await claimSmsLog({
-      organizationId: input.organizationId,
-      eventType,
-      eventKey,
-      recipientPhone: e164,
-    });
-
-    if (claim === "duplicate") {
-      console.log(`[SMS] Duplicate skipped type=${eventType} key=${eventKey}`);
-      return;
-    }
-    if ("error" in claim) return;
-
-    if (!e164) {
-      await markSmsLog(claim.id, {
-        status: "skipped_no_phone",
-        lastError: "Missing or invalid phone number",
-      });
-      return;
-    }
-
-    const text = (input.text || "").trim();
-    if (!text) {
-      await markSmsLog(claim.id, {
-        status: "failed",
-        lastError: "Empty SMS body",
-        recipientPhone: e164,
-      });
-      return;
-    }
-
-    let smsCreditsNeeded = 1;
-    let trackSmsCredits = false;
-    try {
-      const { getOrgBillingSubscription } = await import("./billing/planLimits");
-      const sub = await getOrgBillingSubscription(input.organizationId);
-      if (sub) {
-        const { smsCreditsForMessage, getBalances } = await import("./billing/creditRules");
-        smsCreditsNeeded = smsCreditsForMessage(text);
-        const bal = await getBalances(input.organizationId);
-        trackSmsCredits = true;
-        if (bal.sms < smsCreditsNeeded) {
-          await markSmsLog(claim.id, {
-            status: "skipped_no_credits",
-            lastError: `Insufficient SMS credits (need ${smsCreditsNeeded}, have ${bal.sms})`,
-            recipientPhone: e164,
-          });
-          return;
-        }
-      }
-    } catch (creditErr: any) {
-      console.warn("[SMS] wo_accept credit check skipped:", creditErr?.message || creditErr);
-      trackSmsCredits = false;
-    }
-
-    const result = await sendTextMagicSms({ to: e164, text });
-    if (!result.ok) {
-      await markSmsLog(claim.id, {
-        status: "failed",
-        lastError: result.error,
-        recipientPhone: e164,
-      });
-      return;
-    }
-
-    if (trackSmsCredits) {
-      try {
-        const { consumeKindCredits } = await import("./billing/creditRules");
-        await consumeKindCredits({
-          organizationId: input.organizationId,
-          kind: "sms",
-          quantity: smsCreditsNeeded,
-          linkedEntityType: "sms_delivery",
-          linkedEntityId: claim.id,
-          notes: `SMS ${eventType}`,
-        });
-      } catch (consumeErr: any) {
-        console.error("[SMS] wo_accept credit consume failed:", consumeErr?.message || consumeErr);
-      }
-    }
-
-    await markSmsLog(claim.id, {
-      status: "sent",
-      providerMessageId: result.messageId,
-      recipientPhone: e164,
-      sentAt: new Date(),
-    });
-  } catch (e: any) {
-    console.error("[SMS] wo_accept unexpected error:", e?.message || e);
-  }
+  await deliverSms({
+    organizationId: input.organizationId,
+    phone: input.phone,
+    eventType: "wo_accept_offer",
+    eventKey: `wo_accept:${input.workOrderId}:${input.teamMemberId}`,
+    text: input.text || "",
+  });
 }
 
 export async function getOrCreateSmsTemplates(organizationId: string) {
@@ -567,7 +470,7 @@ export async function sendTestSms(input: {
       ),
     );
 
-  if (!log || log.status === "failed" || log.status === "skipped_no_phone") {
+  if (log?.status !== "sent") {
     return {
       ok: false,
       message: log?.lastError || "Failed to send test SMS",

@@ -103,6 +103,8 @@ import AdminCreditRequests from "@/pages/AdminCreditRequests";
 import AdminTeam from "@/pages/AdminTeam";
 import AdminUnitPricing from "@/pages/AdminUnitPricing";
 import AdminBillingPricing from "@/pages/AdminBillingPricing";
+import AdminBillingOperations from "@/pages/admin/AdminBillingOperations";
+import AdminEnterprise from "@/pages/admin/AdminEnterprise";
 import AdminPartnerProgramme from "@/pages/admin/partner-programme/AdminPartnerProgramme";
 import PartnerProgrammePortal from "@/pages/PartnerProgrammePortal";
 import { PartnerReferralCapture } from "@/components/PartnerReferralCapture";
@@ -212,6 +214,8 @@ function AppContent() {
     "/admin/quotations",
     "/admin/credit-requests",
     "/admin/billing-pricing",
+    "/admin/billing-operations",
+    "/admin/enterprise",
     "/admin/partner-programme",
     "/admin/templates",
     "/admin/feedback",
@@ -366,6 +370,20 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <AdminBillingPricing />
+              </AdminPageWrapper>
+            )}
+          </Route>
+          <Route path="/admin/billing-operations">
+            {() => (
+              <AdminPageWrapper>
+                <AdminBillingOperations />
+              </AdminPageWrapper>
+            )}
+          </Route>
+          <Route path="/admin/enterprise">
+            {() => (
+              <AdminPageWrapper>
+                <AdminEnterprise />
               </AdminPageWrapper>
             )}
           </Route>
@@ -550,6 +568,20 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <AdminBillingPricing />
+              </AdminPageWrapper>
+            )}
+          </Route>
+          <Route path="/admin/billing-operations">
+            {() => (
+              <AdminPageWrapper>
+                <AdminBillingOperations />
+              </AdminPageWrapper>
+            )}
+          </Route>
+          <Route path="/admin/enterprise">
+            {() => (
+              <AdminPageWrapper>
+                <AdminEnterprise />
               </AdminPageWrapper>
             )}
           </Route>

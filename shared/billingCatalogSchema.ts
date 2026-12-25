@@ -5,6 +5,8 @@ import {
   text,
   integer,
   boolean,
+  bigint,
+  numeric,
   timestamp,
   jsonb,
   index,
@@ -12,6 +14,7 @@ import {
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
+import type { ManagedUnitPricingConfig } from "./managedUnitPricing";
 
 /** Nov 2026 self-serve billing catalog (versioned). Amounts in integer minor units (pence). */
 
@@ -165,6 +168,14 @@ export const billingSubscriptions = pgTable(
     pricingModel: varchar("pricing_model", { length: 32 }).notNull().default("legacy"),
     customerSegment: varchar("customer_segment", { length: 32 }).notNull().default("operator"),
     subscribedCapacity: integer("subscribed_capacity"),
+    /** Managed-unit pricing version this subscription was last confirmed on. */
+    managedPricingVersionId: varchar("managed_pricing_version_id"),
+    enterpriseContractId: varchar("enterprise_contract_id"),
+    /** Entitlements are only issued for time covered by a paid invoice (or approved invoice terms). */
+    paidThrough: timestamp("paid_through"),
+    lastPaidInvoiceId: varchar("last_paid_invoice_id"),
+    /** Quote whose payment is still outstanding. */
+    pendingQuoteId: varchar("pending_quote_id"),
     pendingCapacity: integer("pending_capacity"),
     pendingCapacityAmountMinor: integer("pending_capacity_amount_minor"),
     creditGrantAnchor: timestamp("credit_grant_anchor"),
@@ -186,6 +197,13 @@ export const billingOrgSettings = pgTable("billing_org_settings", {
   autoTopupPackCode: varchar("auto_topup_pack_code", { length: 64 }),
   autoTopupCountThisMonth: integer("auto_topup_count_this_month").notNull().default(0),
   autoTopupMonthKey: varchar("auto_topup_month_key", { length: 7 }), // YYYY-MM
+  /** Buy when the inspection balance is at or below this. */
+  autoTopupThreshold: integer("auto_topup_threshold").notNull().default(5),
+  /** Maximum automatic spend per calendar month, ex VAT. Null = purchase-count limit only. */
+  autoTopupMonthlyCapMinor: integer("auto_topup_monthly_cap_minor"),
+  autoTopupConsentAt: timestamp("auto_topup_consent_at"),
+  autoTopupConsentBy: varchar("auto_topup_consent_by"),
+  autoTopupPausedReason: text("auto_topup_paused_reason"),
   moneyBackEligibleUntil: timestamp("money_back_eligible_until"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -200,6 +218,9 @@ export const billingWebhookEvents = pgTable(
     payloadJson: jsonb("payload_json"),
     processedAt: timestamp("processed_at"),
     error: text("error"),
+    attemptCount: integer("attempt_count").notNull().default(0),
+    lastError: text("last_error"),
+    organizationId: varchar("organization_id"),
     createdAt: timestamp("created_at").defaultNow(),
   },
   (t) => [index("idx_billing_webhook_events_type").on(t.eventType)],
@@ -298,7 +319,8 @@ export const billingQuotes = pgTable(
   {
     id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
     organizationId: varchar("organization_id"),
-    kind: varchar("kind", { length: 32 }).notNull(), // subscription | capacity_change | inspection_topup | migration
+    // subscription | change | enterprise | inspection_topup | sms_topup | auto_topup | migration
+    kind: varchar("kind", { length: 32 }).notNull(),
     cycle: varchar("cycle", { length: 16 }),
     beforeCapacity: integer("before_capacity"),
     afterCapacity: integer("after_capacity"),
@@ -310,13 +332,204 @@ export const billingQuotes = pgTable(
     additionalCredits: integer("additional_credits"),
     currency: varchar("currency", { length: 3 }).notNull().default("GBP"),
     providerPreviewId: varchar("provider_preview_id"),
+    // review | pending_payment | scheduled | applied | expired | superseded | canceled | failed
     status: varchar("status", { length: 32 }).notNull().default("draft"),
-    payloadJson: jsonb("payload_json"),
+    pricingVersionId: varchar("pricing_version_id"),
+    enterpriseContractId: varchar("enterprise_contract_id"),
+    expiresAt: timestamp("expires_at"),
+    providerPriceId: varchar("provider_price_id"),
+    providerSessionId: varchar("provider_session_id"),
+    providerInvoiceId: varchar("provider_invoice_id"),
+    createdBy: varchar("created_by"),
+    acceptedBy: varchar("accepted_by"),
+    acceptedAt: timestamp("accepted_at"),
+    payloadJson: jsonb("payload_json").$type<Record<string, any>>(),
     createdAt: timestamp("created_at").defaultNow(),
     updatedAt: timestamp("updated_at").defaultNow(),
   },
-  (t) => [index("idx_billing_quotes_org_status").on(t.organizationId, t.status)],
+  (t) => [
+    index("idx_billing_quotes_org_status").on(t.organizationId, t.status),
+    index("idx_billing_quotes_provider_invoice").on(t.providerInvoiceId),
+    uniqueIndex("uidx_billing_quotes_open_auto_topup")
+      .on(t.organizationId)
+      .where(sql`kind = 'auto_topup' and status = 'pending_payment'`),
+  ],
 );
+
+/** Versioned managed-unit pricing. Exactly one version is active; activated versions never change. */
+export const managedUnitPricingVersions = pgTable(
+  "managed_unit_pricing_versions",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    label: varchar("label", { length: 128 }).notNull().unique(),
+    status: varchar("status", { length: 16 }).notNull().default("draft"), // draft | active | retired
+    configJson: jsonb("config_json").$type<ManagedUnitPricingConfig>().notNull(),
+    notes: text("notes"),
+    effectiveFrom: timestamp("effective_from"),
+    effectiveTo: timestamp("effective_to"),
+    createdBy: varchar("created_by"),
+    activatedBy: varchar("activated_by"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uidx_managed_unit_pricing_active").on(t.status).where(sql`status = 'active'`),
+  ],
+);
+
+/** One row per organisation, credit kind and entitlement period. The single record of what was issued. */
+export const billingEntitlementWindows = pgTable(
+  "billing_entitlement_windows",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id").notNull(),
+    creditKind: varchar("credit_kind", { length: 32 }).notNull(), // inspection | sms
+    windowStart: timestamp("window_start").notNull(),
+    windowEnd: timestamp("window_end").notNull(),
+    /** When credits issued from this window expire. */
+    creditsExpireAt: timestamp("credits_expire_at").notNull(),
+    /** Full-window allowance at the current capacity. */
+    allowance: integer("allowance").notNull(),
+    /** Allowance earned so far, including prorated changes. */
+    accrued: numeric("accrued", { precision: 14, scale: 6 }).notNull(),
+    issued: integer("issued").notNull().default(0),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uidx_billing_entitlement_window").on(t.organizationId, t.creditKind, t.windowStart),
+  ],
+);
+
+/** Something a person must look at: used credits on a refund, failed grants, mismatches. */
+export const billingExceptions = pgTable(
+  "billing_exceptions",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    organizationId: varchar("organization_id"),
+    type: varchar("type", { length: 64 }).notNull(),
+    dedupeKey: varchar("dedupe_key", { length: 255 }).notNull().unique(),
+    message: text("message").notNull(),
+    detailsJson: jsonb("details_json").$type<Record<string, unknown>>(),
+    status: varchar("status", { length: 16 }).notNull().default("open"), // open | resolved
+    resolvedBy: varchar("resolved_by"),
+    resolvedAt: timestamp("resolved_at"),
+    resolutionNote: text("resolution_note"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [index("idx_billing_exceptions_status").on(t.status, t.createdAt)],
+);
+
+export const ENQUIRY_STATUSES = [
+  "new",
+  "contacted",
+  "qualified",
+  "proposal_sent",
+  "accepted",
+  "closed",
+] as const;
+export type EnquiryStatus = (typeof ENQUIRY_STATUSES)[number];
+
+export const ENQUIRY_SECTORS = [
+  "build_to_rent",
+  "lettings",
+  "pbsa",
+  "housing",
+  "block_management",
+  "hmo",
+  "other",
+] as const;
+
+export const enterpriseEnquiries = pgTable(
+  "enterprise_enquiries",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    reference: varchar("reference", { length: 32 }).notNull().unique(),
+    /** Stops a retried submission creating a second lead. */
+    submissionKey: varchar("submission_key", { length: 64 }).notNull().unique(),
+    kind: varchar("kind", { length: 32 }).notNull().default("units"), // units | inspection_credits
+    organizationId: varchar("organization_id"),
+    userId: varchar("user_id"),
+    name: varchar("name", { length: 160 }).notNull(),
+    company: varchar("company", { length: 200 }).notNull(),
+    email: varchar("email", { length: 254 }).notNull(),
+    phone: varchar("phone", { length: 40 }),
+    jobTitle: varchar("job_title", { length: 120 }),
+    units: integer("units").notNull(),
+    sector: varchar("sector", { length: 32 }).notNull(),
+    challenges: text("challenges"),
+    marketingConsent: boolean("marketing_consent").notNull().default(false),
+    marketingConsentAt: timestamp("marketing_consent_at"),
+    status: varchar("status", { length: 24 }).notNull().default("new").$type<EnquiryStatus>(),
+    ownerAdminId: varchar("owner_admin_id"),
+    notifiedAt: timestamp("notified_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    index("idx_enterprise_enquiries_status").on(t.status, t.createdAt),
+    index("idx_enterprise_enquiries_email").on(t.email),
+  ],
+);
+
+export const enterpriseEnquiryEvents = pgTable(
+  "enterprise_enquiry_events",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    enquiryId: varchar("enquiry_id").notNull().references(() => enterpriseEnquiries.id),
+    eventType: varchar("event_type", { length: 32 }).notNull(), // created | status_changed | note | notified
+    fromStatus: varchar("from_status", { length: 24 }),
+    toStatus: varchar("to_status", { length: 24 }),
+    note: text("note"),
+    actorId: varchar("actor_id"),
+    createdAt: timestamp("created_at").defaultNow(),
+  },
+  (t) => [index("idx_enterprise_enquiry_events").on(t.enquiryId, t.createdAt)],
+);
+
+export const enterpriseContracts = pgTable(
+  "enterprise_contracts",
+  {
+    id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+    reference: varchar("reference", { length: 32 }).notNull(),
+    version: integer("version").notNull().default(1),
+    organizationId: varchar("organization_id").notNull(),
+    enquiryId: varchar("enquiry_id"),
+    // draft | approved | sent | accepted | active | superseded | rejected | withdrawn
+    status: varchar("status", { length: 16 }).notNull().default("draft"),
+    capacity: integer("capacity").notNull(),
+    cycle: varchar("cycle", { length: 16 }).notNull(),
+    amountMinor: integer("amount_minor").notNull(),
+    inspectionsPerUnitPerYear: integer("inspections_per_unit_per_year").notNull(),
+    smsPerUnitPerMonth: integer("sms_per_unit_per_month").notNull(),
+    paymentTerms: varchar("payment_terms", { length: 16 }).notNull().default("card"), // card | invoice
+    invoiceDueDays: integer("invoice_due_days"),
+    termMonths: integer("term_months").notNull().default(12),
+    customerNotes: text("customer_notes"),
+    /** Admin only. Never returned to customers. */
+    internalNotes: text("internal_notes"),
+    validUntil: timestamp("valid_until"),
+    createdBy: varchar("created_by").notNull(),
+    approvedBy: varchar("approved_by"),
+    approvedAt: timestamp("approved_at"),
+    sentAt: timestamp("sent_at"),
+    acceptedBy: varchar("accepted_by"),
+    acceptedAt: timestamp("accepted_at"),
+    activatedAt: timestamp("activated_at"),
+    createdAt: timestamp("created_at").defaultNow(),
+    updatedAt: timestamp("updated_at").defaultNow(),
+  },
+  (t) => [
+    uniqueIndex("uidx_enterprise_contract_version").on(t.reference, t.version),
+    index("idx_enterprise_contracts_org").on(t.organizationId, t.status),
+  ],
+);
+
+export type BillingQuote = typeof billingQuotes.$inferSelect;
+export type ManagedUnitPricingVersion = typeof managedUnitPricingVersions.$inferSelect;
+export type EnterpriseEnquiry = typeof enterpriseEnquiries.$inferSelect;
+export type EnterpriseContract = typeof enterpriseContracts.$inferSelect;
 
 export const ivyCostLedger = pgTable(
   "ivy_cost_ledger",
@@ -335,9 +548,17 @@ export const ivyCostLedger = pgTable(
     humanReview: boolean("human_review").notNull().default(false),
     estimatedCostMinor: integer("estimated_cost_minor"),
     actualCostMinor: integer("actual_cost_minor"),
+    /** Millionths of a pound: single AI calls and SMS segments cost well under a penny. */
+    costMicros: bigint("cost_micros", { mode: "number" }),
+    smsSegments: integer("sms_segments"),
+    /** Unique per billable event so retries do not count cost twice. */
+    sourceRef: varchar("source_ref", { length: 255 }),
     createdAt: timestamp("created_at").defaultNow(),
   },
-  (t) => [index("idx_ivy_cost_ledger_org_created").on(t.organizationId, t.createdAt)],
+  (t) => [
+    index("idx_ivy_cost_ledger_org_created").on(t.organizationId, t.createdAt),
+    uniqueIndex("uidx_ivy_cost_ledger_source").on(t.sourceRef),
+  ],
 );
 
 export const billingReconciliationRuns = pgTable(

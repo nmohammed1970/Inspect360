@@ -30,6 +30,8 @@ import {
 import { cn } from "@/lib/utils";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
+import { ManagedUnitPricingVersions } from "@/components/billing/ManagedUnitPricingVersions";
+import { formatGbp, minorToPounds, poundsToMinor } from "@/lib/billing";
 
 type PriceVersion = {
   id: string;
@@ -69,23 +71,6 @@ type AdminCatalog = {
 
 /** Catalog seed rule: yearly = monthly × 10 (2 months free), except PAYG. */
 const YEARLY_FROM_MONTHLY = 10;
-
-function minorToPounds(minor: number) {
-  return (minor / 100).toFixed(2);
-}
-
-function poundsToMinor(pounds: string) {
-  const n = Number(pounds);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 100);
-}
-
-function formatGbp(minor: number) {
-  return new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency: "GBP",
-  }).format(minor / 100);
-}
 
 function tabLabel(tab: string) {
   if (tab === "property_management") return "Property Management";
@@ -661,7 +646,7 @@ export default function AdminBillingPricing() {
         </CardContent>
       </Card>
 
-      <ManagedUnitAdminRates />
+      <ManagedUnitPricingVersions />
 
       {/* Platform config */}
       <Card className="shadow-none">

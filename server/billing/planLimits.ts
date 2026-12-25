@@ -901,6 +901,11 @@ export async function cancelAtPeriodEnd(organizationId: string, userId: string) 
     throw err;
   }
   const stripe = await getUncachableStripeClient();
+  if (sub.pricingModel === "managed_unit" && (sub.scheduledCycle || sub.pendingCapacity)) {
+    // Stripe will not cancel a subscription that still has a change booked for renewal.
+    const { cancelScheduledChange } = await import("./managedUnitSubscription");
+    await cancelScheduledChange(organizationId, userId);
+  }
   await stripe.subscriptions.update(sub.stripeSubscriptionId, {
     cancel_at_period_end: true,
   });

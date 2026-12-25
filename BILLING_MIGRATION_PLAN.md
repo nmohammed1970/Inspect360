@@ -1,5 +1,7 @@
 # Managed-unit migration plan
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 Existing customers are not switched automatically.
 
 1. Run the admin dry-run: current fee vs proposed managed-unit fee, counted units, inspection-company flag.

@@ -1,5 +1,7 @@
 # Billing database impact
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 All changes are additive. No financial history tables are dropped or truncated.
 
 ## Existing tables extended

@@ -1,5 +1,7 @@
 # Proration and quote examples
 
+> Tiered pricing changes parts of this page. See [the release guide](docs/BILLING_TIERED_PRICING.md) first.
+
 All amounts are integer pence, exclusive of VAT.
 
 ## Monthly quotes

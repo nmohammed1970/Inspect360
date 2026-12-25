@@ -5,7 +5,6 @@ import { Card, CardContent, CardDescription, CardFooter, CardHeader, CardTitle }
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Separator } from "@/components/ui/separator";
 import {
   Loader2,
   AlertCircle,
@@ -13,12 +12,9 @@ import {
   Building2,
   Users,
   Receipt,
-  Zap,
   CreditCard,
   MessageSquare,
   Check,
-  ChevronDown,
-  ChevronUp,
 } from "lucide-react";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
@@ -30,11 +26,12 @@ import {
   COMPANY_MODULE_META,
   companyModuleAccessFromPlan,
   isAiInspectionsPlanCode,
-  isPropertyManagementPlanCode,
   type CatalogModuleFlag,
   type CompanyModuleKey,
 } from "@shared/companyModules";
-import { ManagedUnitBillingPanel } from "@/components/ManagedUnitBillingPanel";
+import { ManagedUnitBillingPanel, useManagedOverview } from "@/components/ManagedUnitBillingPanel";
+import { AutoTopupCard } from "@/components/billing/AutoTopupCard";
+import { formatGbp, refreshBilling, usePublicPricing } from "@/lib/billing";
 import { useAuth } from "@/hooks/useAuth";
 
 const PLAN_LABELS: Record<string, string> = {
@@ -48,6 +45,9 @@ const PLAN_LABELS: Record<string, string> = {
   ai_high_volume: "High volume",
 };
 
+/** Operators are priced by managed unit; only inspection companies choose a plan here. */
+const PLAN_TAB = "ai_inspections";
+
 /** Same order as Settings → Internal Modules. */
 const PLAN_CARD_MODULE_ORDER: CompanyModuleKey[] = [
   "tenancies",
@@ -55,131 +55,6 @@ const PLAN_CARD_MODULE_ORDER: CompanyModuleKey[] = [
   "compliance",
   "maintenance",
   "hmo_compliance",
-];
-
-/** Marketing chrome for Property Operations cards (catalog-aligned only). */
-const PM_PLAN_UI: Record<
-  string,
-  {
-    eyebrow: string;
-    tagline: string;
-    inheritLabel?: string;
-    features: string[];
-    enterpriseQuotas?: Array<{ value: string; label: string }>;
-  }
-> = {
-  pm_essentials: {
-    eyebrow: "MANAGE",
-    tagline: "Core property management, inspections and compliance.",
-    features: [
-      "Property & block management",
-      "Tenancies & rental records",
-      "AI inspections & reports",
-      "Compliance & expiry alerts",
-      "Tenant portal & app",
-      "Intelligent scheduling",
-    ],
-  },
-  pm_professional: {
-    eyebrow: "AUTOMATE",
-    tagline: "Reduce manual work across your property operations.",
-    inheritLabel: "Everything in Essentials, plus",
-    features: [
-      "Intelligent maintenance management",
-      "Work orders & contractor allocation",
-      "Maintenance quotations & approvals",
-    ],
-  },
-  pm_business: {
-    eyebrow: "CONTROL",
-    tagline: "Oversee complex operations, compliance and portfolio risk.",
-    inheritLabel: "Everything in Professional, plus",
-    features: ["HMO Compliance Intelligence"],
-  },
-  pm_enterprise: {
-    eyebrow: "SCALE",
-    tagline: "Connect multiple teams and larger property portfolios.",
-    inheritLabel: "Everything in Business, plus",
-    features: ["Custom integrations & dedicated support"],
-    enterpriseQuotas: [
-      { value: "100+", label: "Properties" },
-      { value: "Custom", label: "Internal Users" },
-      { value: "Volume", label: "Inspection pricing" },
-      { value: "Custom", label: "SMS allowance" },
-    ],
-  },
-};
-
-type ComparisonCell = "yes" | "no" | "addon";
-
-/** Comparison rows that already match catalog entitlements (no aspirational features). */
-const PM_COMPARISON_ROWS: Array<{
-  label: string;
-  cells: Record<"pm_essentials" | "pm_professional" | "pm_business" | "pm_enterprise", ComparisonCell>;
-}> = [
-  {
-    label: "AI inspections, reports & scheduling",
-    cells: {
-      pm_essentials: "yes",
-      pm_professional: "yes",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "Tenancies, rentals & tenant portal",
-    cells: {
-      pm_essentials: "yes",
-      pm_professional: "yes",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "Compliance & expiry alerts",
-    cells: {
-      pm_essentials: "yes",
-      pm_professional: "yes",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "Work orders & maintenance",
-    cells: {
-      pm_essentials: "no",
-      pm_professional: "yes",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "HMO Compliance Intelligence",
-    cells: {
-      pm_essentials: "addon",
-      pm_professional: "addon",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "Extra user seats",
-    cells: {
-      pm_essentials: "no",
-      pm_professional: "yes",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
-  {
-    label: "Property packs (+10)",
-    cells: {
-      pm_essentials: "no",
-      pm_professional: "no",
-      pm_business: "yes",
-      pm_enterprise: "yes",
-    },
-  },
 ];
 
 /** Internal Modules included on a plan (excludes add-ons until purchased). */
@@ -241,14 +116,6 @@ function planLabel(code?: string | null, fallbackName?: string | null) {
   return PLAN_LABELS[code] || code.replace(/^pm_|^ai_/, "").replace(/_/g, " ");
 }
 
-function formatGbp(minor: number, currency = "gbp") {
-  return new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency: currency.toUpperCase(),
-    maximumFractionDigits: minor % 100 === 0 ? 0 : 2,
-  }).format(minor / 100);
-}
-
 function statusMeta(status?: string | null) {
   const s = (status || "unknown").toLowerCase();
   // Legacy "trialing" (purchase trial removed) is shown as Active.
@@ -287,15 +154,10 @@ export default function Billing() {
   const search = useSearch();
   const { toast } = useToast();
   const [portalBusy, setPortalBusy] = useState(false);
-  const [autoBusy, setAutoBusy] = useState(false);
   const [checkoutBusy, setCheckoutBusy] = useState<string | null>(null);
   const [topupBusy, setTopupBusy] = useState<string | null>(null);
-  const [planTab, setPlanTab] = useState<"property_management" | "ai_inspections">(
-    "ai_inspections",
-  );
   const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("monthly");
   const [cycleTouched, setCycleTouched] = useState(false);
-  const [showComparison, setShowComparison] = useState(true);
 
   const {
     data: balance,
@@ -364,7 +226,7 @@ export default function Billing() {
         const data = await res.json();
         if (cancelled) return;
         if (!res.ok) throw new Error(data.message || "Confirm failed");
-        await Promise.all([refetchV2(), refetchBalance()]);
+        await refreshBilling();
         toast({
           title: topupOk ? "Top-up complete" : "Subscription activated",
           description:
@@ -432,6 +294,10 @@ export default function Billing() {
     (isAiInspectionsPlanCode(v2?.subscription?.planCode) ||
       v2?.subscription?.customerSegment === "inspection_company");
   const isOperatorBilling = Boolean(v2 || limits) && !isInspectionCompany;
+  const isOwner = user?.role === "owner";
+  const { data: overview } = useManagedOverview(isOperatorBilling);
+  const managedPricing = overview?.managed ? overview.pricing : null;
+  const { data: publicPricing } = usePublicPricing();
 
   const { data: status } = useQuery<{
     photosPerCredit: number;
@@ -446,10 +312,10 @@ export default function Billing() {
     prices?: Array<{ planCode: string; cycle: string; amountMinor: number }>;
     addons?: CatalogAddon[];
   }>({
-    queryKey: ["/api/billing/catalog", planTab, billingCycle],
+    queryKey: ["/api/billing/catalog", PLAN_TAB, billingCycle],
     queryFn: async () => {
       const res = await fetch(
-        `/api/billing/catalog?tab=${encodeURIComponent(planTab)}&cycle=${encodeURIComponent(billingCycle)}`,
+        `/api/billing/catalog?tab=${PLAN_TAB}&cycle=${encodeURIComponent(billingCycle)}`,
         { credentials: "include", cache: "no-store" },
       );
       if (res.status === 404) return { plans: [], addons: [] };
@@ -462,12 +328,12 @@ export default function Billing() {
     const list = catalog?.plans || [];
     const prices = catalog?.prices || [];
     return list
-      .filter((p) => p.tab === planTab || !p.tab)
+      .filter((p) => p.tab === PLAN_TAB || !p.tab)
       .map((p) => ({
         ...p,
         prices: prices.filter((pr) => pr.planCode === p.code),
       }));
-  }, [catalog, planTab]);
+  }, [catalog]);
 
   const allInspectionPacks = useMemo(
     () => (topupPacks?.packs || []).filter((p) => p.kind === "inspection"),
@@ -477,7 +343,6 @@ export default function Billing() {
     () => (topupPacks?.packs || []).filter((p) => p.kind === "sms"),
     [topupPacks],
   );
-  const autoTopupPacks = allInspectionPacks.slice(0, 3);
 
   async function openPortal() {
     setPortalBusy(true);
@@ -495,19 +360,6 @@ export default function Billing() {
       });
     } finally {
       setPortalBusy(false);
-    }
-  }
-
-  async function saveAutoTopup(enabled: boolean, packCode: string | null) {
-    setAutoBusy(true);
-    try {
-      await apiRequest("PUT", "/api/billing/v2/auto-topup", { enabled, packCode });
-      toast({ title: enabled ? "Auto top-up enabled" : "Auto top-up disabled" });
-      refetchV2();
-    } catch (e: any) {
-      toast({ title: "Update failed", description: e.message, variant: "destructive" });
-    } finally {
-      setAutoBusy(false);
     }
   }
 
@@ -604,7 +456,7 @@ export default function Billing() {
     try {
       await apiRequest("POST", "/api/billing/analytics", {
         eventName: "enquire_click",
-        metadata: { planCode, tab: planTab, cycle: billingCycle },
+        metadata: { planCode, tab: PLAN_TAB, cycle: billingCycle },
       });
     } catch {
       /* non-blocking */
@@ -682,7 +534,7 @@ export default function Billing() {
           titleTestId="text-page-title"
           description={
             isOperatorBilling
-              ? "Inspect360 + IVY is billed by managed units. Prices exclude VAT."
+              ? "One platform and IVY, your AI property operations employee, priced by the units you manage."
               : "Inspection-company volume pricing. Prices exclude VAT."
           }
           actions={
@@ -697,28 +549,30 @@ export default function Billing() {
                 <Button variant="outline" asChild>
                   <a href="#plans">View plans</a>
                 </Button>
-              ) : (
+              ) : isOwner && managedPricing ? (
                 <Button variant="outline" asChild>
-                  <a href="#capacity">Manage capacity</a>
+                  <a href="#capacity">Change plan</a>
                 </Button>
-              )}
-              <Button onClick={openPortal} disabled={portalBusy}>
-                {portalBusy ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <>
-                    <ExternalLink className="h-4 w-4 mr-2" />
-                    Manage billing
-                  </>
-                )}
-              </Button>
+              ) : null}
+              {isOwner ? (
+                <Button onClick={openPortal} disabled={portalBusy}>
+                  {portalBusy ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <>
+                      <ExternalLink className="h-4 w-4 mr-2" />
+                      Manage billing
+                    </>
+                  )}
+                </Button>
+              ) : null}
             </div>
           }
         />
 
-        {user?.role !== "owner" ? (
+        {!isOwner ? (
           <p className="billing-glass-banner px-4 py-3 text-sm text-muted-foreground">
-            You can view inspection availability here. Only the organisation owner can change payment or capacity.
+            You can see your plan and credits here. Only your organisation's owner can buy credits or change the plan.
           </p>
         ) : null}
 
@@ -751,7 +605,7 @@ export default function Billing() {
                   ? "AI generation is paused until you top up — offline capture still works."
                   : `${inspectionCredits} credits remaining.`}{" "}
                 <a href={isOperatorBilling ? "#extra-inspections" : "#topups"} className="font-medium text-foreground underline underline-offset-2">
-                  {isOperatorBilling ? "Buy extra inspections" : "Buy credits"}
+                  Buy credits
                 </a>
                 </p>
             </div>
@@ -827,7 +681,7 @@ export default function Billing() {
                       </Badge>
                     </div>
                     <p className="text-sm text-muted-foreground">
-                      Payment was not completed, so Essentials is not active yet. Finish checkout
+                      Payment was not completed, so your plan is not active yet. Finish checkout
                       (or start again below) — plan and included credits apply only after Stripe
                       confirms the subscription.
                     </p>
@@ -1028,10 +882,7 @@ export default function Billing() {
           ) : (
             <>
               <div
-                className={cn(
-                  "grid gap-3 md:gap-4 md:grid-cols-2",
-                  planTab === "property_management" ? "xl:grid-cols-4" : "xl:grid-cols-3",
-                )}
+                className="grid gap-3 md:gap-4 md:grid-cols-2 xl:grid-cols-3"
               >
                 {plans.map((plan) => {
                   const price =
@@ -1045,12 +896,6 @@ export default function Billing() {
                   const isCurrentCycle = isSamePlan && (subCycle || billingCycle) === billingCycle;
                   const isCycleChange = isSamePlan && !isCurrentCycle;
                   const isPendingTarget = pendingPlanCode === plan.code;
-                  const pmUi = PM_PLAN_UI[plan.code];
-                  const isPm = planTab === "property_management" && !!pmUi;
-                  const smsPerMonth =
-                    (plan.smsPerYear || 0) > 0
-                      ? Math.max(1, Math.floor((plan.smsPerYear || 0) / 12))
-                      : null;
                   const planCta = (() => {
                     if (isCurrentCycle) return "Current plan";
                     if (isPendingTarget || hasPendingUpgrade) {
@@ -1060,22 +905,6 @@ export default function Billing() {
                       return billingCycle === "yearly" ? "Switch to yearly" : "Switch to monthly";
                     }
                     if (plan.enquireOnly) return "Contact sales";
-                    if (
-                      hasActivePlan &&
-                      isAiInspectionsPlanCode(currentPlanCode) &&
-                      isPropertyManagementPlanCode(plan.code)
-                    ) {
-                      return `Upgrade to ${plan.name}`;
-                    }
-                    if (hasActivePlan) {
-                      if (plan.code === "pm_essentials") return "Choose Essentials";
-                      if (plan.code === "pm_professional") return "Choose Professional";
-                      if (plan.code === "pm_business") return "Upgrade to Business";
-                      return `Choose ${plan.name}`;
-                    }
-                    if (plan.code === "pm_essentials") return "Choose Essentials";
-                    if (plan.code === "pm_professional") return "Choose Professional";
-                    if (plan.code === "pm_business") return "Upgrade to Business";
                     return `Choose ${plan.name}`;
                   })();
                   return (
@@ -1096,11 +925,6 @@ export default function Billing() {
                         </div>
                       ) : null}
                       <CardHeader className="pb-3 space-y-2">
-                        {pmUi ? (
-                          <p className="text-[11px] font-semibold uppercase tracking-[0.16em] text-primary">
-                            {pmUi.eyebrow}
-                          </p>
-                        ) : null}
                         <div className="flex items-start justify-between gap-2 pr-16">
                           <CardTitle className="text-xl">{plan.name}</CardTitle>
                           <div className="flex flex-wrap gap-1 justify-end">
@@ -1116,7 +940,7 @@ export default function Billing() {
                           </div>
                         </div>
                         <CardDescription>
-                          {pmUi?.tagline || plan.description || null}
+                          {plan.description || null}
                         </CardDescription>
                       </CardHeader>
                       <CardContent className="space-y-4 flex-1">
@@ -1148,68 +972,6 @@ export default function Billing() {
                           </p>
                         )}
 
-                        {isPm && pmUi?.enterpriseQuotas ? (
-                          <div className="grid grid-cols-2 gap-2">
-                            {pmUi.enterpriseQuotas.map((q) => (
-                              <div
-                                key={q.label}
-                                className="billing-metric px-2.5 py-2 text-center"
-                              >
-                                <p className="text-sm font-semibold tabular-nums leading-tight">
-                                  {q.value}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5 leading-tight">
-                                  {q.label}
-                                </p>
-                              </div>
-                            ))}
-                          </div>
-                        ) : isPm ? (
-                          <div className="grid grid-cols-2 gap-2">
-                            {plan.maxProperties != null ? (
-                              <div className="billing-metric px-2.5 py-2 text-center">
-                                <p className="text-sm font-semibold tabular-nums leading-tight">
-                                  {plan.maxProperties}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">Properties</p>
-                              </div>
-                            ) : null}
-                            {plan.maxUsers != null ? (
-                              <div className="billing-metric px-2.5 py-2 text-center">
-                                <p className="text-sm font-semibold tabular-nums leading-tight">
-                                  {plan.maxUsers}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  Internal Users
-                                </p>
-                              </div>
-                            ) : null}
-                            {(billingCycle === "yearly"
-                              ? plan.yearlyInspections
-                              : plan.monthlyInspections) != null ? (
-                              <div className="billing-metric px-2.5 py-2 text-center">
-                                <p className="text-sm font-semibold tabular-nums leading-tight">
-                                  {billingCycle === "yearly"
-                                    ? plan.yearlyInspections
-                                    : plan.monthlyInspections}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  Inspections/{billingCycle === "yearly" ? "yr" : "mo"}
-                                </p>
-                              </div>
-                            ) : null}
-                            {smsPerMonth != null || (plan.smsPerYear || 0) > 0 ? (
-                              <div className="billing-metric px-2.5 py-2 text-center">
-                                <p className="text-sm font-semibold tabular-nums leading-tight">
-                                  {billingCycle === "yearly" ? plan.smsPerYear : smsPerMonth}
-                                </p>
-                                <p className="text-[11px] text-muted-foreground mt-0.5">
-                                  SMS credits/{billingCycle === "yearly" ? "yr" : "mo"}
-                                </p>
-                              </div>
-                            ) : null}
-                          </div>
-                        ) : (
                           <ul className="space-y-2 text-sm text-muted-foreground">
                             {plan.maxProperties != null && (
                               <li className="flex gap-2">
@@ -1244,28 +1006,8 @@ export default function Billing() {
                               </li>
                             )}
                           </ul>
-                        )}
 
-                        {isPm && pmUi ? (
-                          <div className="space-y-2 pt-1 border-t">
-                            {pmUi.inheritLabel ? (
-                              <p className="text-xs font-medium text-foreground">
-                                {pmUi.inheritLabel}
-                              </p>
-                            ) : (
-                              <p className="text-xs font-medium text-foreground">Includes</p>
-                            )}
-                            <ul className="space-y-1.5 text-sm text-muted-foreground">
-                              {pmUi.features.map((line) => (
-                                <li key={line} className="flex gap-2 items-start">
-                                  <Check className="h-4 w-4 text-primary shrink-0 mt-0.5" />
-                                  <span>{line}</span>
-                                </li>
-                              ))}
-                            </ul>
-                          </div>
-                        ) : (
-                          (() => {
+                        {(() => {
                             const moduleLines = planIncludedModuleLines(plan.modulesJson);
                             if (moduleLines.length === 0) return null;
                             return (
@@ -1283,8 +1025,7 @@ export default function Billing() {
                                 </ul>
                               </div>
                             );
-                          })()
-                        )}
+                          })()}
                       </CardContent>
                       <CardFooter className="pt-0">
                         {plan.enquireOnly ? (
@@ -1323,85 +1064,19 @@ export default function Billing() {
                 })}
               </div>
 
-              {planTab === "property_management" ? (
-                <div className="space-y-3 pt-2">
-                  <button
-                    type="button"
-                    className="inline-flex items-center gap-1.5 text-sm font-medium text-primary hover:underline"
-                    onClick={() => setShowComparison((v) => !v)}
-                  >
-                    {showComparison ? "Hide comparison" : "Show comparison"}
-                    {showComparison ? (
-                      <ChevronUp className="h-4 w-4" />
-                    ) : (
-                      <ChevronDown className="h-4 w-4" />
-                    )}
-                  </button>
-                  {showComparison ? (
-                    <div className="overflow-x-auto rounded-xl border">
-                      <table className="w-full min-w-[640px] text-sm">
-                        <thead>
-                          <tr className="border-b bg-muted/40">
-                            <th className="text-left font-medium px-4 py-3 w-[40%]">Feature</th>
-                            {(["pm_essentials", "pm_professional", "pm_business", "pm_enterprise"] as const).map(
-                              (code) => (
-                                <th
-                                  key={code}
-                                  className="text-center font-medium px-3 py-3 whitespace-nowrap"
-                                >
-                                  {PLAN_LABELS[code]}
-                                </th>
-                              ),
-                            )}
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {PM_COMPARISON_ROWS.map((row) => (
-                            <tr key={row.label} className="border-b last:border-0">
-                              <td className="px-4 py-3 text-muted-foreground">{row.label}</td>
-                              {(
-                                [
-                                  "pm_essentials",
-                                  "pm_professional",
-                                  "pm_business",
-                                  "pm_enterprise",
-                                ] as const
-                              ).map((code) => {
-                                const cell = row.cells[code];
-                                return (
-                                  <td key={code} className="px-3 py-3 text-center">
-                                    {cell === "yes" ? (
-                                      <Check className="h-4 w-4 text-primary mx-auto" />
-                                    ) : cell === "addon" ? (
-                                      <span className="text-xs font-medium text-amber-700 dark:text-amber-400">
-                                        Add-on
-                                      </span>
-                                    ) : (
-                                      <span className="text-muted-foreground/50">—</span>
-                                    )}
-                                  </td>
-                                );
-                              })}
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  ) : null}
-                </div>
-              ) : null}
             </>
           )}
         </section>
         ) : null}
 
-        {/* Additional credits */}
+        {/* General credit packs: inspection companies, and operators whose price list has no SMS packs */}
+        {isInspectionCompany || (isOwner && publicPricing?.creditPacks.sms.length === 0) ? (
         <section id="topups" className="scroll-mt-6 space-y-4 pt-2">
           <div className="space-y-1">
             <h2 className="billing-section-title text-xl md:text-2xl font-bold tracking-tight">Additional credits</h2>
             <p className="text-sm text-muted-foreground">
               {isOperatorBilling
-                ? "SMS packs stay pay as you go. Extra inspections are £3 each from the managed-unit panel."
+                ? "Prepaid SMS packs. Prices exclude VAT."
                 : "One-off prepaid packs — inspection or SMS (ex VAT)."}
             </p>
           </div>
@@ -1502,111 +1177,9 @@ export default function Billing() {
             </Card>
           </div>
         </section>
-
-        {isInspectionCompany ? (
-        <div className="grid gap-6 lg:grid-cols-1">
-          {/* Auto top-up — inspection only */}
-          <Card className="billing-glass-card">
-            <CardHeader className="space-y-2 pb-4">
-              <div className="flex flex-wrap items-start justify-between gap-3">
-                <div className="flex items-start gap-3 min-w-0">
-                  <span className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-primary/10">
-                    <Zap className="h-4 w-4 text-primary" />
-                  </span>
-                  <div className="min-w-0 space-y-1">
-                    <CardTitle className="text-lg">Auto top-up</CardTitle>
-                    <CardDescription className="text-sm leading-relaxed max-w-xl">
-                      When inspection credits fall to 5 or below, buy the pack you select
-                      automatically. Limited to 3 purchases per month. SMS packs stay manual.
-                    </CardDescription>
-                </div>
-                </div>
-                <Badge
-                  variant="outline"
-                  className={cn(
-                    "shrink-0",
-                    v2?.settings?.autoTopupEnabled
-                      ? "bg-emerald-500/15 text-emerald-700 border-emerald-500/25 dark:text-emerald-400"
-                      : "text-muted-foreground",
-                  )}
-                >
-                  {v2?.settings?.autoTopupEnabled
-                    ? `On · ${v2.settings.autoTopupCountThisMonth || 0}/3 this month`
-                    : "Off"}
-                </Badge>
-              </div>
-            </CardHeader>
-            <CardContent className="space-y-4">
-              <div>
-                <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground mb-2">
-                  Choose a pack
-                </p>
-                <div className="grid gap-2 sm:grid-cols-2">
-                  {autoTopupPacks.map((p) => {
-                    const selected =
-                      !!v2?.settings?.autoTopupEnabled &&
-                      v2?.settings?.autoTopupPackCode === p.code;
-                    return (
-                      <button
-                        key={p.code}
-                        type="button"
-                        disabled={autoBusy}
-                        onClick={() => saveAutoTopup(true, p.code)}
-                        className={cn(
-                          "surface-glass-row relative text-left px-4 py-3.5",
-                          "disabled:opacity-60",
-                          selected
-                            ? "border-primary bg-primary/5 ring-1 ring-primary/25"
-                            : "",
-                        )}
-                      >
-                        {selected ? (
-                          <span className="absolute top-2.5 right-2.5 inline-flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                            <Check className="h-3 w-3" />
-                          </span>
-                        ) : null}
-                        <p className="font-medium text-sm pr-6 leading-snug">{p.name}</p>
-                        <p className="text-xs text-muted-foreground mt-1">
-                          {p.quantity} inspection credits
-                        </p>
-                        <p className="text-base font-semibold tabular-nums mt-3">
-                          {formatGbp(p.amountMinor)}
-                        </p>
-                      </button>
-                    );
-                  })}
-                </div>
-                {autoTopupPacks.length === 0 ? (
-                  <p className="billing-metric text-sm text-muted-foreground px-4 py-6 text-center">
-                    No inspection top-up packs available yet.
-                  </p>
-                ) : null}
-              </div>
-
-              {v2?.settings?.autoTopupEnabled ? (
-                <div className="billing-metric flex flex-wrap items-center justify-between gap-2 px-3 py-2.5">
-                  <p className="text-sm text-muted-foreground">
-                    Auto top-up is active for the selected pack.
-                  </p>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={autoBusy}
-                    onClick={() => saveAutoTopup(false, null)}
-                  >
-                    {autoBusy ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-                    Turn off
-                  </Button>
-                </div>
-              ) : (
-                <p className="text-xs text-muted-foreground">
-                  Select a pack above to turn auto top-up on.
-                </p>
-              )}
-            </CardContent>
-          </Card>
-                    </div>
         ) : null}
+
+        {isInspectionCompany && isOwner ? <AutoTopupCard /> : null}
 
         {/* Invoices */}
         <Card className="billing-glass-card">
@@ -1680,8 +1253,7 @@ export default function Billing() {
         </Card>
 
         <p className="text-xs text-muted-foreground leading-relaxed max-w-4xl">
-          All subscription prices assume ex VAT. Annual base-plan prices are subject to confirmation
-          against published yearly rates.
+          Prices exclude VAT. VAT is worked out when you pay and shown on your invoice.
         </p>
     </div>
   );

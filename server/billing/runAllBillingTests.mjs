@@ -48,25 +48,18 @@ const suites = [
     phase: "C",
     script: "shared/entitlement.test.ts",
   },
-  {
-    id: "MU-PRICE",
-    name: "Managed-unit pricing, counting, trial default",
-    phase: "2/3/6/8",
-    script: "tests/managedUnitPricing.test.ts",
-  },
-  {
-    id: "MU-SEC",
-    name: "Managed-unit RBAC, webhook, and tamper guards",
-    phase: "9/10/13",
-    script: "tests/managedUnitBilling.security.test.ts",
-  },
-  {
-    id: "MU-DB",
-    name: "Managed-unit local schema",
-    phase: "12/13",
-    script: "tests/managedUnitBilling.db.test.ts",
-  },
+  { id: "MU-PRICE", name: "Tiered pricing and calendar rules", phase: "tiered", script: "tests/billing/pricing.unit.test.ts" },
+  { id: "MU-CREDIT", name: "Credit grants, expiry and usage order", phase: "tiered", script: "tests/billing/entitlements.db.test.ts" },
+  { id: "MU-RACE", name: "Concurrent grants and usage", phase: "tiered", script: "tests/billing/concurrency.db.test.ts" },
+  { id: "MU-SUBS", name: "Subscriptions on the Stripe sandbox", phase: "tiered", script: "tests/billing/subscriptions.stripe.test.ts" },
+  { id: "MU-PACKS", name: "Packs, refunds and contracts on the Stripe sandbox", phase: "tiered", script: "tests/billing/creditsAndContracts.stripe.test.ts" },
+  { id: "MU-HTTP", name: "Routes, roles and signed webhooks", phase: "tiered", script: "tests/billing/api.http.test.ts" },
+  { id: "MU-E2E", name: "Browser journeys", phase: "tiered", script: "tests/billing/e2e.browser.test.ts" },
 ];
+
+// The tiered suites use their own local database, built from the real migrations.
+const setup = spawnSync("node", ["tests/billing/setupTestDb.mjs"], { cwd: root, stdio: "inherit", shell: true });
+if (setup.status !== 0) process.exit(1);
 
 const results = [];
 
@@ -116,16 +109,10 @@ const passed = results.filter((r) => r.result === "passed").length;
 const failed = results.filter((r) => r.result === "failed").length;
 
 const manualUntested = [
-  "M1 Amounts vs Stripe confirmed transaction",
-  "M2 Credit ledger vs payment/usage events",
-  "M3 Duplicate Stripe webhook resend",
-  "M4 Delayed/out-of-order webhook",
-  "M5 Zero-credit offline capture E2E",
-  "M6 Cross-tenant isolation live",
-  "M7 Price freeze after publish live",
-  "E2E full Checkout → trial credits journey",
-  "E2E payment failure → read_only after 7 days",
-  "E2E concurrent consume race",
+  "Zero-credit offline capture on a device",
+  "SMS delivery through the live provider",
+  "Inspection-company checkout and trial credits",
+  "Stripe webhook delivery to the deployed server",
 ];
 
 const report = {
@@ -144,7 +131,7 @@ const report = {
   })),
   notes: [
     "Happy-path alone is insufficient — see server/billing/TEST_PLAN.md",
-    "Stripe-dependent and Contabo-live scenarios remain manual until test-mode E2E harness exists",
+    "Release steps and rollback: docs/BILLING_TIERED_PRICING.md",
   ],
 };
 

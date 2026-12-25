@@ -1,6 +1,6 @@
-import type { Express, Response, NextFunction } from "express";
+import type { Express } from "express";
 import { eq } from "drizzle-orm";
-import { isAuthenticated, isAdminAuthenticated } from "../auth";
+import { isAuthenticated, isAdminAuthenticated, requireRole } from "../auth";
 import { db } from "../db";
 import {
   billingAnalyticsEvents,
@@ -17,12 +17,18 @@ import type { CompanyModuleAccess, CompanyModuleKey } from "@shared/companyModul
 import { applyPaymentFailureReadOnly } from "./stripeWebhookService";
 import { blockIfBillingReadOnly } from "./readOnlyGuard";
 import { registerManagedUnitRoutes } from "./registerManagedUnitRoutes";
+import { requireAdminPermission } from "./adminPermissions";
+import { getAutoTopup, updateAutoTopup } from "./creditPacks";
+import { sendBillingError } from "./billingErrors";
 
 function adminId(req: any): string {
   return req.session?.adminUser?.id || req.user?.id || "admin";
 }
 
 export function registerBillingCatalogRoutes(app: Express) {
+  const ownerOnly = requireRole("owner");
+  const pricingAdmin = requireAdminPermission("pricing");
+
   // -------- Public / customer catalog --------
   app.get("/api/billing/catalog", async (req, res) => {
     try {
@@ -140,6 +146,7 @@ export function registerBillingCatalogRoutes(app: Express) {
       if (
         sub &&
         sub.status === "active" &&
+        sub.pricingModel !== "managed_unit" &&
         sub.planCode &&
         sub.planCode !== "pending" &&
         sub.stripeSubscriptionId
@@ -222,7 +229,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/checkout", isAuthenticated, async (req: any, res) => {
+  app.post("/api/billing/v2/checkout", isAuthenticated, ownerOnly, async (req: any, res) => {
     try {
       const result = await subscriptionLifecycle.createCheckoutSession({
         organizationId: req.user.organizationId,
@@ -262,7 +269,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/topup-checkout", isAuthenticated, blockIfBillingReadOnly, async (req: any, res) => {
+  app.post("/api/billing/v2/topup-checkout", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
       const result = await subscriptionLifecycle.createTopupCheckout({
         organizationId: req.user.organizationId,
@@ -271,7 +278,6 @@ export function registerBillingCatalogRoutes(app: Express) {
         packCode: String(req.body?.packCode || ""),
         successUrl: String(req.body?.successUrl || ""),
         cancelUrl: String(req.body?.cancelUrl || ""),
-        auto: Boolean(req.body?.auto),
       });
       res.json(result);
     } catch (error: any) {
@@ -280,7 +286,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/portal", isAuthenticated, async (req: any, res) => {
+  app.post("/api/billing/v2/portal", isAuthenticated, ownerOnly, async (req: any, res) => {
     try {
       const result = await subscriptionLifecycle.createPortalSession({
         organizationId: req.user.organizationId,
@@ -347,55 +353,35 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/auto-topup/run", isAuthenticated, async (req: any, res) => {
+  app.get("/api/billing/v2/auto-topup", isAuthenticated, async (req: any, res) => {
     try {
-      const result = await creditRules.maybeAutoTopup(req.user.organizationId);
-      res.json(result);
-    } catch (error: any) {
-      res.status(500).json({ message: error.message || "Auto top-up failed" });
+      res.json(await getAutoTopup(req.user.organizationId));
+    } catch (error) {
+      sendBillingError(res, error, "Failed to load automatic top-up");
     }
   });
 
-  app.put("/api/billing/v2/auto-topup", isAuthenticated, async (req: any, res) => {
+  app.put("/api/billing/v2/auto-topup", isAuthenticated, ownerOnly, async (req: any, res) => {
     try {
-      const orgId = req.user.organizationId as string;
-      const enabled = Boolean(req.body?.enabled);
-      const packCode =
-        typeof req.body?.packCode === "string" && req.body.packCode ? req.body.packCode : null;
-      if (enabled && packCode) {
-        const [pack] = await db
-          .select()
-          .from(billingTopupPacks)
-          .where(eq(billingTopupPacks.code, packCode))
-          .limit(1);
-        if (!pack || pack.kind !== "inspection") {
-          return res.status(400).json({ message: "Invalid auto top-up pack" });
-        }
-      }
-      await db
-        .insert(billingOrgSettings)
-        .values({
-          organizationId: orgId,
-          autoTopupEnabled: enabled,
-          autoTopupPackCode: packCode,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: billingOrgSettings.organizationId,
-          set: {
-            autoTopupEnabled: enabled,
-            autoTopupPackCode: packCode,
-            updatedAt: new Date(),
-          },
-        });
-      res.json({ ok: true });
+      const { enabled, packCode, threshold, monthlyCapMinor, consent } = req.body || {};
+      res.json(
+        await updateAutoTopup({
+          organizationId: req.user.organizationId,
+          actorId: req.user.id,
+          enabled,
+          packCode,
+          threshold,
+          monthlyCapMinor,
+          consent,
+        }),
+      );
     } catch (error) {
-      res.status(500).json({ message: "Failed to update auto top-up" });
+      sendBillingError(res, error, "Failed to update automatic top-up");
     }
   });
 
   // -------- Admin catalog --------
-  app.post("/api/admin/billing/ensure-seed", isAdminAuthenticated, async (req: any, res) => {
+  app.post("/api/admin/billing/ensure-seed", pricingAdmin, async (req: any, res) => {
     try {
       await catalog.ensureSeedCatalog(adminId(req));
       res.json({ ok: true });
@@ -449,7 +435,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/admin/billing/versions/:id/publish", isAdminAuthenticated, async (req: any, res) => {
+  app.post("/api/admin/billing/versions/:id/publish", pricingAdmin, async (req: any, res) => {
     try {
       const result = await catalog.publishPriceVersion(req.params.id, adminId(req));
       res.json(result);
@@ -461,7 +447,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/admin/billing/versions/draft", isAdminAuthenticated, async (req: any, res) => {
+  app.post("/api/admin/billing/versions/draft", pricingAdmin, async (req: any, res) => {
     try {
       const label = String(req.body?.label || `Draft ${new Date().toISOString().slice(0, 10)}`);
       const draft = await catalog.createDraftFromPublished(label, adminId(req));
@@ -471,7 +457,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/admin/billing/versions/:id/prices", isAdminAuthenticated, async (req: any, res) => {
+  app.patch("/api/admin/billing/versions/:id/prices", pricingAdmin, async (req: any, res) => {
     try {
       const updated = await catalog.updatePlanPrice({
         versionId: req.params.id,
@@ -486,7 +472,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.patch("/api/admin/billing/plans/:code", isAdminAuthenticated, async (req: any, res) => {
+  app.patch("/api/admin/billing/plans/:code", pricingAdmin, async (req: any, res) => {
     try {
       const updated = await catalog.updatePlanAdmin(req.params.code, req.body || {}, adminId(req));
       if (!updated) return res.status(404).json({ message: "Plan not found" });
@@ -496,7 +482,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.put("/api/admin/billing/config", isAdminAuthenticated, async (req: any, res) => {
+  app.put("/api/admin/billing/config", pricingAdmin, async (req: any, res) => {
     try {
       const entries = req.body?.config && typeof req.body.config === "object" ? req.body.config : {};
       const removedPurchaseTrialKeys = new Set([
@@ -520,7 +506,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.get("/api/admin/billing/subscriptions", isAdminAuthenticated, async (_req, res) => {
+  app.get("/api/admin/billing/subscriptions", pricingAdmin, async (_req, res) => {
     try {
       const rows = await db.select().from(billingSubscriptions);
       res.json(rows);
@@ -529,7 +515,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/admin/billing/apply-readonly", isAdminAuthenticated, async (_req, res) => {
+  app.post("/api/admin/billing/apply-readonly", pricingAdmin, async (_req, res) => {
     try {
       const n = await applyPaymentFailureReadOnly();
       res.json({ updated: n });
@@ -548,7 +534,7 @@ export function registerBillingCatalogRoutes(app: Express) {
   });
 
   // -------- Plan changes / add-ons / cancel --------
-  app.post("/api/billing/v2/change-plan", isAuthenticated, blockIfBillingReadOnly, async (req: any, res) => {
+  app.post("/api/billing/v2/change-plan", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
       const result = await planLimits.changePlan({
         organizationId: req.user.organizationId,
@@ -562,7 +548,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/cancel", isAuthenticated, async (req: any, res) => {
+  app.post("/api/billing/v2/cancel", isAuthenticated, ownerOnly, async (req: any, res) => {
     try {
       const updated = await planLimits.cancelAtPeriodEnd(
         req.user.organizationId,
@@ -574,7 +560,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/addons/property-packs", isAuthenticated, blockIfBillingReadOnly, async (req: any, res) => {
+  app.post("/api/billing/v2/addons/property-packs", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
       const result = await planLimits.addPropertyPacks({
         organizationId: req.user.organizationId,
@@ -587,7 +573,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/addons/extra-users", isAuthenticated, blockIfBillingReadOnly, async (req: any, res) => {
+  app.post("/api/billing/v2/addons/extra-users", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
       const updated = await planLimits.setExtraUsers({
         organizationId: req.user.organizationId,
@@ -600,7 +586,7 @@ export function registerBillingCatalogRoutes(app: Express) {
     }
   });
 
-  app.post("/api/billing/v2/addons/hmo", isAuthenticated, blockIfBillingReadOnly, async (req: any, res) => {
+  app.post("/api/billing/v2/addons/hmo", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
       const updated = await planLimits.setHmoAddon({
         organizationId: req.user.organizationId,

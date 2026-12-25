@@ -1,10 +1,10 @@
 {
-  "generatedAt": "2026-12-22T16:25:51.081Z",
+  "generatedAt": "2026-12-25T10:34:36.038Z",
   "summary": {
-    "automatedPassed": 9,
-    "automatedFailed": 0,
+    "automatedPassed": 12,
+    "automatedFailed": 1,
     "blocked": 0,
-    "manualUntested": 10
+    "manualUntested": 4
   },
   "automated": [
     {
@@ -12,7 +12,7 @@
       "name": "Financial math (photos, SMS, 10×, floor, proration, readonly, freeze)",
       "phase": "A/C/E",
       "result": "passed",
-      "ms": 11267,
+      "ms": 4133,
       "exitCode": 0,
       "tail": "billingFinancialMath.test.ts: 66 passed, 0 failed"
     },
@@ -21,7 +21,7 @@
       "name": "Catalog validation core",
       "phase": "A",
       "result": "passed",
-      "ms": 4320,
+      "ms": 4101,
       "exitCode": 0,
       "tail": "catalogValidation.test.ts: all assertions passed"
     },
@@ -30,7 +30,7 @@
       "name": "Catalog validation boundaries + seed",
       "phase": "A",
       "result": "passed",
-      "ms": 4508,
+      "ms": 4073,
       "exitCode": 0,
       "tail": "catalogValidation.boundaries.test.ts: 13 passed, 0 failed"
     },
@@ -39,7 +39,7 @@
       "name": "Webhook idempotency / duplicate / recovery",
       "phase": "B",
       "result": "passed",
-      "ms": 3942,
+      "ms": 3932,
       "exitCode": 0,
       "tail": "webhookIdempotency.test.ts: 14 passed, 0 failed"
     },
@@ -48,7 +48,7 @@
       "name": "Workflow guards (capture, evidence, authz, freeze)",
       "phase": "C/E/F",
       "result": "passed",
-      "ms": 5284,
+      "ms": 4011,
       "exitCode": 0,
       "tail": "billingWorkflow.guards.test.ts: 28 passed, 0 failed"
     },
@@ -57,92 +57,98 @@
       "name": "Entitlement + zero-credit capture",
       "phase": "C",
       "result": "passed",
-      "ms": 11223,
+      "ms": 4034,
       "exitCode": 0,
       "tail": "82 passed"
     },
     {
       "id": "MU-PRICE",
-      "name": "Managed-unit pricing, counting, trial default",
-      "phase": "2/3/6/8",
+      "name": "Tiered pricing and calendar rules",
+      "phase": "tiered",
       "result": "passed",
-      "ms": 10506,
+      "ms": 3784,
       "exitCode": 0,
-      "tail": "managedUnitPricing.test.ts passed"
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 72.3913"
     },
     {
-      "id": "MU-SEC",
-      "name": "Managed-unit RBAC, webhook, and tamper guards",
-      "phase": "9/10/13",
+      "id": "MU-CREDIT",
+      "name": "Credit grants, expiry and usage order",
+      "phase": "tiered",
       "result": "passed",
-      "ms": 5084,
+      "ms": 12516,
       "exitCode": 0,
-      "tail": "managedUnitBilling.security.test.ts passed"
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 2275.3521"
     },
     {
-      "id": "MU-DB",
-      "name": "Managed-unit local schema",
-      "phase": "12/13",
+      "id": "MU-RACE",
+      "name": "Concurrent grants and usage",
+      "phase": "tiered",
       "result": "passed",
-      "ms": 5699,
+      "ms": 7382,
       "exitCode": 0,
-      "tail": "managedUnitBilling.db.test.ts passed"
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 837.9137"
+    },
+    {
+      "id": "MU-SUBS",
+      "name": "Subscriptions on the Stripe sandbox",
+      "phase": "tiered",
+      "result": "passed",
+      "ms": 462787,
+      "exitCode": 0,
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 455970.0311"
+    },
+    {
+      "id": "MU-PACKS",
+      "name": "Packs, refunds and contracts on the Stripe sandbox",
+      "phase": "tiered",
+      "result": "passed",
+      "ms": 116188,
+      "exitCode": 0,
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 108814.0689"
+    },
+    {
+      "id": "MU-HTTP",
+      "name": "Routes, roles and signed webhooks",
+      "phase": "tiered",
+      "result": "passed",
+      "ms": 27718,
+      "exitCode": 0,
+      "tail": "ℹ fail 0\nℹ cancelled 0\nℹ skipped 0\nℹ todo 0\nℹ duration_ms 21771.1066"
+    },
+    {
+      "id": "MU-E2E",
+      "name": "Browser journeys",
+      "phase": "tiered",
+      "result": "failed",
+      "ms": 823872,
+      "exitCode": 1,
+      "tail": "        at NodeLocator.wait (D:\\Work-Projects\\New Server\\Inspect360NewServer\\node_modules\\puppeteer\\node_modules\\puppeteer-core\\src\\api\\locators\\locators.ts:644:31)\n        at TestContext.<anonymous> (D:\\Work-Projects\\New Server\\Inspect360NewServer\\tests\\billing\\e2e.browser.test.ts:294:60)\n        at async Test.run (node:internal/test_runner/test:1409:7)\n        at async Test.processPendingSubtests (node:internal/test_runner/test:974:7)\n  }"
     }
   ],
   "manualUntested": [
     {
-      "name": "M1 Amounts vs Stripe confirmed transaction",
+      "name": "Zero-credit offline capture on a device",
       "result": "untested",
       "type": "manual"
     },
     {
-      "name": "M2 Credit ledger vs payment/usage events",
+      "name": "SMS delivery through the live provider",
       "result": "untested",
       "type": "manual"
     },
     {
-      "name": "M3 Duplicate Stripe webhook resend",
+      "name": "Inspection-company checkout and trial credits",
       "result": "untested",
       "type": "manual"
     },
     {
-      "name": "M4 Delayed/out-of-order webhook",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "M5 Zero-credit offline capture E2E",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "M6 Cross-tenant isolation live",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "M7 Price freeze after publish live",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "E2E full Checkout → trial credits journey",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "E2E payment failure → read_only after 7 days",
-      "result": "untested",
-      "type": "manual"
-    },
-    {
-      "name": "E2E concurrent consume race",
+      "name": "Stripe webhook delivery to the deployed server",
       "result": "untested",
       "type": "manual"
     }
   ],
   "notes": [
     "Happy-path alone is insufficient — see server/billing/TEST_PLAN.md",
-    "Stripe-dependent and Contabo-live scenarios remain manual until test-mode E2E harness exists"
+    "Release steps and rollback: docs/BILLING_TIERED_PRICING.md"
   ]
 }
