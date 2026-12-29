@@ -1,4 +1,5 @@
-import { and, eq, inArray, isNotNull, isNull, lt, ne, or } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, isNull, like, lt, ne, or } from "drizzle-orm";
+import type Stripe from "stripe";
 import { db } from "../db";
 import {
   billingCreditReservations,
@@ -24,6 +25,7 @@ import {
   countManagedUnits,
   parseWholeUnits,
   type BillingCycle,
+  type CountableProperty,
 } from "@shared/managedUnitPricing";
 import { billingNowUtc } from "@shared/billingClock";
 import * as catalog from "./catalogService";
@@ -223,7 +225,8 @@ export async function convertAllOperatorOrgsToManagedUnit() {
   return converted;
 }
 
-export async function syncManagedUnits(organizationId: string, actorId?: string | null) {
+/** The homes, rooms and buildings that decide how many units a company uses. */
+async function loadCountable(organizationId: string): Promise<Parameters<typeof countManagedUnits>[0]> {
   const props = await db.select().from(properties).where(eq(properties.organizationId, organizationId));
   const blockRows = await db.select().from(blocks).where(eq(blocks.organizationId, organizationId));
   const rooms = await db
@@ -243,7 +246,7 @@ export async function syncManagedUnits(organizationId: string, actorId?: string 
     roomsByProperty.set(room.propertyId, list);
   }
 
-  const counted = countManagedUnits({
+  return {
     blocks: blockRows.map((b) => ({
       id: b.id,
       name: b.name,
@@ -262,8 +265,11 @@ export async function syncManagedUnits(organizationId: string, actorId?: string 
       bedrooms: p.bedrooms,
       rooms: roomsByProperty.get(p.id) || [],
     })),
-  });
+  };
+}
 
+export async function syncManagedUnits(organizationId: string, actorId?: string | null) {
+  const counted = countManagedUnits(await loadCountable(organizationId));
   await recordManagedUnits(organizationId, counted.units, actorId);
   return counted;
 }
@@ -452,6 +458,45 @@ export async function buildPricingImpactReport(versionId?: string) {
 
 type ReconciliationFinding = { organizationId?: string; type: string; [key: string]: unknown };
 
+/** Differences between a subscription as we hold it and as Stripe runs it. */
+async function compareWithProvider(stripe: Stripe, sub: BillingSubscription): Promise<ReconciliationFinding[]> {
+  const { organizationId } = sub;
+  const findings: ReconciliationFinding[] = [];
+  const compare = (field: string, local: unknown, remote: unknown) => {
+    if (remote !== null && local !== remote) {
+      findings.push({ organizationId, type: "stripe_mismatch", field, local, stripe: remote });
+    }
+  };
+  const listed = sub.stripeCustomerId
+    ? (await stripe.subscriptions.list({ customer: sub.stripeCustomerId, limit: 100 })).data
+    : [];
+  // Stripe leaves cancelled subscriptions out of the list.
+  const provider =
+    listed.find((s) => s.id === sub.stripeSubscriptionId) ??
+    (await stripe.subscriptions.retrieve(sub.stripeSubscriptionId!));
+  if (sub.pricingModel === "managed_unit") {
+    const terms = termsOfPrice(subscriptionItem(provider).price);
+    compare("amountMinor", sub.amountMinorFrozen, terms.amountMinor);
+    compare("cycle", sub.cycle, terms.cycle);
+    compare("capacity", sub.subscribedCapacity, terms.capacity);
+  } else {
+    const { termsOfPlan } = await import("./planSubscription");
+    const terms = termsOfPlan(provider);
+    compare("plan", sub.planCode, terms.planCode);
+    compare("amountMinor", sub.amountMinorFrozen, terms.amountMinor);
+    compare("cycle", sub.cycle, terms.cycle);
+  }
+  compare("active", sub.status === "active", provider.status === "active");
+
+  const running = listed.filter(
+    (s) => s.id === provider.id || (s.metadata?.organizationId === organizationId && s.status !== "incomplete"),
+  );
+  if (running.length > 1) {
+    findings.push({ organizationId, type: "several_subscriptions", subscriptions: running.map((s) => s.id).join(", ") });
+  }
+  return findings;
+}
+
 /**
  * Compares local billing with itself and, when asked, with Stripe. Reports differences without
  * correcting them; the scheduled jobs do the healing.
@@ -460,33 +505,42 @@ export async function runBillingReconciliation(options: { compareWithStripe?: bo
   const findings: ReconciliationFinding[] = [];
   const now = billingNowUtc();
   const stripe = options.compareWithStripe ? await getUncachableStripeClient() : null;
-  const subs = await db.select().from(billingSubscriptions).where(eq(billingSubscriptions.pricingModel, "managed_unit"));
+  const subs = await db
+    .select()
+    .from(billingSubscriptions)
+    .where(or(eq(billingSubscriptions.pricingModel, "managed_unit"), like(billingSubscriptions.planCode, "ai\\_%")));
   for (const sub of subs) {
     const { organizationId } = sub;
-    const activeUnits = (await syncManagedUnits(organizationId)).billableCount;
-    if (sub.subscribedCapacity != null && activeUnits > sub.subscribedCapacity) {
-      findings.push({ organizationId, type: "capacity_exceeded", activeUnits, subscribed: sub.subscribedCapacity });
+    if (sub.pricingModel === "managed_unit") {
+      const activeUnits = (await syncManagedUnits(organizationId)).billableCount;
+      if (sub.subscribedCapacity != null && activeUnits > sub.subscribedCapacity) {
+        findings.push({ organizationId, type: "capacity_exceeded", activeUnits, subscribed: sub.subscribedCapacity });
+      }
     }
     if (!hasLiveSubscription(sub)) continue;
     if (sub.amountMinorFrozen === null) findings.push({ organizationId, type: "missing_price" });
     if (sub.status === "active" && (!paidUntil(sub) || paidUntil(sub)! < now)) {
       findings.push({ organizationId, type: "active_without_payment", paidThrough: paidUntil(sub) });
     }
-    if (!stripe) continue;
+  }
+  if (stripe) {
+    const live = subs.filter(hasLiveSubscription);
+    // A few at a time: one by one is too slow for many customers, all at once is over Stripe's limit.
+    for (let i = 0; i < live.length; i += 8) {
+      const results = await Promise.all(
+        live.slice(i, i + 8).map((sub) =>
+          compareWithProvider(stripe, sub).catch((error: any): ReconciliationFinding[] => [
+            { organizationId: sub.organizationId, type: "stripe_unavailable", error: String(error?.message || error) },
+          ]),
+        ),
+      );
+      findings.push(...results.flat());
+    }
     try {
-      const provider = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId!);
-      const terms = termsOfPrice(subscriptionItem(provider).price);
-      const compare = (field: string, local: unknown, remote: unknown) => {
-        if (remote !== null && local !== remote) {
-          findings.push({ organizationId, type: "stripe_mismatch", field, local, stripe: remote });
-        }
-      };
-      compare("amountMinor", sub.amountMinorFrozen, terms.amountMinor);
-      compare("cycle", sub.cycle, terms.cycle);
-      compare("capacity", sub.subscribedCapacity, terms.capacity);
-      compare("active", sub.status === "active", provider.status === "active");
+      const { findUnrecordedMoney } = await import("./invoiceHistory");
+      findings.push(...(await findUnrecordedMoney(stripe)));
     } catch (error: any) {
-      findings.push({ organizationId, type: "stripe_unavailable", error: String(error?.message || error) });
+      findings.push({ type: "stripe_unavailable", error: String(error?.message || error) });
     }
   }
   const failedEvents = await db
@@ -500,7 +554,74 @@ export async function runBillingReconciliation(options: { compareWithStripe?: bo
     mismatchCount: findings.length,
     findingsJson: findings,
   });
-  return { checked: subs.length, mismatchCount: findings.length, findings };
+  const involved = [...new Set(findings.flatMap((f) => f.organizationId ?? []))];
+  const names = involved.length
+    ? await db.select({ id: organizations.id, name: organizations.name }).from(organizations).where(inArray(organizations.id, involved))
+    : [];
+  const nameOf = new Map(names.map((o) => [o.id, o.name]));
+  return {
+    checked: subs.length,
+    mismatchCount: findings.length,
+    findings: findings.map((f) => ({ ...f, organizationName: nameOf.get(f.organizationId ?? "") })),
+  };
+}
+
+const UNITS_PAUSED = { code: "read_only", message: "Billing is restricted. Update payment to add managed units." };
+const additionsPaused = (sub: BillingSubscription) => ["read_only", "grace_expired", "canceled"].includes(sub.status);
+
+function unitLimit(sub: BillingSubscription) {
+  const capacity = sub.subscribedCapacity || 0;
+  // A booked reduction already limits additions, so the renewal cannot leave units uncovered.
+  const reducingTo = sub.pendingCapacity && sub.pendingCapacity < capacity ? sub.pendingCapacity : null;
+  return { capacity, reducingTo, limit: reducingTo ?? capacity };
+}
+
+/**
+ * Refuses a change to a home or building that would use more units than the company pays for.
+ * Changes that use the same or fewer always pass, even when the company is already over.
+ */
+export async function assertUnitChange(
+  organizationId: string,
+  change: { property: Partial<CountableProperty> & { id: string } } | { block: { id: string; status: string | null } },
+): Promise<void> {
+  const sub = await getOrgSubscription(organizationId);
+  if (!sub || sub.pricingModel !== "managed_unit") return;
+  const now = await loadCountable(organizationId);
+  const next = { ...now };
+  if ("property" in change) {
+    next.properties = now.properties.map((p) => (p.id === change.property.id ? { ...p, ...change.property } : p));
+  } else {
+    const { id, status } = change.block;
+    next.blocks = now.blocks.map((b) =>
+      b.id === id ? { ...b, status, offboarded: b.offboarded && b.status !== "archived" } : b,
+    );
+  }
+  const units = countManagedUnits(next).billableCount;
+  if (units <= countManagedUnits(now).billableCount) return;
+  if (additionsPaused(sub)) throw new BillingError(403, UNITS_PAUSED.message, UNITS_PAUSED.code);
+  const { limit, reducingTo } = unitLimit(sub);
+  if (limit <= 0 || units <= limit) return;
+  throw new BillingError(
+    403,
+    reducingTo
+      ? `This would use ${units} units and your capacity reduces to ${reducingTo} at renewal. Cancel the scheduled change first.`
+      : `This would use ${units} units and your plan covers ${limit}. Increase capacity first.`,
+    "capacity_exceeded",
+  );
+}
+
+const ARCHIVED_HOME =
+  "This home is in an archived building, so it can only be viewed. Restore the building or move the home out of it first.";
+
+export async function isBlockArchived(blockId: string | null | undefined): Promise<boolean> {
+  if (!blockId) return false;
+  const [block] = await db.select({ status: blocks.status }).from(blocks).where(eq(blocks.id, blockId)).limit(1);
+  return block?.status === "archived";
+}
+
+/** Homes in an archived building are not paid for, so they can be viewed but not edited or inspected. */
+export async function assertHomeNotArchived(home: { blockId?: string | null }): Promise<void> {
+  if (await isBlockArchived(home.blockId)) throw new BillingError(409, ARCHIVED_HOME, "building_archived");
 }
 
 export async function assertCanAddManagedCapacity(organizationId: string): Promise<{
@@ -510,18 +631,9 @@ export async function assertCanAddManagedCapacity(organizationId: string): Promi
 }> {
   const sub = await getOrgSubscription(organizationId);
   if (!sub || sub.pricingModel !== "managed_unit") return { ok: true };
-  if (sub.status === "read_only" || sub.status === "grace_expired" || sub.status === "canceled") {
-    return {
-      ok: false,
-      code: "read_only",
-      message: "Billing is restricted. Update payment to add managed units.",
-    };
-  }
+  if (additionsPaused(sub)) return { ok: false, ...UNITS_PAUSED };
   const counted = await syncManagedUnits(organizationId);
-  const capacity = sub.subscribedCapacity || 0;
-  // A booked reduction already limits additions, so the renewal cannot leave units uncovered.
-  const reducingTo = sub.pendingCapacity && sub.pendingCapacity < capacity ? sub.pendingCapacity : null;
-  const limit = reducingTo ?? capacity;
+  const { capacity, reducingTo, limit } = unitLimit(sub);
   if (limit > 0 && counted.billableCount >= limit) {
     return {
       ok: false,
@@ -589,6 +701,7 @@ export async function classifyManagedProperty(input: {
     .where(and(eq(properties.id, input.propertyId), eq(properties.organizationId, input.organizationId)))
     .limit(1);
   if (!property) throw new BillingError(404, "Property not found");
+  await assertUnitChange(input.organizationId, { property: { id: property.id, letMode, managementLevel, lettableUnits } });
   await db
     .update(properties)
     .set({ billingLetMode: letMode, billingManagementLevel: managementLevel, billingLettableUnits: lettableUnits, updatedAt: new Date() })
@@ -707,7 +820,8 @@ async function forEachOrg(label: string, organizationIds: string[], work: (id: s
 /** Hourly upkeep. Each step is repeatable and recovers anything a missed webhook left behind. */
 export async function runManagedUnitJobs() {
   await convertAllOperatorOrgsToManagedUnit();
-  await applyScheduledPlanChanges();
+  const { runPlanSubscriptionJobs } = await import("./planSubscription");
+  await runPlanSubscriptionJobs();
   await rebookEarlierChanges();
   const now = billingNowUtc();
   const subs = (
@@ -728,27 +842,4 @@ export async function runManagedUnitJobs() {
   const { flagEndingContracts } = await import("./enterpriseContracts");
   await flagEndingContracts();
   return runBillingReconciliation();
-}
-
-export async function applyScheduledPlanChanges() {
-  const now = billingNowUtc();
-  const rows = await db.select().from(billingSubscriptions);
-  let applied = 0;
-  for (const sub of rows) {
-    if (!sub.scheduledPlanCode) continue;
-    if (sub.pricingModel === "managed_unit" || String(sub.scheduledPlanCode).startsWith("pm_")) continue;
-    if (sub.periodEnd && sub.periodEnd > now) continue;
-    await db
-      .update(billingSubscriptions)
-      .set({
-        planCode: sub.scheduledPlanCode,
-        cycle: sub.scheduledCycle || sub.cycle,
-        scheduledPlanCode: null,
-        scheduledCycle: null,
-        updatedAt: now,
-      })
-      .where(eq(billingSubscriptions.organizationId, sub.organizationId));
-    applied += 1;
-  }
-  return applied;
 }

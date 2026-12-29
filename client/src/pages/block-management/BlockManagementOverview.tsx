@@ -1,3 +1,4 @@
+import { MetricSummaryCard } from "@/components/workspace/MetricSummaryCard";
 import { useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
@@ -34,7 +35,7 @@ import { pagePad } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
 import { BmBlockSelect, useBmStaffUsers, useBmUserLabelMap } from "./BmBlockSelect";
 
-type PortfolioBlockRow = {
+export type PortfolioBlockRow = {
   id: string;
   name: string;
   address: string;
@@ -54,7 +55,7 @@ type PortfolioBlockRow = {
   sourceFreshness?: string | null;
 };
 
-type PortfolioSummary = {
+export type PortfolioSummary = {
   blockCount: number;
   unitCount: number;
   criticalComplianceActions: number;
@@ -101,7 +102,7 @@ function KpiTile({
   title,
   value,
   hint,
-  icon: Icon,
+  icon,
   href,
   tone,
   testId,
@@ -114,43 +115,22 @@ function KpiTile({
   tone?: "default" | "critical" | "muted";
   testId: string;
 }) {
-  const content = (
-    <Card
-      className={cn(
-        "h-full transition-colors",
-        href && "hover:border-primary/40 cursor-pointer",
-        tone === "critical" && "border-destructive/40",
-      )}
-      data-testid={testId}
-    >
-      <CardHeader className="flex flex-row items-center justify-between space-y-0 pb-2">
-        <CardTitle className="text-sm font-medium">{title}</CardTitle>
-        <Icon
-          className={cn(
-            "h-4 w-4 text-muted-foreground",
-            tone === "critical" && "text-destructive",
-          )}
-        />
-      </CardHeader>
-      <CardContent>
-        <div
-          className={cn(
-            "text-2xl font-bold",
-            tone === "muted" && "text-muted-foreground",
-            tone === "critical" && Number(value) > 0 && "text-destructive",
-          )}
-        >
-          {value}
-        </div>
-        {hint ? <p className="text-xs text-muted-foreground mt-1">{hint}</p> : null}
-      </CardContent>
-    </Card>
+   const content = (
+    <MetricSummaryCard
+      label={title}
+      value={value}
+      subLabel={hint}
+      icon={icon}
+      tone={tone === "critical" && Number(value) > 0 ? "critical" : tone === "muted" ? "muted" : "primary"}
+      className={href && "cursor-pointer hover:bg-muted/30"}
+      testId={testId}
+    />
   );
 
   if (!href) return content;
   if (href.startsWith("#")) {
     return (
-      <a href={href} className="block no-underline text-inherit">
+      <a href={href} className="block h-full no-underline text-inherit">
         {content}
       </a>
     );
@@ -312,7 +292,7 @@ export default function BlockManagementOverview() {
               </Select>
             </div>
             <div className="space-y-2">
-              <Label>SC period</Label>
+              <Label>Budget period</Label>
               <Input
                 value={filters.period}
                 placeholder="FY2026"
@@ -336,7 +316,7 @@ export default function BlockManagementOverview() {
         </Card>
       ) : data ? (
         <>
-          <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+          <div className="grid grid-cols-2 gap-2 sm:gap-4 lg:grid-cols-3 xl:grid-cols-6">
             <KpiTile
               title="Blocks"
               value={data.blockCount}
@@ -353,11 +333,11 @@ export default function BlockManagementOverview() {
               testId="kpi-bm-units"
             />
             <KpiTile
-              title="Critical compliance"
+              title="Expired compliance"
               value={complianceEnabled ? data.criticalComplianceActions : "—"}
               hint={
                 complianceEnabled
-                  ? `Verified ${data.criticalVerified ?? 0} · Provisional ${data.criticalProvisional ?? 0}`
+                  ? "Blocks and their properties"
                   : "Compliance module off"
               }
               icon={AlertTriangle}
@@ -395,7 +375,7 @@ export default function BlockManagementOverview() {
               }
               hint={
                 data.budgetVarianceStatus === "Unavailable"
-                  ? "Commit SC import to unlock"
+                  ? "No budget imported yet"
                   : `Status: ${data.financeFreshness || data.budgetVarianceStatus}`
               }
               icon={PoundSterling}
@@ -431,7 +411,7 @@ export default function BlockManagementOverview() {
                   <table className="w-full text-sm" data-testid="table-bm-blocks">
                     <thead>
                       <tr className="border-b text-left text-muted-foreground">
-                        <th className="px-4 py-3 font-medium">Name</th>
+                        <th className="min-w-[180px] px-4 py-3 font-medium">Name</th>
                         <th className="px-4 py-3 font-medium">Units</th>
                         <th className="px-4 py-3 font-medium">Occupancy</th>
                         <th className="px-4 py-3 font-medium">Manager</th>
@@ -548,7 +528,7 @@ export default function BlockManagementOverview() {
                           <td className="px-4 py-3 capitalize">{block.status || "—"}</td>
                           <td className="px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-1">
-                              <Link href={`/blocks/${block.id}/edit`}>
+                              <Link href={`/blocks/${block.id}/edit`} aria-label={`Edit ${block.name}`}>
                                 <Button
                                   variant="ghost"
                                   size="icon"

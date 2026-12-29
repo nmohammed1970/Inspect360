@@ -127,9 +127,9 @@ function formatLongDate(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString("en-GB", {
     day: "numeric",
-    month: "long",
+    month: "short",
     year: "numeric",
   });
 }
@@ -138,7 +138,7 @@ function formatShortDate(value: string | null | undefined): string {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -1126,7 +1126,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
       <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-4">
         <div
           id={primaryLicence?.id ? `hmo-licence-${primaryLicence.id}` : "hmo-licence-card"}
-          className={`rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3 ${
+          className={`surface-glass rounded-card px-5 py-5 space-y-3 ${
             urlLicenceId && (!primaryLicence?.id || urlLicenceId === primaryLicence.id)
               ? "ring-2 ring-amber-400 bg-amber-50"
               : ""
@@ -1152,7 +1152,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3">
+        <div className="surface-glass rounded-card px-5 py-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-normal text-[#5B6470]">Occupancy</p>
             <Users className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1174,7 +1174,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3">
+        <div className="surface-glass rounded-card px-5 py-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-normal text-[#5B6470]">Last HMO inspection</p>
             <ClipboardCheck className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1209,7 +1209,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           </p>
         </div>
 
-        <div className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-3">
+        <div className="surface-glass rounded-card px-5 py-5 space-y-3">
           <div className="flex items-center justify-between gap-2">
             <p className="text-sm font-normal text-[#5B6470]">Unresolved HMO findings</p>
             <AlertCircle className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1234,7 +1234,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
         <div className="lg:col-span-2 space-y-4">
           {/* Issues requiring attention — HMO inspection findings */}
-          <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+          <section className="surface-glass rounded-card overflow-hidden">
             <div className="px-6 py-5 border-b border-slate-100">
               <div className="min-w-0 space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2">
@@ -1373,7 +1373,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           </section>
 
           {/* Recent activity — light timeline instead of a dense alerts dump */}
-          <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+          <section className="surface-glass rounded-card overflow-hidden">
             <div className="px-6 py-5 border-b border-slate-100">
               <h3 className="font-semibold text-slate-900 flex items-center gap-2">
                 <Calendar className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1415,7 +1415,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           </section>
 
           {data?.complianceAssessment && (
-            <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+            <section className="surface-glass rounded-card overflow-hidden">
               <button
                 type="button"
                 className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left hover:bg-slate-50/80 transition-colors"
@@ -1465,7 +1465,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
           )}
 
           {/* Maintenance alerts — non-HMO open maintenance only */}
-          <section className="rounded-xl border border-slate-200/80 bg-white overflow-hidden">
+          <section className="surface-glass rounded-card overflow-hidden">
             <button
               type="button"
               className="flex w-full items-center justify-between gap-3 px-6 py-4 text-left hover:bg-slate-50/80 transition-colors"
@@ -1572,7 +1572,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
 
         {/* Right column */}
         <div className="space-y-4">
-          <section className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-4">
+          <section className="surface-glass rounded-card px-5 py-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-slate-900 flex items-center gap-2">
                 <Shield className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1623,7 +1623,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             </dl>
           </section>
 
-          <section className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-4">
+          <section className="surface-glass rounded-card px-5 py-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-slate-900 flex items-center gap-2">
                 <ClipboardCheck className="h-4 w-4 text-[#5B6470] shrink-0" />
@@ -1702,7 +1702,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             </div>
           </section>
 
-          <section className="rounded-xl border border-slate-200/80 bg-white px-5 py-5 space-y-4">
+          <section className="surface-glass rounded-card px-5 py-5 space-y-4">
             <div className="flex items-center justify-between gap-2">
               <h3 className="font-semibold text-slate-900 flex items-center gap-2">
                 <Link2 className="h-4 w-4 text-[#5B6470] shrink-0" />

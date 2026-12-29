@@ -1,12 +1,12 @@
 import OpenAI, { toFile } from "openai";
-import { getWhisperModel, isLegacyWhisperModel } from "../aiModels";
+import { getWhisperModel, isLegacyWhisperModel, wrapOpenAIClient } from "../aiModels";
 import { SttError, type SpeechToTextProvider, type SttRequest, type SttResult } from "./types";
 
 function getOpenAIClient(): OpenAI {
-  return new OpenAI({
+  return wrapOpenAIClient(new OpenAI({
     baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
     apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-  });
+  }));
 }
 
 function resolveLanguage(req: SttRequest): string | undefined {

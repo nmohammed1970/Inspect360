@@ -72,6 +72,18 @@ export class SubscriptionService {
     );
   }
 
+  /** An admin takes credits away. The reason and the admin stay in the credit history. */
+  async removeCredits(input: {
+    organizationId: string;
+    quantity: number;
+    kind: "inspection" | "sms";
+    reason: string;
+    adminId: string;
+  }): Promise<void> {
+    const { organizationId, quantity, kind, reason, adminId } = input;
+    await this.consumeCredits(organizationId, quantity, "admin_adjustment", adminId, reason, kind, db, adminId);
+  }
+
   /**
    * Consume credits of one kind across batches, in compareForConsumption order.
    * Single transaction + row locks: concurrent consumes cannot double-spend.
@@ -84,6 +96,8 @@ export class SubscriptionService {
     notes?: string,
     kind: "inspection" | "sms" = "inspection",
     executor: DbExecutor = db,
+    /** Set when an admin removes credits, so the history does not show them as used. */
+    removedBy?: string,
   ): Promise<void> {
     if (quantity <= 0) {
       throw new Error("Quantity must be positive");
@@ -121,7 +135,8 @@ export class SubscriptionService {
           .where(eq(creditBatches.id, batch.id));
         await tx.insert(creditLedger).values({
           organizationId,
-          source: "consumption" as any,
+          createdBy: removedBy ?? null,
+          source: removedBy ? "adjustment" : "consumption",
           quantity: -take,
           batchId: batch.id,
           unitCostMinorUnits: batch.unitCostMinorUnits ?? null,

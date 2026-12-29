@@ -227,7 +227,7 @@ export default function Auth() {
   return (
     <div className="flex min-h-dvh lg:h-dvh">
       {/* Left Column - Form */}
-      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 bg-background">
+      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 app-canvas">
         <div className="w-full max-w-lg py-4 sm:py-8">
           {/* Logo above card */}
           <div className="flex justify-center mb-6 sm:mb-8">
@@ -601,7 +601,7 @@ export default function Auth() {
       {/* Right Column - Hero (hidden on mobile/tablet) */}
       <div className="hidden lg:flex flex-1 items-center justify-center p-12 xl:p-16 relative overflow-hidden">
         <div className="absolute inset-0 bg-[hsl(192,55%,18%)]" />
-        <div className="absolute inset-0 bg-gradient-to-br from-[hsl(192,50%,22%)] via-[hsl(192,55%,16%)] to-[hsl(200,60%,12%)]" />
+        <div className="absolute inset-0 bg-gradient-to-br from-[hsl(207,98%,20%)] via-[hsl(207,70%,16%)] to-[hsl(207,93%,11%)]" />
 
         <div className="relative z-10 max-w-lg w-full space-y-10 text-white">
           <div>

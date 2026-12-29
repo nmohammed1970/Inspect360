@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useEntitlement } from "@/hooks/useEntitlement";
+import { EmergencyAlerts } from "@/components/maintenance/EmergencyAlerts";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -37,8 +38,6 @@ import {
   Download,
   Banknote,
   LayoutDashboard,
-  MessageSquare,
-  UserRound,
 } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
@@ -49,7 +48,7 @@ import { ContextualLink } from "@/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
 import { priorityTone } from "@shared/statusPriorityStyles";
 import { PageHeader } from "@/components/PageHeader";
-import { MetricSummaryCard, type MetricDotTone } from "@/components/workspace";
+import { MetricSummaryCard } from "@/components/workspace";
 import { IvyBriefingCard } from "@/components/ivy/IvyBriefingCard";
 
 function formatInclusiveUtcDate(iso: string | null | undefined): string {
@@ -59,7 +58,7 @@ function formatInclusiveUtcDate(iso: string | null | undefined): string {
   return inclusive.toLocaleDateString("en-GB", {
     timeZone: "UTC",
     day: "numeric",
-    month: "long",
+    month: "short",
     year: "numeric",
   });
 }
@@ -172,7 +171,8 @@ interface DashboardStats {
     openMaintenanceCount: number;
     inProgressMaintenanceCount: number;
     unassignedMaintenanceCount?: number;
-    pendingIvyDecisions?: number;
+    /** Null = IVY is off for this company. */
+    pendingIvyDecisions?: number | null;
   };
   risk: {
     propertiesAtRiskCount: number;
@@ -201,8 +201,8 @@ const defaultWidgets: Record<WidgetKey, boolean> = {
 };
 
 const widgetLabels: Record<WidgetKey, string> = {
-  kpis: "KPI Cards",
-  alerts: "Action Required Alerts",
+  kpis: "Key numbers",
+  alerts: "Action required",
   trends: "Activity Trends",
   upcoming: "Upcoming Due Items",
   risk: "Risk Summary",
@@ -321,43 +321,7 @@ export default function Dashboard() {
     refetchInterval: 60000, // Refresh every minute
   });
 
-  type MaintenanceInboxItem = {
-    id: string;
-    kind: "tenant_request" | "inspector_request" | "quote" | "tenant_message" | "expired_document";
-    title: string;
-    subtitle: string;
-    createdAt: string;
-    href: string;
-    meta?: {
-      priority?: string | null;
-      quoteReference?: string | null;
-      source?: string | null;
-      messagePreview?: string | null;
-      status?: string | null;
-    };
-  };
-
-  const canSeeMaintenanceInbox =
-    maintenanceEnabled &&
-    (user?.role === "owner" || user?.role === "maintenance_admin");
   const isMaintenanceAdmin = user?.role === "maintenance_admin";
-
-  const { data: maintenanceInbox, refetch: refetchInbox } = useQuery<{
-    items: MaintenanceInboxItem[];
-    count: number;
-  }>({
-    queryKey: ["/api/dashboard/maintenance-inbox", statsQueryParams],
-    queryFn: async () => {
-      const url = statsQueryParams
-        ? `/api/dashboard/maintenance-inbox?${statsQueryParams}`
-        : "/api/dashboard/maintenance-inbox";
-      const res = await fetch(url, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch maintenance inbox");
-      return res.json();
-    },
-    enabled: isAuthenticated && canSeeMaintenanceInbox,
-    refetchInterval: 60000,
-  });
 
   const { data: properties = [] } = useQuery<Property[]>({
     queryKey: ["/api/properties"],
@@ -544,7 +508,7 @@ export default function Dashboard() {
     (stats?.alerts.overdueInspections || 0) +
     (complianceEnabled ? (stats?.alerts.overdueCompliance || 0) : 0);
   const queueRoutineArrears = rentalsEnabled ? (stats?.alerts.overdueRent || 0) : 0;
-  const queueInformational = stats?.kpis?.unassignedMaintenanceCount ?? 0;
+  const queueInformational = !maintenanceEnabled ? 0 : stats?.kpis?.unassignedMaintenanceCount ?? 0;
   const queueDueDecisions = stats?.kpis?.pendingIvyDecisions ?? 0;
   const queueTotal =
     queueUrgentSafety +
@@ -553,11 +517,88 @@ export default function Dashboard() {
     queueRoutineArrears +
     queueInformational;
 
-  const getKpiDot = (value: number, thresholds: { good: number; warning: number }): MetricDotTone => {
-    if (value >= thresholds.good) return "success";
-    if (value >= thresholds.warning) return "warning";
-    return "critical";
-  };
+  // Open on the first list that has something in it.
+  const firstQueue =
+    queueUrgentSafety > 0
+      ? "urgent_safety"
+      : queueOverdueObligations > 0
+        ? "overdue_obligations"
+        : queueDueDecisions > 0
+          ? "due_decisions"
+          : queueRoutineArrears > 0
+            ? "routine_arrears"
+            : maintenanceEnabled
+              ? "urgent_safety"
+              : "overdue_obligations";
+
+  /** The four most useful numbers for the parts of the app this company uses. */
+  const keyNumbers = [
+    maintenanceEnabled && {
+      key: "open-jobs",
+      label: "Open jobs",
+      value: stats?.kpis?.openMaintenanceCount ?? 0,
+      note: `${stats?.kpis?.inProgressMaintenanceCount ?? 0} in progress`,
+      href: "/maintenance",
+      icon: Wrench,
+      late: false,
+    },
+    {
+      key: "overdue-inspections",
+      label: "Overdue inspections",
+      value: stats?.alerts?.overdueInspections ?? 0,
+      note: `${stats?.upcoming?.inspectionsDueNext7Days ?? 0} due in 7 days`,
+      href: "/inspections?overdue=true",
+      icon: ClipboardCheck,
+      late: true,
+    },
+    complianceEnabled && {
+      key: "expired-documents",
+      label: "Expired documents",
+      value: stats?.alerts?.overdueCompliance ?? 0,
+      note: `${stats?.upcoming?.complianceExpiringNext30Days ?? 0} expire in 30 days`,
+      href: "/compliance?status=expired",
+      icon: FileText,
+      late: true,
+    },
+    rentalsEnabled && user?.role === "owner" && {
+      key: "late-rent",
+      label: "Late rent payments",
+      value: stats?.alerts?.overdueRent ?? 0,
+      note: "Past their due date",
+      href: "/rent?tab=arrears",
+      icon: Banknote,
+      late: true,
+    },
+    tenanciesEnabled && {
+      key: "occupancy",
+      label: "Occupancy",
+      value: `${Math.round(stats?.kpis?.occupancyRate ?? 0)}%`,
+      note: "Homes with a tenant",
+      href: "/properties",
+      icon: Home,
+      late: false,
+    },
+    {
+      key: "properties",
+      label: "Properties",
+      value: stats?.totals?.properties ?? 0,
+      note: "In your portfolio",
+      href: "/properties",
+      icon: Building2,
+      late: false,
+    },
+    {
+      key: "due-inspections",
+      label: "Inspections due",
+      value: stats?.upcoming?.inspectionsDueNext30Days ?? 0,
+      note: "In the next 30 days",
+      href: "/inspections?due=30",
+      icon: CalendarClock,
+      late: false,
+    },
+  ]
+    .filter((item) => !!item)
+    .slice(0, 4);
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
@@ -581,8 +622,8 @@ export default function Dashboard() {
                     size="sm"
                     onClick={() => {
                       void refetchStats();
-                      if (canSeeMaintenanceInbox) void refetchInbox();
                     }}
+                    aria-label="Refresh the dashboard"
                     data-testid="button-refresh-stats"
                   >
                     <RefreshCw className="h-4 w-4" />
@@ -602,7 +643,7 @@ export default function Dashboard() {
                 <UiTooltip>
                   <TooltipTrigger asChild>
                     <DialogTrigger asChild>
-                      <Button variant="outline" size="sm" data-testid="button-dashboard-settings">
+                      <Button variant="outline" size="sm" aria-label="Dashboard settings" data-testid="button-dashboard-settings">
                         <Settings className="h-4 w-4" />
                       </Button>
                     </DialogTrigger>
@@ -758,6 +799,7 @@ export default function Dashboard() {
           <UiTooltip>
             <TooltipTrigger asChild>
               <PdfActionButton
+                variant="outline"
                 onClick={handleExportDashboardPDF}
                 pending={isExportingPDF}
                 className="ml-auto"
@@ -864,6 +906,7 @@ export default function Dashboard() {
           <UiTooltip>
             <TooltipTrigger asChild>
               <PdfActionButton
+                variant="outline"
                 onClick={handleExportDashboardPDF}
                 pending={isExportingPDF}
                 className="flex-1"
@@ -897,6 +940,10 @@ export default function Dashboard() {
           </CardContent>
         </Card>
       )}
+      {/* The Maintenance page is closed while the account is locked, so emergencies show here. */}
+      {(featuresLocked || !maintenanceEnabled) && ["owner", "compliance", "maintenance_admin"].includes(user?.role || "") ? (
+        <EmergencyAlerts />
+      ) : null}
       {entitlement?.code === "TRIAL_EXPIRED" && (
         <Card className="border-destructive/50 bg-destructive/5" data-testid="banner-trial-expired">
           <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -970,128 +1017,29 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {/* New Requests feed — owner + maintenance_admin */}
-      {canSeeMaintenanceInbox && (
-        <Card
-          className="border-border/70 bg-card"
-          data-testid="panel-new-requests"
-        >
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <Wrench className="h-5 w-5 text-primary" />
-                New Requests
-              </CardTitle>
-              <Badge
-                className="bg-emerald-600 text-white hover:bg-emerald-600"
-                data-testid="badge-new-requests-count"
-              >
-                {maintenanceInbox?.count ?? 0} items
-              </Badge>
-            </div>
-            <CardDescription>
-              Unassigned tenant and inspector requests, quotes, tenant discussion messages,
-              and expired team certificates. Assigned work leaves this list. An expired
-              certificate stays until a new expiry date is saved.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {(maintenanceInbox?.items?.length ?? 0) === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
-                <p>No new maintenance items</p>
-              </div>
-            ) : (
-              <div
-                className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
-                data-testid="panel-new-requests-scroll"
-              >
-                {(maintenanceInbox?.items ?? []).map((item) => {
-                  const kindMeta =
-                    item.kind === "tenant_request"
-                      ? {
-                          label: "Tenant",
-                          icon: <UserRound className="h-4 w-4 text-sky-600" />,
-                          chip: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
-                        }
-                      : item.kind === "inspector_request"
-                        ? {
-                            label: "Inspector",
-                            icon: <ClipboardCheck className="h-4 w-4 text-violet-600" />,
-                            chip: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200",
-                          }
-                        : item.kind === "quote"
-                          ? {
-                              label: "Quote",
-                              icon: <FileText className="h-4 w-4 text-amber-600" />,
-                              chip: "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200",
-                            }
-                          : item.kind === "expired_document"
-                            ? {
-                                label: "Expired",
-                                icon: <AlertTriangle className="h-4 w-4 text-red-600" />,
-                                chip: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
-                              }
-                          : {
-                              label: "Message",
-                              icon: <MessageSquare className="h-4 w-4 text-emerald-600" />,
-                              chip: "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200",
-                            };
-                  return (
-                    <Link key={item.id} href={item.href}>
-                      <div
-                        className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]"
-                        data-testid={`inbox-item-${item.id}`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-                            {kindMeta.icon}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2 mb-0.5">
-                              <Badge className={cn("text-[10px] px-1.5 py-0", kindMeta.chip)}>
-                                {kindMeta.label}
-                              </Badge>
-                              {item.meta?.priority ? (
-                                <StatusBadge
-                                  tone={priorityTone(String(item.meta.priority))}
-                                  appearance="soft"
-                                  className="text-[10px] px-1.5 py-0 capitalize"
-                                >
-                                  {item.meta.priority}
-                                </StatusBadge>
-                              ) : null}
-                            </div>
-                            <p className="font-medium text-sm truncate">{item.title}</p>
-                            <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] text-muted-foreground hidden sm:inline">
-                            {item.createdAt
-                              ? new Date(item.createdAt).toLocaleString(undefined, {
-                                  dateStyle: "medium",
-                                  timeStyle: "short",
-                                })
-                              : ""}
-                          </span>
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+      {/* Key numbers, across the full width above Action Required */}
+      {visibleWidgets.kpis && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="panel-key-numbers">
+          {keyNumbers.map((item) => (
+            <MetricSummaryCard
+              key={item.key}
+              label={item.label}
+              value={item.value}
+              subLabel={item.note}
+              icon={item.icon}
+              tone={!item.late ? "primary" : item.value === 0 ? "success" : "critical"}
+              onClick={() => setLocation(item.href)}
+              testId={`key-number-${item.key}`}
+            />
+          ))}
+        </div>
       )}
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column - Alerts */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Alerts Tabs — owners/compliance; maintenance_admin uses New Requests above */}
+          {/* Alerts Tabs — owners/compliance */}
           {visibleWidgets.alerts && !isMaintenanceAdmin && (
           <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-alerts-detail">
             <CardHeader className="pb-3">
@@ -1108,44 +1056,50 @@ export default function Dashboard() {
                   </TooltipContent>
                 </UiTooltip>
                 <Badge variant="secondary" className="text-xs">
-                  {queueTotal} across queues
+                  {queueTotal} to deal with
                 </Badge>
               </div>
             </CardHeader>
             <CardContent>
-              <Tabs defaultValue="urgent_safety" className="w-full min-w-0">
+              <Tabs defaultValue={firstQueue} className="w-full min-w-0">
                 <TabsList className="flex flex-wrap h-auto gap-1">
                   {maintenanceEnabled && (
                     <TabsTrigger value="urgent_safety" className="text-xs md:text-sm" data-testid="tab-urgent-safety">
-                      Urgent safety ({queueUrgentSafety})
+                      Urgent jobs ({queueUrgentSafety})
                     </TabsTrigger>
                   )}
-                  <TabsTrigger value="due_decisions" className="text-xs md:text-sm" data-testid="tab-due-decisions">
-                    Due decisions ({queueDueDecisions})
-                  </TabsTrigger>
+                  {stats?.kpis?.pendingIvyDecisions !== null && (
+                    <TabsTrigger value="due_decisions" className="text-xs md:text-sm" data-testid="tab-due-decisions">
+                      Decisions{stats?.kpis?.pendingIvyDecisions === undefined ? "" : ` (${queueDueDecisions})`}
+                    </TabsTrigger>
+                  )}
                   <TabsTrigger value="overdue_obligations" className="text-xs md:text-sm" data-testid="tab-overdue-obligations">
                     Overdue ({queueOverdueObligations})
                   </TabsTrigger>
                   {rentalsEnabled && (
                     <TabsTrigger value="routine_arrears" className="text-xs md:text-sm" data-testid="tab-routine-arrears">
-                      Arrears ({queueRoutineArrears})
+                      Late rent ({queueRoutineArrears})
                     </TabsTrigger>
                   )}
-                  <TabsTrigger value="informational" className="text-xs md:text-sm" data-testid="tab-informational">
-                    Info ({queueInformational})
-                  </TabsTrigger>
+                  {maintenanceEnabled && (
+                    <TabsTrigger value="informational" className="text-xs md:text-sm" data-testid="tab-informational">
+                      Unassigned ({queueInformational})
+                    </TabsTrigger>
+                  )}
                 </TabsList>
                 
                 <TabsContent value="due_decisions" className="mt-4">
                   <div className="text-center py-6 space-y-3">
                     <p className="text-sm text-muted-foreground">
-                      {queueDueDecisions === 0
-                        ? "No IVY decisions awaiting approval."
-                        : `${queueDueDecisions} decision(s) need a human in Decision Centre.`}
+                      {stats?.kpis?.pendingIvyDecisions === undefined
+                        ? "See what IVY needs your approval for."
+                        : queueDueDecisions === 0
+                        ? "IVY has nothing waiting for your approval."
+                        : `IVY needs your answer on ${queueDueDecisions} ${queueDueDecisions === 1 ? "decision" : "decisions"}.`}
                     </p>
-                    <div className="flex flex-wrap gap-2">
+                    <div className="flex flex-wrap justify-center gap-2">
                       <Button asChild variant="outline" size="sm">
-                        <Link href="/ivy/decisions">Open Decision Centre</Link>
+                        <Link href="/ivy/decisions">Open decisions</Link>
                       </Button>
                       <Button asChild variant="outline" size="sm">
                         <Link href="/ivy?view=watch">Portfolio Watch</Link>
@@ -1159,22 +1113,22 @@ export default function Dashboard() {
                   (stats?.alerts?.overdueComplianceList?.length ?? 0) === 0 ? (
                     <div className="text-center py-8 text-muted-foreground">
                       <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
-                      <p>No overdue obligations</p>
+                      <p>Nothing is overdue</p>
                     </div>
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
                         data-testid="alerts-overdue-scroll"
                       >
                         {(stats?.alerts?.overdueInspectionsList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/inspections/${item.id}/capture`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-inspection-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-inspection-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                                   <ClipboardCheck className="h-4 w-4 text-red-600 dark:text-red-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm">
                                     {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' :
                                      item.blockId ? blockMap.get(item.blockId) || 'Block' : 'Unknown'}
@@ -1198,12 +1152,12 @@ export default function Dashboard() {
                                     : `/compliance`
                               }
                             >
-                              <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-compliance-${item.id}`}>
-                                <div className="flex items-center gap-3">
-                                  <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                              <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-compliance-${item.id}`}>
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                                     <FileText className="h-4 w-4 text-red-600 dark:text-red-400" />
                                   </div>
-                                  <div>
+                                  <div className="min-w-0">
                                     <p className="font-medium text-sm">
                                       {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' :
                                        item.blockId ? blockMap.get(item.blockId) || 'Block' : 'Unknown'}
@@ -1222,9 +1176,13 @@ export default function Dashboard() {
 
                 <TabsContent value="informational" className="mt-4">
                   <div className="text-center py-6 space-y-2 text-sm text-muted-foreground">
-                    <p>{queueInformational} unassigned maintenance item(s) (informational).</p>
+                    <p>
+                      {queueInformational === 0
+                        ? "Every open job has someone assigned."
+                        : `${queueInformational} open ${queueInformational === 1 ? "job has" : "jobs have"} nobody assigned yet.`}
+                    </p>
                     <Button asChild variant="outline" size="sm">
-                      <Link href="/maintenance">Open maintenance</Link>
+                      <Link href="/maintenance?tab=requests&assigned=unassigned">See unassigned jobs</Link>
                     </Button>
                   </div>
                 </TabsContent>
@@ -1239,17 +1197,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
                         data-testid="alerts-maintenance-scroll"
                       >
                         {(stats?.alerts?.urgentMaintenanceList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/maintenance/${item.id}`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-maintenance-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-maintenance-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-orange-100 dark:bg-orange-900/20 flex items-center justify-center">
                                   <Wrench className="h-4 w-4 text-orange-600 dark:text-orange-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm truncate min-w-0">{item.title}</p>
                                   <p className="text-xs text-muted-foreground">
                                     {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' : 'Unknown'}
@@ -1257,13 +1215,13 @@ export default function Dashboard() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <Badge
-                                  variant="outline"
-                                  className="text-xs border-orange-500 text-orange-600 min-w-[4.5rem] shrink-0 justify-center capitalize"
+                                <StatusBadge
+                                  tone={priorityTone(item.priority)}
+                                  className="min-w-[4.5rem] shrink-0 justify-center"
                                 >
                                   {item.priority}
-                                </Badge>
-                                {item.daysOverdue && item.daysOverdue > 0 && (
+                                </StatusBadge>
+                                {(item.daysOverdue ?? 0) > 0 && (
                                   <Badge variant="destructive" className="text-xs">
                                     {item.daysOverdue}d overdue
                                   </Badge>
@@ -1276,7 +1234,7 @@ export default function Dashboard() {
                       {(stats?.alerts?.urgentMaintenance ?? 0) > 10 && (
                         <Link href="/maintenance?priority=urgent">
                           <Button variant="ghost" className="w-full text-sm" data-testid="link-view-all-maintenance">
-                            View all {stats?.alerts?.urgentMaintenance} urgent requests
+                            View all urgent requests
                             <ChevronRight className="h-4 w-4 ml-1" />
                           </Button>
                         </Link>
@@ -1295,17 +1253,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
                         data-testid="alerts-rent-scroll"
                       >
                         {(stats?.alerts?.overdueRentList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/properties/${item.propertyId}?tab=rent-collection`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-rent-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-rent-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                                   <Banknote className="h-4 w-4 text-red-600 dark:text-red-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm">
                                     {propertyMap.get(item.propertyId) || "Property"}
                                   </p>

@@ -1,3 +1,4 @@
+import { forgetStock } from "@/lib/stockOffline";
 import { useQuery, useMutation, UseMutationResult } from "@tanstack/react-query";
 import type { User, RegisterUser, LoginUser } from "@shared/schema";
 import { apiRequest, queryClient } from "../lib/queryClient";
@@ -93,6 +94,7 @@ export function useAuth() {
     },
     onSuccess: () => {
       // Clear user data
+      forgetStock();
       queryClient.setQueryData(["/api/auth/user"], null);
       // Invalidate all queries to clear cached data
       queryClient.invalidateQueries();

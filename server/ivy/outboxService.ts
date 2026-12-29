@@ -65,6 +65,34 @@ export async function enqueueIvyEvent(input: OutboxEventInput) {
   }
 }
 
+/** Queue many events in one go; ones already queued are skipped. */
+export async function enqueueIvyEvents(inputs: OutboxEventInput[]): Promise<void> {
+  const now = new Date();
+  for (let i = 0; i < inputs.length; i += 500) {
+    await db
+      .insert(ivyEvents)
+      .values(
+        inputs.slice(i, i + 500).map((input) => ({
+          organizationId: input.organizationId,
+          eventType: input.eventType,
+          source: input.source,
+          sourceRecordId: input.sourceRecordId || null,
+          caseId: input.caseId || null,
+          actorType: input.actorType || null,
+          actorId: input.actorId || null,
+          correlationId: input.correlationId || null,
+          causationId: input.causationId || null,
+          idempotencyKey: input.idempotencyKey,
+          payloadJson: input.payload || {},
+          outboxStatus: "pending",
+          outboxAttempts: 0,
+          outboxNextAttemptAt: now,
+        })),
+      )
+      .onConflictDoNothing();
+  }
+}
+
 type Handler = (event: typeof ivyEvents.$inferSelect) => Promise<void>;
 
 const handlers: Record<string, Handler> = {
@@ -185,7 +213,8 @@ export async function tickIvyOutbox(limit = 40) {
         or(isNull(ivyEvents.outboxNextAttemptAt), lte(ivyEvents.outboxNextAttemptAt, now)),
       ),
     )
-    .orderBy(asc(ivyEvents.receivedAt))
+    // Urgent alerts never wait behind a backlog.
+    .orderBy(sql`(${ivyEvents.payloadJson}->>'severity' = 'urgent') desc nulls last`, asc(ivyEvents.receivedAt))
     .limit(limit);
 
   let processed = 0;
@@ -196,6 +225,9 @@ export async function tickIvyOutbox(limit = 40) {
     try {
       if (handler) {
         await handler(event);
+      } else if (event.eventType.startsWith("inventory.")) {
+        const { handleStockEvent } = await import("../stock/events");
+        await handleStockEvent(event);
       } else {
         // Unknown types still settle so the queue does not stall
         await writeIvyAudit({

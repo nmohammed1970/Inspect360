@@ -1,3 +1,4 @@
+import { announceNewRepair, tenantReportPriority } from "./safetyAlerts";
 import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -46,21 +47,8 @@ async function afterRequestCreated(input: {
   userId: string;
   userRole: string;
 }) {
+  void announceNewRepair(input.request, { fromTenant: true });
   await bridgeTenantRequestToCase(input);
-
-  void import("./notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-    notifyMaintenanceAdminsOfNewRequest({
-      organizationId: input.request.organizationId,
-      requestId: input.request.id,
-      title: input.request.title,
-      priority: input.request.priority,
-      description: input.request.description,
-      propertyId: input.request.propertyId,
-      blockId: input.request.blockId,
-      reportedByUserId: input.request.reportedBy,
-      source: input.request.source,
-    }),
-  );
 
   void import("../messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
     scheduleEnsureMaintenanceDiscussion({
@@ -186,7 +174,7 @@ export async function confirmTenantMaintenanceChat(input: {
     title: draft.title!.trim(),
     description: descriptionParts.join("\n\n") || null,
     category: draft.category || null,
-    priority: draft.priority || "medium",
+    priority: tenantReportPriority(draft.title!, descriptionParts.join("\n\n"), draft.priority || "medium"),
     status: "open",
     propertyId: property.id,
     blockId: property.blockId || tenancy.blockId || null,

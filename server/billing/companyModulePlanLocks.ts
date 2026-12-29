@@ -11,7 +11,7 @@ import { organizations } from "@shared/schema";
 import { db } from "../db";
 import { storage } from "../storage";
 import { getConfigValue, setConfigValue } from "./catalogService";
-import { getPlanForOrg } from "./planLimits";
+import { getPlanForOrg, isBillingPaidAccessBlocked } from "./planLimits";
 
 const ESSENTIALS_ACTIVE_STATUSES = [
   "trialing",
@@ -136,6 +136,14 @@ export async function getCompanyModulePlanContext(
       { hmoAddon: !!sub?.hmoAddon },
     ),
   };
+}
+
+/**
+ * An unpaid subscription switches every module off, so "off" no longer means the company chose it.
+ * Repair reporting then stays open for tenants. Inspection-only plans never had it.
+ */
+export function unpaidAccountKeepsRepairs(plan: Pick<CompanyModulePlanContext, "planCode" | "planStatus">): boolean {
+  return isBillingPaidAccessBlocked(plan.planStatus) && !(plan.planCode || "").startsWith("ai_");
 }
 
 /**

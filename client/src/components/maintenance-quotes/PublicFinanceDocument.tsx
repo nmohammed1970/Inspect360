@@ -117,10 +117,10 @@ export const PublicFinanceDocument = ({
   ];
 
   return (
-    <div className="min-h-screen bg-slate-100/80 py-6 px-4 md:py-10 md:px-6">
+    <div className="app-canvas min-h-screen py-6 px-4 md:py-10 md:px-6">
       <div className="mx-auto max-w-3xl space-y-4">
-        <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm">
-          <div className="border-b-4 border-primary bg-gradient-to-br from-primary/10 via-white to-white px-6 py-6 md:px-8">
+        <div className="surface-glass overflow-hidden rounded-card">
+          <div className="border-b border-slate-200 px-6 py-6 md:px-8">
             <div className="flex flex-wrap items-start justify-between gap-4">
               <div className="flex items-start gap-3 min-w-0">
                 {organization.logoUrl ? (
@@ -162,7 +162,7 @@ export const PublicFinanceDocument = ({
 
             <div className="mt-6 flex flex-wrap items-end justify-between gap-4">
               <div>
-                <p className="text-xs uppercase tracking-wider text-muted-foreground font-medium">
+                <p className="text-xs font-semibold text-muted-foreground">
                   {documentKind === "quote" ? "Quotation" : "Invoice"}
                 </p>
                 <h1 className="text-2xl md:text-3xl font-heading font-bold text-slate-900 mt-1">
@@ -173,8 +173,8 @@ export const PublicFinanceDocument = ({
                   {versionLabel ? ` · ${versionLabel}` : ""}
                 </p>
               </div>
-              <div className="rounded-xl bg-gradient-to-br from-primary to-teal-700 px-5 py-4 text-white min-w-[11rem] text-right shadow-sm">
-                <p className="text-[11px] uppercase tracking-wider opacity-90">{heroLabel}</p>
+              <div className="rounded-xl bg-gradient-to-br from-teal-600 to-teal-800 px-5 py-4 text-white min-w-[11rem] text-right shadow-sm">
+                <p className="text-xs font-semibold opacity-90">{heroLabel}</p>
                 <p className="text-2xl font-bold tabular-nums mt-1">
                   {formatMoneyMinor(totalMinor, currency)}
                 </p>
@@ -198,7 +198,7 @@ export const PublicFinanceDocument = ({
             <div className="grid gap-4 border-b border-slate-100 px-6 py-5 sm:grid-cols-2 md:px-8">
               {meta.map((item) => (
                 <div key={`${item.label}-${item.value}`}>
-                  <p className="text-[11px] uppercase tracking-wide text-muted-foreground font-medium">
+                  <p className="text-xs font-semibold text-muted-foreground">
                     {item.label}
                   </p>
                   <p className="text-sm font-medium text-slate-800 mt-0.5 whitespace-pre-wrap">
@@ -211,7 +211,7 @@ export const PublicFinanceDocument = ({
 
           {scopeOrNotes ? (
             <div className="border-b border-slate-100 px-6 py-5 md:px-8">
-              <p className="text-[11px] uppercase tracking-wide text-muted-foreground font-medium mb-2">
+              <p className="text-xs font-semibold text-muted-foreground mb-2">
                 {scopeTitle}
               </p>
               <p className="text-sm text-slate-700 whitespace-pre-wrap">{scopeOrNotes}</p>
@@ -219,14 +219,14 @@ export const PublicFinanceDocument = ({
           ) : null}
 
           <div className="px-6 py-5 md:px-8">
-            <p className="text-[11px] uppercase tracking-wide text-muted-foreground font-medium mb-3">
+            <p className="text-xs font-semibold text-muted-foreground mb-3">
               Itemised breakdown
             </p>
 
             <div className="overflow-x-auto rounded-xl border border-slate-200">
               <table className="w-full min-w-[520px] text-sm">
                 <thead>
-                  <tr className="bg-slate-50 text-left text-[11px] uppercase tracking-wide text-muted-foreground">
+                  <tr className="bg-slate-50 text-left text-xs text-muted-foreground">
                     <th className="px-3 py-2.5 font-semibold">Item</th>
                     <th className="px-3 py-2.5 font-semibold text-center">Qty</th>
                     <th className="px-3 py-2.5 font-semibold text-right">Unit</th>

@@ -13,6 +13,7 @@ export type FindingModule =
   | "finance"
   | "rent"
   | "assets"
+  | "inventory"
   | "communications"
   | "messages"
   | "documents"
@@ -33,6 +34,7 @@ export type ScanModules = {
   hmo: boolean;
   communications: boolean;
   blockManagement: boolean;
+  inventory: boolean;
 };
 
 export type ScanContext = {

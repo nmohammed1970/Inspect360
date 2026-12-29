@@ -1,13 +1,16 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import { db } from "../db";
 import { commissionLedger, partners } from "@shared/partnerProgrammeSchema";
 import { billingSubscriptions } from "@shared/billingCatalogSchema";
+import { invoiceSubscriptionId } from "../billing/managedUnitStripe";
 import { getActivePolicyVersion, isPartnerProgrammeEnabled } from "./config";
 import { currentYm, nextCalendarMonthYm, resolveCommissionPayee } from "./payeeResolver";
 import { writePartnerAudit } from "./audit";
 import {
   allocateAnnualEligibleMinor,
   commissionFromEligibleMinor,
+  commissionToTakeBack,
+  paidWithoutTaxMinor,
   payoutDueYmForSchedule,
 } from "./commissionMath";
 
@@ -177,55 +180,81 @@ async function accrueAnnualMonthly(input: {
   return { posted };
 }
 
-/** Post incremental reversal for a refund/credit (signed negative commission). */
+/**
+ * Takes back commission when the payment it came from is refunded, in proportion to the refund and
+ * never more than was earned on that invoice. Payments that earned nothing, such as credit packs,
+ * change nothing. It follows the original entry, so it reaches the partner who was credited.
+ */
 export async function reverseCommissionForRefund(input: {
   customerOrganizationId: string;
   providerInvoiceId: string;
   refundId: string;
-  eligibleRefundMinor: number;
-  currency?: string;
+  /** Running total for this refund, from 0 to 1. */
+  refundedFraction: number;
+  /** A lost dispute: the commission it put on hold is freed, so the take-back is not a second loss. */
+  releaseHeld?: boolean;
 }): Promise<{ posted: number; skipped?: string }> {
-  if (!(await isPartnerProgrammeEnabled())) return { posted: 0, skipped: "disabled" };
-  if (input.eligibleRefundMinor <= 0) return { posted: 0, skipped: "zero" };
+  return db.transaction(async (tx) => {
+    await tx.execute(sql`select pg_advisory_xact_lock(hashtextextended(${`commission:${input.providerInvoiceId}`}, 0))`);
+    const rows = await tx
+      .select()
+      .from(commissionLedger)
+      .where(
+        and(
+          eq(commissionLedger.providerInvoiceId, input.providerInvoiceId),
+          eq(commissionLedger.customerOrganizationId, input.customerOrganizationId),
+        ),
+      );
+    const earned = rows.filter((r) => r.entryType === "accrual");
+    if (!earned.length) return { posted: 0, skipped: "no_commission" };
+    if (input.releaseHeld) {
+      await tx
+        .update(commissionLedger)
+        .set({ allocationStatus: "open" })
+        .where(
+          and(
+            inArray(commissionLedger.id, earned.map((r) => r.id)),
+            eq(commissionLedger.allocationStatus, "held"),
+          ),
+        );
+    }
+    const reversals = rows.filter((r) => r.entryType === "reversal");
+    const commissionOf = (list: typeof rows) => list.reduce((sum, r) => sum + r.commissionMinor, 0);
+    const eligibleOf = (list: typeof rows) => list.reduce((sum, r) => sum + r.eligibleAmountMinor, 0);
 
-  const policy = await getActivePolicyVersion();
-  if (!policy) return { posted: 0, skipped: "no_policy" };
+    const earnedMinor = commissionOf(earned);
+    const takenBackInTotalMinor = -commissionOf(reversals);
+    const takeBack = commissionToTakeBack({
+      earnedMinor,
+      takenBackForThisRefundMinor: -commissionOf(reversals.filter((r) => r.paymentRef === input.refundId)),
+      takenBackInTotalMinor,
+      refundedFraction: input.refundedFraction,
+    });
+    if (takeBack <= 0) return { posted: 0, skipped: "already_reversed" };
 
-  const payee = await resolveCommissionPayee(
-    input.customerOrganizationId,
-    policy.influencerCommissionBps,
-  );
-  if (payee.kind === "none") return { posted: 0, skipped: payee.reason };
-
-  const commissionMinor = -commissionFromEligible(input.eligibleRefundMinor, payee.rateBps);
-  const sourceKey = `refund:${input.refundId}:inv:${input.providerInvoiceId}:reversal`;
-  const earningYm = currentYm();
-
-  try {
-    await db.insert(commissionLedger).values({
-      partnerId: payee.partnerId,
+    const original = earned[0];
+    await tx.insert(commissionLedger).values({
+      partnerId: original.partnerId,
       customerOrganizationId: input.customerOrganizationId,
-      sourceType: payee.kind,
-      channelDealId: payee.kind === "channel" ? payee.channelDealId : null,
-      policyVersionId: policy.id,
+      sourceType: original.sourceType,
+      channelDealId: original.channelDealId,
+      policyVersionId: original.policyVersionId,
       providerInvoiceId: input.providerInvoiceId,
       paymentRef: input.refundId,
-      earningPeriodYm: earningYm,
-      servicePeriodYm: earningYm,
-      currency: (input.currency || "GBP").toUpperCase(),
-      eligibleAmountMinor: -input.eligibleRefundMinor,
-      rateBps: payee.rateBps,
-      commissionMinor,
+      earningPeriodYm: currentYm(),
+      servicePeriodYm: currentYm(),
+      currency: original.currency,
+      eligibleAmountMinor: -Math.round((eligibleOf(earned) * takeBack) / earnedMinor),
+      rateBps: original.rateBps,
+      commissionMinor: -takeBack,
       entryType: "reversal",
-      sourceEconomicEventKey: sourceKey,
+      sourceEconomicEventKey: `refund:${input.refundId}:inv:${input.providerInvoiceId}:to:${takenBackInTotalMinor + takeBack}`,
+      originalEntryId: original.id,
       allocationStatus: "open",
       payoutDueYm: nextCalendarMonthYm(),
     });
-  } catch (e: any) {
-    if (e?.code === "23505") return { posted: 0, skipped: "duplicate" };
-    throw e;
-  }
-  return { posted: 1 };
+    return { posted: 1 };
+  });
 }
 
 /** Hold open accruals for a disputed invoice. */
@@ -242,30 +271,15 @@ export async function holdCommissionForDispute(providerInvoiceId: string): Promi
   return (result as any)?.rowCount ?? 0;
 }
 
-export async function estimateEligibleLicenceMinorFromInvoice(
-  invoice: any,
-  planCode?: string | null,
-): Promise<number> {
-  // Prefer amount_paid minus tax; fall back to subtotal.
-  const amountPaid = Number(invoice.amount_paid || 0);
-  const tax = Number(invoice.tax || 0);
-  if (amountPaid <= 0) return 0;
-  const net = Math.max(0, amountPaid - tax);
-  // If we know plan amount frozen, cap at plan net (excludes top-ups on same invoice).
-  if (invoice.subscription) {
-    const subId =
-      typeof invoice.subscription === "string" ? invoice.subscription : invoice.subscription?.id;
-    if (subId) {
-      const [sub] = await db
-        .select()
-        .from(billingSubscriptions)
-        .where(eq(billingSubscriptions.stripeSubscriptionId, subId))
-        .limit(1);
-      if (sub?.amountMinorFrozen && sub.amountMinorFrozen > 0) {
-        return Math.min(net, sub.amountMinorFrozen);
-      }
-      if (!planCode && sub?.planCode) planCode = sub.planCode;
-    }
-  }
-  return net;
+/** The part of a paid invoice that earns commission: without VAT, and never above the plan price. */
+export async function estimateEligibleLicenceMinorFromInvoice(invoice: any): Promise<number> {
+  const net = paidWithoutTaxMinor(invoice);
+  const stripeSubscriptionId = invoiceSubscriptionId(invoice);
+  if (net <= 0 || !stripeSubscriptionId) return net;
+  const [sub] = await db
+    .select({ priceMinor: billingSubscriptions.amountMinorFrozen })
+    .from(billingSubscriptions)
+    .where(eq(billingSubscriptions.stripeSubscriptionId, stripeSubscriptionId))
+    .limit(1);
+  return sub?.priceMinor && sub.priceMinor > 0 ? Math.min(net, sub.priceMinor) : net;
 }

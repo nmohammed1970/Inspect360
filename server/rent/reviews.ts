@@ -7,13 +7,16 @@ import { assessEnglandEligibility } from "@shared/rentEnglandRules";
 
 export { assessEnglandEligibility };
 
+/** The page splits these into pages itself, so it needs them all. */
+const LIST_CAP = 5000;
+
 export async function listRentReviews(organizationId: string) {
   return db
     .select()
     .from(rentReviews)
     .where(eq(rentReviews.organizationId, organizationId))
     .orderBy(desc(rentReviews.createdAt))
-    .limit(200);
+    .limit(LIST_CAP);
 }
 
 export async function createRentReview(
@@ -78,7 +81,7 @@ export async function submitRentReview(
   organizationId: string,
   reviewId: string,
   input: {
-    action: "mark_manual_review" | "submit_approval" | "approve" | "reject" | "activate";
+    action: "mark_manual_review" | "undo_manual_review" | "submit_approval" | "approve" | "reject" | "activate";
     proposedAmountMinor?: number;
     proposedEffectiveDate?: string;
     noticeServedAt?: string;
@@ -101,6 +104,9 @@ export async function submitRentReview(
 
   if (input.action === "mark_manual_review") {
     patch.status = "manual_review";
+  } else if (input.action === "undo_manual_review") {
+    if (review.status !== "manual_review") throw httpError(400, "Only a review marked for manual review can be undone");
+    patch.status = "eligibility_check";
   } else if (input.action === "submit_approval") {
     patch.status = "awaiting_approval";
   } else if (input.action === "reject") {

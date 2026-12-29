@@ -48,7 +48,7 @@ assert.equal(
   "checkout must not force local status trialing",
 );
 assert.ok(
-  lifecycle.includes("money_back_days"),
+  fs.readFileSync(path.join(root, "server/billing/planSubscription.ts"), "utf8").includes("money_back_days"),
   "money-back window must remain",
 );
 

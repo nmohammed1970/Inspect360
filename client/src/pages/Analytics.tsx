@@ -1006,7 +1006,7 @@ export default function Analytics() {
                     <div>
                       <p className="font-medium">Work order created</p>
                       <p className="text-muted-foreground">
-                        {format(new Date(selectedWorkOrder.createdAt), "MMM d, yyyy 'at' h:mm a")}
+                        {format(new Date(selectedWorkOrder.createdAt), "d MMM yyyy, HH:mm")}
                       </p>
                     </div>
                   </div>
@@ -1024,7 +1024,7 @@ export default function Analytics() {
                       <div>
                         <p className="font-medium">{log.note}</p>
                         <p className="text-muted-foreground">
-                          {format(new Date(log.createdAt), "MMM d, yyyy 'at' h:mm a")}
+                          {format(new Date(log.createdAt), "d MMM yyyy, HH:mm")}
                           {log.timeSpentMinutes && ` - ${log.timeSpentMinutes} min`}
                         </p>
                       </div>
@@ -1044,7 +1044,7 @@ export default function Analytics() {
                     <div>
                       <p className="font-medium">Last updated</p>
                       <p className="text-muted-foreground">
-                        {format(new Date(selectedWorkOrder.updatedAt), "MMM d, yyyy 'at' h:mm a")}
+                        {format(new Date(selectedWorkOrder.updatedAt), "d MMM yyyy, HH:mm")}
                       </p>
                     </div>
                   </div>

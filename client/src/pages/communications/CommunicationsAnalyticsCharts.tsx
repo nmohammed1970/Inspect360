@@ -1,8 +1,6 @@
 import { Cell, Pie, PieChart } from "recharts";
 import {
   ChartContainer,
-  ChartLegend,
-  ChartLegendContent,
   ChartTooltip,
   ChartTooltipContent,
   type ChartConfig,
@@ -62,8 +60,9 @@ export function StatusMixChart({ rows }: { rows: CountRow[] }) {
   }
 
   return (
-    <div className="relative">
-      <ChartContainer config={config} className="aspect-auto h-[260px] w-full">
+    <div>
+      <div className="relative">
+      <ChartContainer config={config} className="aspect-auto h-[200px] w-full">
         <PieChart>
           <ChartTooltip content={<ChartTooltipContent hideLabel nameKey="key" />} />
           <Pie
@@ -79,13 +78,21 @@ export function StatusMixChart({ rows }: { rows: CountRow[] }) {
               <Cell key={slice.key} fill={slice.fill} />
             ))}
           </Pie>
-          <ChartLegend content={<ChartLegendContent nameKey="key" />} />
         </PieChart>
       </ChartContainer>
-      <div className="pointer-events-none absolute inset-x-0 top-[78px] text-center">
+      <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center">
         <p className="text-2xl font-semibold tabular-nums text-foreground">{total}</p>
         <p className="text-[11px] text-muted-foreground">Cases</p>
       </div>
+      </div>
+      <ul className="mt-3 flex flex-wrap justify-center gap-x-4 gap-y-1.5 text-xs">
+        {slices.map((slice) => (
+          <li key={slice.key} className="flex items-center gap-1.5">
+            <span className="h-2 w-2 shrink-0 rounded-[2px]" style={{ background: slice.fill }} />
+            {slice.name}
+          </li>
+        ))}
+      </ul>
     </div>
   );
 }

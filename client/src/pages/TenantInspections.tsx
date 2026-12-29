@@ -70,6 +70,7 @@ export default function TenantInspections() {
     <TenantPage>
       <TenantPageHeader
         title="My Inspections"
+        icon={<ClipboardCheck className="h-5 w-5" />}
         subtitle="Inspections assigned to you to complete"
         testId="text-tenant-inspections-title"
       />

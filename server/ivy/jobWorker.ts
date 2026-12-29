@@ -1,6 +1,7 @@
-import { and, eq, lte, or, isNull, inArray } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, lte, ne, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import { ivyActionProposals, ivyJobs } from "@shared/ivySchema";
+import { isStopping, trackWork } from "../backgroundWork";
 import { markProposalExecuted, markProposalFailed } from "./proposalService";
 import { generateBriefing } from "./briefingService";
 import { runMonitorScan } from "./monitorService";
@@ -17,7 +18,9 @@ import { tickIvyMonitor } from "./monitorService";
 import { tickEmergencyEscalations } from "./emergencyEscalationService";
 
 let started = false;
-const MAX_JOB_ATTEMPTS = 5;
+export const MAX_JOB_ATTEMPTS = 5;
+export const DRY_RUN_MESSAGE =
+  "Practice mode is on, so nothing was changed. Turn it off in IVY settings, then run this again.";
 
 async function processActJob(job: typeof ivyJobs.$inferSelect) {
   if (!job.proposalId) {
@@ -71,7 +74,7 @@ async function processActJob(job: typeof ivyJobs.$inferSelect) {
       .update(ivyJobs)
       .set({
         status: "waiting_approval",
-        errorMessage: "Dry-run enabled — execution suppressed",
+        errorMessage: DRY_RUN_MESSAGE,
         updatedAt: new Date(),
       })
       .where(eq(ivyJobs.id, job.id));
@@ -236,16 +239,38 @@ async function processJob(job: typeof ivyJobs.$inferSelect) {
     }
     const attempts = job.attemptCount || 1;
     const dead = attempts >= MAX_JOB_ATTEMPTS;
+    const autoRetry = !dead && job.jobType !== "act";
     await db
       .update(ivyJobs)
       .set({
         status: dead ? "dead_letter" : "failed",
         errorMessage: e?.message || "Job failed",
         updatedAt: new Date(),
-        nextRunAt: dead ? null : new Date(Date.now() + 5 * 60 * 1000),
+        nextRunAt: !autoRetry ? null : new Date(Date.now() + 5 * 60 * 1000),
       })
       .where(eq(ivyJobs.id, job.id));
   }
+}
+
+/** Approved actions that failed or were held back and can be run again by a person. */
+export async function listStuckActJobs(organizationId: string) {
+  const rows = await db
+    .select({ job: ivyJobs, proposalStatus: ivyActionProposals.status })
+    .from(ivyJobs)
+    .innerJoin(ivyActionProposals, eq(ivyJobs.proposalId, ivyActionProposals.id))
+    .where(
+      and(
+        eq(ivyJobs.organizationId, organizationId),
+        eq(ivyJobs.jobType, "act"),
+        or(
+          inArray(ivyJobs.status, ["failed", "blocked", "dead_letter"]),
+          and(eq(ivyJobs.status, "waiting_approval"), eq(ivyActionProposals.status, "approved")),
+        ),
+      ),
+    )
+    .orderBy(desc(ivyJobs.updatedAt))
+    .limit(20);
+  return rows.map((row) => row.job);
 }
 
 export async function retryIvyJob(input: {
@@ -259,16 +284,50 @@ export async function retryIvyJob(input: {
     err.status = 404;
     throw err;
   }
-  if (!["failed", "blocked", "dead_letter"].includes(job.status)) {
-    const err: any = new Error(`Cannot retry job in status ${job.status}`);
+  const [proposal] = job.proposalId
+    ? await db
+        .select()
+        .from(ivyActionProposals)
+        .where(
+          and(
+            eq(ivyActionProposals.id, job.proposalId),
+            eq(ivyActionProposals.organizationId, input.organizationId),
+          ),
+        )
+        .limit(1)
+    : [];
+  // Approved, but held back because practice mode was on at the time.
+  const heldByDryRun = job.status === "waiting_approval" && proposal?.status === "approved";
+  if (!["failed", "blocked", "dead_letter"].includes(job.status) && !heldByDryRun) {
+    const err: any = new Error(
+      job.status === "waiting_approval"
+        ? "This still needs approval in Decision Centre."
+        : `Cannot retry job in status ${job.status}`,
+    );
     err.status = 409;
     throw err;
+  }
+  if (job.jobType === "act") {
+    const policy = await getCurrentPolicy(input.organizationId);
+    if (policy.dryRun) {
+      const err: any = new Error(DRY_RUN_MESSAGE);
+      err.status = 409;
+      throw err;
+    }
+  }
+  // It was approved before it failed, so trying again does not need a new approval.
+  if (proposal?.status === "failed") {
+    await db
+      .update(ivyActionProposals)
+      .set({ status: "approved", updatedAt: new Date() })
+      .where(eq(ivyActionProposals.id, proposal.id));
   }
   const [updated] = await db
     .update(ivyJobs)
     .set({
       status: "queued",
       errorMessage: null,
+      attemptCount: 0,
       nextRunAt: new Date(),
       updatedAt: new Date(),
     })
@@ -304,6 +363,8 @@ export async function tickIvyJobs() {
     .where(
       and(
         eq(ivyJobs.status, "failed"),
+        // Actions change real records: a person decides whether to try again.
+        ne(ivyJobs.jobType, "act"),
         or(isNull(ivyJobs.nextRunAt), lte(ivyJobs.nextRunAt, new Date())),
       ),
     )
@@ -312,6 +373,7 @@ export async function tickIvyJobs() {
   const due = [...dueQueued, ...dueFailed];
 
   for (const job of due) {
+    if (isStopping()) return;
     const enabled = await isIvyEnabledForOrg(job.organizationId);
     if (!enabled) continue;
     const policy = await getCurrentPolicy(job.organizationId);
@@ -333,7 +395,7 @@ export async function tickIvyJobs() {
       .where(and(eq(ivyJobs.id, job.id), eq(ivyJobs.status, job.status)))
       .returning();
     if (!claimed) continue;
-    await processJob(claimed);
+    await trackWork("ivy_job", claimed.id, () => processJob(claimed));
   }
 }
 
@@ -373,9 +435,15 @@ export async function tickIvyBriefings() {
     const recent = await db
       .select()
       .from(ivyJobs)
-      .where(and(eq(ivyJobs.organizationId, org.id), eq(ivyJobs.jobType, "briefing")))
-      .limit(20);
-    if (recent.some((j) => j.payloadJson && (j.payloadJson as any).dayKey === dayKey)) continue;
+      .where(
+        and(
+          eq(ivyJobs.organizationId, org.id),
+          eq(ivyJobs.jobType, "briefing"),
+          sql`${ivyJobs.payloadJson}->>'dayKey' = ${dayKey}`,
+        ),
+      )
+      .limit(1);
+    if (recent.length) continue;
 
     await db.insert(ivyJobs).values({
       organizationId: org.id,

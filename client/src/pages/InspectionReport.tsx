@@ -46,9 +46,10 @@ import {
   Loader2,
   Camera,
   ChevronDown,
-  ChevronUp
+  ChevronUp,
+  Sparkles,
 } from "lucide-react";
-import { queryClient, apiRequest } from "@/lib/queryClient";
+import { queryClient, apiRequest, tooManyRequests, throwIfResNotOk } from "@/lib/queryClient";
 import { Progress } from "@/components/ui/progress";
 import { offlineQueue, useOnlineStatus } from "@/lib/offlineQueue";
 import { ReportVoiceRecordingWidget } from "@/components/ReportVoiceRecordingWidget";
@@ -88,6 +89,7 @@ import {
   preferInspectionEntry,
 } from "@shared/inspectionProgress";
 import { repeatableCountsFromPropertyRoomInstances } from "@shared/propertyRooms";
+import { aiNotesStatement } from "@shared/aiNoteStatement";
 
 interface TemplateField {
   id: string;
@@ -746,9 +748,7 @@ export default function InspectionReport() {
         credentials: "include",
       });
 
-      if (!response.ok) {
-        throw new Error("Failed to generate PDF");
-      }
+      await throwIfResNotOk(response);
 
       const assigned = inspection.inspector || inspection.clerk;
       const assigneeName = formatSignerDisplayName(assigned) || null;
@@ -780,7 +780,7 @@ export default function InspectionReport() {
       console.error("Error generating PDF:", error);
       toast({
         title: "Error",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -1392,9 +1392,9 @@ export default function InspectionReport() {
   const printCoverTitle =
     inspection.type === "check_out" ? "Check-out Inventory Report" : "Inspection Report";
   const printInspectionDate = inspection.completedDate
-    ? locale.formatDate(new Date(inspection.completedDate), "MMMM d, yyyy")
+    ? locale.formatDate(new Date(inspection.completedDate), "d MMM yyyy")
     : inspection.scheduledDate
-      ? locale.formatDate(new Date(inspection.scheduledDate), "MMMM d, yyyy")
+      ? locale.formatDate(new Date(inspection.scheduledDate), "d MMM yyyy")
       : "Not Scheduled";
   const printPresentedBy =
     organization?.brandingName || organization?.name || "Inspect360";
@@ -1403,7 +1403,7 @@ export default function InspectionReport() {
 
   return (
     <div
-      className="min-h-screen bg-background"
+      className="min-h-screen"
       style={{ ["--print-brand-primary" as string]: reportBrandPrimary }}
     >
       {/* Print styles */}
@@ -1558,6 +1558,12 @@ export default function InspectionReport() {
                 <td className="meta-label">{assigneeRoleLabel}</td>
                 <td className="meta-value">{inspectorName || `${assigneeRoleLabel} Not Assigned`}</td>
               </tr>
+              {aiNotesStatement(entries) && (
+                <tr>
+                  <td className="meta-label">AI assistance</td>
+                  <td className="meta-value">{aiNotesStatement(entries)}</td>
+                </tr>
+              )}
               <tr>
                 <td className="meta-label">Inspection date</td>
                 <td className="meta-value">{printInspectionDate}</td>
@@ -1585,7 +1591,7 @@ export default function InspectionReport() {
       </div>
 
       {/* Header Actions - Hidden in print */}
-      <div className="no-print sticky top-0 z-10 bg-background border-b">
+      <div className="no-print sticky top-0 z-10 border-b bg-white/80 backdrop-blur-lg">
         <div className="max-w-6xl mx-auto p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <Button
             variant="ghost"
@@ -1728,15 +1734,25 @@ export default function InspectionReport() {
                 </div>
               </div>
 
+              {aiNotesStatement(entries) && (
+                <div className="flex items-start gap-3" data-testid="text-ai-notes-statement">
+                  <Sparkles className="w-5 h-5 text-muted-foreground mt-0.5" />
+                  <div>
+                    <div className="text-sm font-medium">AI assistance</div>
+                    <div className="text-sm text-muted-foreground">{aiNotesStatement(entries)}</div>
+                  </div>
+                </div>
+              )}
+
               <div className="flex items-start gap-3">
                 <Calendar className="w-5 h-5 text-muted-foreground mt-0.5" />
                 <div>
                   <div className="text-sm font-medium">Inspection Date</div>
                   <div className="text-sm text-muted-foreground">
                     {inspection.completedDate
-                      ? locale.formatDate(new Date(inspection.completedDate), "MMMM d, yyyy")
+                      ? locale.formatDate(new Date(inspection.completedDate), "d MMM yyyy")
                       : inspection.scheduledDate
-                        ? locale.formatDate(new Date(inspection.scheduledDate), "MMMM d, yyyy")
+                        ? locale.formatDate(new Date(inspection.scheduledDate), "d MMM yyyy")
                         : "Not scheduled"}
                   </div>
                 </div>
@@ -2106,7 +2122,7 @@ export default function InspectionReport() {
                                             {field.label}
                                           </div>
                                           <div className={cn("md:col-span-9", textBreak)}>
-                                            <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground block mb-1">Signature</span>
+                                            <span className="md:hidden text-xs text-muted-foreground block mb-1">Signature</span>
                                             {renderSignatureAwareDescription(field, description, entry?.note, entry)}
                                           </div>
                                         </div>
@@ -2119,12 +2135,12 @@ export default function InspectionReport() {
                                           {field.label}
                                         </div>
                                         <div className={cn(descriptionColClass(descriptionCols), "text-muted-foreground text-xs", textBreak, "md:truncate")}>
-                                          <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground block mb-0.5">Description</span>
+                                          <span className="md:hidden text-xs text-muted-foreground block mb-0.5">Description</span>
                                           {renderSignatureAwareDescription(field, description, entry?.note, entry)}
                                         </div>
                                         {sectionHasCondition && (
                                           <div className="md:col-span-2 flex flex-col gap-0.5 md:flex-row md:items-center md:justify-center md:gap-1">
-                                            <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Condition</span>
+                                            <span className="md:hidden text-xs text-muted-foreground">Condition</span>
                                             <div className="flex items-center gap-1">
                                               {field.includeCondition && condition !== null && condition !== undefined ? (
                                                 <>
@@ -2138,7 +2154,7 @@ export default function InspectionReport() {
                                         )}
                                         {sectionHasCleanliness && (
                                           <div className="md:col-span-2 flex flex-col gap-0.5 md:flex-row md:items-center md:justify-center md:gap-1">
-                                            <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Cleanliness</span>
+                                            <span className="md:hidden text-xs text-muted-foreground">Cleanliness</span>
                                             <div className="flex items-center gap-1">
                                               {field.includeCleanliness && cleanliness !== null && cleanliness !== undefined ? (
                                                 <>
@@ -2151,7 +2167,7 @@ export default function InspectionReport() {
                                           </div>
                                         )}
                                         <div className="md:col-span-1 flex flex-col gap-0.5 md:block md:text-center">
-                                          <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Photos</span>
+                                          <span className="md:hidden text-xs text-muted-foreground">Photos</span>
                                           {photoCount > 0 ? (
                                             <span className="inline-flex items-center gap-0.5 text-primary text-xs">
                                               <Camera className="w-3 h-3" />
@@ -2310,7 +2326,7 @@ export default function InspectionReport() {
                                     {field.label}
                                   </div>
                                   <div className={cn("md:col-span-9", textBreak)}>
-                                    <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground block mb-1">Signature</span>
+                                    <span className="md:hidden text-xs text-muted-foreground block mb-1">Signature</span>
                                     {renderSignatureAwareDescription(field, description, entry?.note, entry)}
                                   </div>
                                 </div>
@@ -2323,12 +2339,12 @@ export default function InspectionReport() {
                                   {field.label}
                                 </div>
                                 <div className={cn(descriptionColClass(descriptionCols), "text-muted-foreground text-xs", textBreak, "md:truncate")}>
-                                  <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground block mb-0.5">Description</span>
+                                  <span className="md:hidden text-xs text-muted-foreground block mb-0.5">Description</span>
                                   {renderSignatureAwareDescription(field, description, entry?.note, entry)}
                                 </div>
                                 {sectionHasCondition && (
                                   <div className="md:col-span-2 flex flex-col gap-0.5 md:flex-row md:items-center md:justify-center md:gap-1">
-                                    <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Condition</span>
+                                    <span className="md:hidden text-xs text-muted-foreground">Condition</span>
                                     <div className="flex items-center gap-1">
                                       {field.includeCondition && condition !== null && condition !== undefined ? (
                                         <>
@@ -2342,7 +2358,7 @@ export default function InspectionReport() {
                                 )}
                                 {sectionHasCleanliness && (
                                   <div className="md:col-span-2 flex flex-col gap-0.5 md:flex-row md:items-center md:justify-center md:gap-1">
-                                    <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Cleanliness</span>
+                                    <span className="md:hidden text-xs text-muted-foreground">Cleanliness</span>
                                     <div className="flex items-center gap-1">
                                       {field.includeCleanliness && cleanliness !== null && cleanliness !== undefined ? (
                                         <>
@@ -2355,7 +2371,7 @@ export default function InspectionReport() {
                                   </div>
                                 )}
                                 <div className="md:col-span-1 flex flex-col gap-0.5 md:block md:text-center">
-                                  <span className="md:hidden text-[10px] uppercase tracking-wide text-muted-foreground">Photos</span>
+                                  <span className="md:hidden text-xs text-muted-foreground">Photos</span>
                                   {photoCount > 0 ? (
                                     <button
                                       onClick={() => togglePhotoExpansion(photoKey)}
@@ -2637,7 +2653,7 @@ export default function InspectionReport() {
                                     <td className="py-2 px-3 align-top">
                                       <div className="text-xs text-muted-foreground">Previous State</div>
                                       <div className="font-medium">
-                                        {checkInDate ? locale.formatDate(new Date(checkInDate), 'd MMMM yyyy') : 'N/A'}
+                                        {checkInDate ? locale.formatDate(new Date(checkInDate), 'd MMM yyyy') : 'N/A'}
                                       </div>
                                     </td>
                                     <td className="py-2 px-3 text-muted-foreground text-xs">
@@ -2672,7 +2688,7 @@ export default function InspectionReport() {
                                     <td className="py-2 px-3 align-top">
                                       <div className="text-xs text-muted-foreground">Current State</div>
                                       <div className="font-medium">
-                                        {checkOutDate ? locale.formatDate(new Date(checkOutDate), 'd MMMM yyyy') : 'N/A'}
+                                        {checkOutDate ? locale.formatDate(new Date(checkOutDate), 'd MMM yyyy') : 'N/A'}
                                       </div>
                                     </td>
                                     <td className="py-2 px-3">

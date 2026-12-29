@@ -1,4 +1,4 @@
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNotNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   ivyJobs,
@@ -11,7 +11,8 @@ import { getCurrentPolicy } from "./policyService";
 import { resolveMonitorRules } from "./policyRules";
 import { matchDeadlineWindow, matchStaleWindow } from "./retrieval/windows";
 import { collectRegistryCandidates } from "./monitoring/registry";
-import { enqueueIvyEvent, outboxIdempotency } from "./outboxService";
+import { enqueueIvyEvents, outboxIdempotency, type OutboxEventInput } from "./outboxService";
+import { alertContentFingerprint } from "./snoozeRules";
 import { isIvyEnabledForOrg } from "./policyService";
 import { organizations } from "@shared/schema";
 
@@ -33,7 +34,9 @@ export type MonitorCandidate = {
   metadata?: Record<string, unknown>;
 };
 
-function candidateKey(c: MonitorCandidate): string {
+function candidateKey(
+  c: Pick<MonitorCandidate, "recordType" | "recordId" | "alertKind" | "windowKey">,
+): string {
   return `${c.recordType}|${c.recordId}|${c.alertKind}|${c.windowKey}`;
 }
 
@@ -134,202 +137,199 @@ export async function collectMonitorCandidates(
   };
 }
 
+type AlertRow = typeof ivyMonitorAlerts.$inferSelect;
+
+const WRITE_BATCH = 500;
+
+function chunks<T>(rows: T[], size = WRITE_BATCH): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < rows.length; i += size) out.push(rows.slice(i, i + size));
+  return out;
+}
+
+/** The stored columns that come from a scan. */
+function alertValues(c: MonitorCandidate) {
+  return {
+    category: c.category,
+    severity: c.severity,
+    title: c.title,
+    detail: c.detail || null,
+    href: c.href || null,
+    dueAt: c.dueAt || null,
+    propertyId: c.propertyId || null,
+    blockId: c.blockId || null,
+    assigneeUserId: c.assigneeUserId || null,
+    sourceRefsJson: c.sourceRefs || [],
+    metadataJson: {
+      ...(c.metadata || {}),
+      fingerprint: alertContentFingerprint({ severity: c.severity, title: c.title, href: c.href }),
+    } as Record<string, unknown>,
+  };
+}
+
+/** Key order in stored JSON is not kept, so compare with sorted keys. */
+function stable(value: unknown): string {
+  return JSON.stringify(value, (_key, v) =>
+    v && typeof v === "object" && !Array.isArray(v) && !(v instanceof Date)
+      ? Object.fromEntries(Object.entries(v).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : v,
+  );
+}
+
+function sameContent(row: AlertRow, next: ReturnType<typeof alertValues>): boolean {
+  const { dueAt, ...rest } = next;
+  const current = Object.fromEntries(Object.keys(rest).map((key) => [key, (row as any)[key]]));
+  return (row.dueAt?.getTime() ?? null) === (dueAt?.getTime() ?? null) && stable(current) === stable(rest);
+}
+
+function nextAlertStatus(row: AlertRow, c: MonitorCandidate, fingerprint: string, now: Date): string {
+  if (row.status === "resolved") return "open";
+  if (row.status === "snoozed") {
+    const before = (row.metadataJson as Record<string, unknown> | null)?.fingerprint;
+    const ended = !!row.snoozedUntil && row.snoozedUntil <= now;
+    // Content changed while snoozed → bring it back early
+    const changed = typeof before === "string" && before !== fingerprint;
+    if (ended || changed) return "open";
+  }
+  // Dismissed stays dismissed unless it is a safety issue
+  if (row.status === "dismissed" && c.severity === "safety") return "open";
+  return row.status;
+}
+
 /** Upsert candidates; resolve alerts no longer present (unless dismissed). */
 export async function upsertMonitorAlerts(
   organizationId: string,
   candidates: MonitorCandidate[],
-): Promise<{ opened: number; refreshed: number; resolved: number; alerts: (typeof ivyMonitorAlerts.$inferSelect)[] }> {
+): Promise<{ opened: number; refreshed: number; resolved: number; alerts: AlertRow[]; newAlerts: AlertRow[] }> {
   const now = new Date();
-  const activeKeys = new Set(candidates.map(candidateKey));
-  let opened = 0;
-  let refreshed = 0;
+  const stored = await db
+    .select()
+    .from(ivyMonitorAlerts)
+    .where(eq(ivyMonitorAlerts.organizationId, organizationId));
+  const storedByKey = new Map(stored.map((row) => [candidateKey(row), row]));
 
-  const upserted: (typeof ivyMonitorAlerts.$inferSelect)[] = [];
+  const alerts: AlertRow[] = [];
+  const created: AlertRow[] = [];
+  const unchangedIds: string[] = [];
+  const events: OutboxEventInput[] = [];
+  const fresh: MonitorCandidate[] = [];
 
   for (const c of candidates) {
-    const existing = await db
-      .select()
-      .from(ivyMonitorAlerts)
-      .where(
-        and(
-          eq(ivyMonitorAlerts.organizationId, organizationId),
-          eq(ivyMonitorAlerts.recordType, c.recordType),
-          eq(ivyMonitorAlerts.recordId, c.recordId),
-          eq(ivyMonitorAlerts.alertKind, c.alertKind),
-          eq(ivyMonitorAlerts.windowKey, c.windowKey),
-        ),
-      )
-      .limit(1);
-
-    if (existing[0]) {
-      const row = existing[0];
-      const { alertContentFingerprint } = await import("./snoozeRules");
-      const nextFingerprint = alertContentFingerprint({
-        severity: c.severity,
-        title: c.title,
-        href: c.href,
+    const row = storedByKey.get(candidateKey(c));
+    if (!row) {
+      fresh.push(c);
+      continue;
+    }
+    const values = alertValues(c);
+    const status = nextAlertStatus(row, c, String(values.metadataJson.fingerprint), now);
+    if (status === row.status && sameContent(row, values)) {
+      unchangedIds.push(row.id);
+      alerts.push(row);
+      continue;
+    }
+    const [updated] = await db
+      .update(ivyMonitorAlerts)
+      .set({
+        ...values,
+        status,
+        lastSeenAt: now,
+        updatedAt: now,
+        ...(status === "open" && (row.status === "resolved" || row.status === "snoozed")
+          ? { resolvedAt: null, snoozedUntil: null }
+          : {}),
+      })
+      .where(eq(ivyMonitorAlerts.id, row.id))
+      .returning();
+    alerts.push(updated);
+    if (row.status !== "open" && status === "open") {
+      events.push({
+        organizationId,
+        eventType: "ivy.monitor.alert_reopened",
+        source: "monitor_service",
+        sourceRecordId: updated.id,
+        idempotencyKey: outboxIdempotency([
+          "monitor.reopen",
+          organizationId,
+          updated.id,
+          now.toISOString().slice(0, 13),
+        ]),
+        payload: { alertId: updated.id, alertKind: c.alertKind, severity: c.severity, title: c.title },
       });
-      const prevFingerprint =
-        typeof (row.metadataJson as Record<string, unknown> | null)?.fingerprint === "string"
-          ? String((row.metadataJson as Record<string, unknown>).fingerprint)
-          : null;
+    }
+  }
 
-      // Re-open resolved if issue returned; keep dismissed unless severity is safety
-      let nextStatus = row.status;
-      if (row.status === "resolved") nextStatus = "open";
-      if (row.status === "snoozed" && row.snoozedUntil && row.snoozedUntil <= now) {
-        nextStatus = "open";
-      }
-      // Fingerprint early-return: content changed while snoozed → resurface
-      if (
-        row.status === "snoozed" &&
-        prevFingerprint &&
-        prevFingerprint !== nextFingerprint
-      ) {
-        nextStatus = "open";
-      }
-      if (row.status === "dismissed" && c.severity === "safety") {
-        nextStatus = "open";
-      }
+  for (const ids of chunks(unchangedIds)) {
+    await db.update(ivyMonitorAlerts).set({ lastSeenAt: now }).where(inArray(ivyMonitorAlerts.id, ids));
+  }
 
-      const nextMeta = {
-        ...(c.metadata || {}),
-        fingerprint: nextFingerprint,
-      };
-
-      const [updated] = await db
-        .update(ivyMonitorAlerts)
-        .set({
-          category: c.category,
-          severity: c.severity,
-          title: c.title,
-          detail: c.detail || null,
-          href: c.href || null,
-          dueAt: c.dueAt || null,
-          propertyId: c.propertyId || null,
-          blockId: c.blockId || null,
-          assigneeUserId: c.assigneeUserId || null,
-          status: nextStatus,
-          lastSeenAt: now,
-          sourceRefsJson: c.sourceRefs || [],
-          metadataJson: nextMeta,
-          updatedAt: now,
-          ...(nextStatus === "open" && (row.status === "resolved" || row.status === "snoozed")
-            ? { resolvedAt: null, snoozedUntil: null }
-            : {}),
-        })
-        .where(eq(ivyMonitorAlerts.id, row.id))
-        .returning();
-      upserted.push(updated);
-      refreshed += 1;
-
-      if (row.status !== "open" && nextStatus === "open") {
-        try {
-          await enqueueIvyEvent({
-            organizationId,
-            eventType: "ivy.monitor.alert_reopened",
-            source: "monitor_service",
-            sourceRecordId: updated.id,
-            idempotencyKey: outboxIdempotency([
-              "monitor.reopen",
-              organizationId,
-              updated.id,
-              now.toISOString().slice(0, 13),
-            ]),
-            payload: { alertId: updated.id, alertKind: c.alertKind, severity: c.severity },
-          });
-        } catch {
-          /* optional */
-        }
-      }
-    } else {
-      const { alertContentFingerprint } = await import("./snoozeRules");
-      const fingerprint = alertContentFingerprint({
-        severity: c.severity,
-        title: c.title,
-        href: c.href,
-      });
-      const [created] = await db
-        .insert(ivyMonitorAlerts)
-        .values({
+  for (const batch of chunks(fresh)) {
+    const rows = await db
+      .insert(ivyMonitorAlerts)
+      .values(
+        batch.map((c) => ({
+          ...alertValues(c),
           organizationId,
           recordType: c.recordType,
           recordId: c.recordId,
           alertKind: c.alertKind,
           windowKey: c.windowKey,
-          category: c.category,
-          severity: c.severity,
-          title: c.title,
-          detail: c.detail || null,
-          href: c.href || null,
-          dueAt: c.dueAt || null,
-          propertyId: c.propertyId || null,
-          blockId: c.blockId || null,
-          assigneeUserId: c.assigneeUserId || null,
           status: "open",
-          sourceRefsJson: c.sourceRefs || [],
-          metadataJson: { ...(c.metadata || {}), fingerprint },
           firstSeenAt: now,
           lastSeenAt: now,
-        })
-        .returning();
-      upserted.push(created);
-      opened += 1;
-
-      try {
-        await enqueueIvyEvent({
-          organizationId,
-          eventType: "ivy.monitor.alert_opened",
-          source: "monitor_service",
-          sourceRecordId: created.id,
-          idempotencyKey: outboxIdempotency([
-            "monitor.open",
-            organizationId,
-            created.recordType,
-            created.recordId,
-            created.alertKind,
-            created.windowKey,
-          ]),
-          payload: {
-            alertId: created.id,
-            alertKind: c.alertKind,
-            severity: c.severity,
-            title: c.title,
-          },
-        });
-      } catch {
-        /* optional */
-      }
-    }
+        })),
+      )
+      // Another scan may have added the same alert a moment ago.
+      .onConflictDoNothing()
+      .returning();
+    created.push(...rows);
+  }
+  alerts.push(...created);
+  for (const row of created) {
+    events.push({
+      organizationId,
+      eventType: "ivy.monitor.alert_opened",
+      source: "monitor_service",
+      sourceRecordId: row.id,
+      idempotencyKey: outboxIdempotency([
+        "monitor.open",
+        organizationId,
+        row.recordType,
+        row.recordId,
+        row.alertKind,
+        row.windowKey,
+      ]),
+      payload: { alertId: row.id, alertKind: row.alertKind, severity: row.severity, title: row.title },
+    });
   }
 
   // Resolve open/acked/snoozed alerts whose underlying issue disappeared
-  const openish = await db
-    .select()
-    .from(ivyMonitorAlerts)
-    .where(
-      and(
-        eq(ivyMonitorAlerts.organizationId, organizationId),
-        inArray(ivyMonitorAlerts.status, ["open", "acknowledged", "snoozed"]),
-      ),
-    );
-
-  let resolved = 0;
-  for (const row of openish) {
-    const k = `${row.recordType}|${row.recordId}|${row.alertKind}|${row.windowKey}`;
-    if (activeKeys.has(k)) continue;
+  const activeKeys = new Set(candidates.map(candidateKey));
+  const goneIds = stored
+    .filter(
+      (row) =>
+        ["open", "acknowledged", "snoozed"].includes(row.status) && !activeKeys.has(candidateKey(row)),
+    )
+    .map((row) => row.id);
+  for (const ids of chunks(goneIds)) {
     await db
       .update(ivyMonitorAlerts)
-      .set({
-        status: "resolved",
-        resolvedAt: now,
-        updatedAt: now,
-      })
-      .where(eq(ivyMonitorAlerts.id, row.id));
-    resolved += 1;
+      .set({ status: "resolved", resolvedAt: now, updatedAt: now })
+      .where(inArray(ivyMonitorAlerts.id, ids));
   }
 
-  return { opened, refreshed, resolved, alerts: upserted };
+  try {
+    await enqueueIvyEvents(events);
+  } catch (error) {
+    console.error("[ivy] monitor events not queued", error);
+  }
+
+  return {
+    opened: created.length,
+    refreshed: candidates.length - fresh.length,
+    resolved: goneIds.length,
+    alerts,
+    newAlerts: created,
+  };
 }
 
 export async function runMonitorScan(
@@ -343,7 +343,8 @@ export async function runMonitorScan(
   let opened = 0;
   let refreshed = 0;
   let resolved = 0;
-  let durableAlerts: (typeof ivyMonitorAlerts.$inferSelect)[] = [];
+  let durableAlerts: AlertRow[] = [];
+  let newAlerts: AlertRow[] = [];
 
   if (persist) {
     const result = await upsertMonitorAlerts(organizationId, candidates);
@@ -351,6 +352,7 @@ export async function runMonitorScan(
     refreshed = result.refreshed;
     resolved = result.resolved;
     durableAlerts = result.alerts;
+    newAlerts = result.newAlerts;
 
     await db.insert(ivyMonitorRuns).values({
       organizationId,
@@ -407,7 +409,7 @@ export async function runMonitorScan(
       const { notifyCriticalMonitorAlerts } = await import("./notificationBridge");
       await notifyCriticalMonitorAlerts(
         organizationId,
-        durableAlerts.filter((a) => a.severity === "safety" || a.severity === "urgent"),
+        newAlerts.filter((a) => a.severity === "safety" || a.severity === "urgent"),
       );
     } catch {
       /* optional */
@@ -443,8 +445,9 @@ export async function tickIvyMonitor() {
     const recent = await db
       .select()
       .from(ivyJobs)
-      .where(and(eq(ivyJobs.organizationId, org.id), eq(ivyJobs.jobType, "monitor")))
-      .limit(5);
+      .where(and(eq(ivyJobs.organizationId, org.id), eq(ivyJobs.jobType, "monitor"), isNotNull(ivyJobs.completedAt)))
+      .orderBy(desc(ivyJobs.completedAt))
+      .limit(1);
     const cutoff = Date.now() - 25 * 60 * 1000;
     if (recent.some((j) => j.completedAt && j.completedAt.getTime() > cutoff)) continue;
 

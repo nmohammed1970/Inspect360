@@ -339,7 +339,7 @@ export default function AdminBillingPricing() {
   }
 
   return (
-    <div className={cn(pagePad, "max-w-6xl mx-auto space-y-6")}>
+    <div className={cn(pagePad, "min-w-0 space-y-6")}>
       <PageHeader
         icon={Tags}
         title="Billing catalog"
@@ -390,8 +390,8 @@ export default function AdminBillingPricing() {
                       className={cn(
                         "ml-2 border-0",
                         v.status === "published"
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-amber-100 text-amber-800",
                       )}
                     >
                       {v.status}

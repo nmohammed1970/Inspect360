@@ -35,12 +35,12 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
   const formatDate = (date: Date | string | number, formatStr?: string): string => {
     const dateObj = typeof date === "string" || typeof date === "number" ? new Date(date) : date;
-    return dateFnsFormat(dateObj, formatStr || dateFormat, { locale: dfLocale });
+    return dateFnsFormat(dateObj, formatStr || "d MMM yyyy", { locale: dfLocale });
   };
   
   const formatDateTime = (date: Date | string | number): string => {
     const dateObj = typeof date === "string" || typeof date === "number" ? new Date(date) : date;
-    return dateFnsFormat(dateObj, dateTimeFormat, { locale: dfLocale });
+    return dateFnsFormat(dateObj, "d MMM yyyy, HH:mm", { locale: dfLocale });
   };
   
   return (

@@ -76,7 +76,7 @@ export async function submitEnquiry(
     [`enquiry:ip:${context.ip}`, 10],
     [`enquiry:email:${enquiry.email}`, 3],
   ] as const) {
-    if (!takeRateLimit(key, limit, HOUR_MS).allowed) {
+    if (!(await takeRateLimit(key, limit, HOUR_MS)).allowed) {
       throw new BillingError(429, "Too many enquiries. Please try again in an hour.", "RATE_LIMITED");
     }
   }

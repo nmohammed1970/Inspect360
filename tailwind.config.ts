@@ -1,5 +1,17 @@
 import type { Config } from "tailwindcss";
 
+/**
+ * Tailwind's stock colours, retuned to the product palette so any page using e.g. `bg-amber-100`
+ * matches the status tags in statusPriorityStyles.ts and portal-page.css.
+ */
+const green = { 50: "#F0FAF4", 100: "#E6F6EC", 200: "#BFE5CD", 300: "#8FD0A8", 400: "#5FBB82", 500: "#3FA968", 600: "#258049", 700: "#1F6B3A", 800: "#1F6B3A", 900: "#18532D", 950: "#0E3A1E" };
+const amber = { 50: "#FFF7E8", 100: "#FFEBC7", 200: "#FBD99A", 300: "#F8C670", 400: "#F5B13D", 500: "#EB9F1F", 600: "#A86000", 700: "#8F5200", 800: "#8F5200", 900: "#6F4000", 950: "#4A2A00" };
+const red = { 50: "#FEF2F3", 100: "#FCDDDF", 200: "#F6BDC0", 300: "#F1969A", 400: "#EC6A6F", 500: "#DC3A41", 600: "#C4262C", 700: "#B91C22", 800: "#B91C22", 900: "#8F151A", 950: "#5C0D11" };
+const navy = { 50: "#EEF3F9", 100: "#DCE5F0", 200: "#BDCDE0", 300: "#93ACCB", 400: "#5F82B3", 500: "#45699C", 600: "#2B5587", 700: "#0F4472", 800: "#013765", 900: "#013765", 950: "#01223F" };
+const teal = { 50: "#E9F9F8", 100: "#CFF4F1", 200: "#9DE6E1", 300: "#5FD8D1", 400: "#2FCBC3", 500: "#04C6BD", 600: "#038F89", 700: "#027A74", 800: "#02635E", 900: "#024F4B", 950: "#013330" };
+const slate = { 50: "#F4F7FA", 100: "#EAEFF4", 200: "#E1E8EF", 300: "#C9D4E0", 400: "#8496AC", 500: "#5E718A", 600: "#4B5D75", 700: "#3E5372", 800: "#1D3F63", 900: "#013765", 950: "#012B50" };
+const violet = { 50: "#F4F3FE", 100: "#E5E2FC", 200: "#CBC5F7", 300: "#B0A8EF", 400: "#978FE6", 500: "#7A70D8", 600: "#5A4FC0", 700: "#433AA8", 800: "#433AA8", 900: "#332C82", 950: "#211C57" };
+
 export default {
   darkMode: ["class"],
   content: [
@@ -26,6 +38,8 @@ export default {
         "brand-cta-active": "var(--shadow-brand-cta-active)",
       },
       colors: {
+        green, emerald: green, amber, yellow: amber, red, rose: red, sky: navy, blue: navy, teal, cyan: teal,
+        slate, gray: slate, zinc: slate, neutral: slate, violet, purple: violet, indigo: violet,
         // Flat / base colors (regular buttons)
         background: "hsl(var(--background) / <alpha-value>)",
         foreground: "hsl(var(--foreground) / <alpha-value>)",

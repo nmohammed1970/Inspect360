@@ -18,6 +18,7 @@ import {
 import { Badge } from "@/components/ui/badge";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
+import { AssetStockUse } from "@/pages/block-management/inventory/StockEmbeds";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { extractFileUrlFromUploadResponse, cn } from "@/lib/utils";
@@ -163,7 +164,7 @@ type RelatedPayload = {
 export default function AssetInventoryFormPage() {
   const { toast } = useToast();
   const { user } = useAuth();
-  const { blockManagementEnabled } = useCompanyModules();
+  const { blockManagementEnabled, organization } = useCompanyModules();
   const locale = useLocale();
   const [, navigate] = useLocation();
   const search = useSearch();
@@ -650,7 +651,7 @@ export default function AssetInventoryFormPage() {
               : "Register plant / equipment with location, risk and service regime"
           }
           backHref={backHref}
-          backLabel="Back to Asset Inventory"
+          backLabel="Back to Internal Inventory"
         actions={
             <>
               <Button type="button" variant="outline" onClick={() => requestLeave(backHref)}>
@@ -670,6 +671,7 @@ export default function AssetInventoryFormPage() {
                   <TabsTrigger value="service" disabled={!assetId}>
                     Service History
                   </TabsTrigger>
+                  {organization?.bmInventoryEnabled ? <TabsTrigger value="parts" disabled={!assetId}>Parts used</TabsTrigger> : null}
                   <TabsTrigger value="evidence" disabled={!assetId}>
                     Inspection Evidence
                   </TabsTrigger>
@@ -685,7 +687,7 @@ export default function AssetInventoryFormPage() {
             <TabsContent value="profile" className="space-y-6">
               <FormSection title="Basic Information">
                 <div className={formGrid2}>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label htmlFor="name" required>
                       Asset Name / Label
                     </Label>
@@ -748,7 +750,7 @@ export default function AssetInventoryFormPage() {
                     </Select>
                       </div>
                   {(formData.assetStatus as string) === "retired" ? (
-                    <div className="col-span-2">
+                    <div className="col-span-full">
                       <Label required>Retirement reason</Label>
                       <Textarea
                         value={formData.retirementReason || ""}
@@ -858,7 +860,7 @@ export default function AssetInventoryFormPage() {
                       data-testid="input-asset-owner"
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                   <Label htmlFor="description">Description</Label>
                   <Textarea
                     id="description"
@@ -961,7 +963,7 @@ export default function AssetInventoryFormPage() {
                       data-testid="select-block"
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label htmlFor="location">Specific Location</Label>
                     <Input
                       id="location"
@@ -973,7 +975,7 @@ export default function AssetInventoryFormPage() {
                   </div>
                   {blockManagementEnabled ? (
                     <>
-                      <div className="col-span-2">
+                      <div className="col-span-full">
                         <div className="mb-1 flex flex-wrap items-center justify-between gap-2">
                           <Label>Block location</Label>
                           <Button
@@ -1012,7 +1014,7 @@ export default function AssetInventoryFormPage() {
                         />
               </div>
                       {assetId ? (
-                        <div className="col-span-2 flex flex-wrap items-center gap-2">
+                        <div className="col-span-full flex flex-wrap items-center gap-2">
                           <Button
                             type="button"
                             variant="outline"
@@ -1049,12 +1051,12 @@ export default function AssetInventoryFormPage() {
                           {formData.qrRotatedAt ? (
                             <Badge variant="outline" className="text-xs">
                               Last rotated{" "}
-                              {locale.formatDate(new Date(formData.qrRotatedAt as any), "PP")}
+                              {locale.formatDate(new Date(formData.qrRotatedAt as any), "d MMM yyyy")}
                             </Badge>
                           ) : null}
                         </div>
                       ) : (
-                        <p className="col-span-2 text-xs text-muted-foreground">
+                        <p className="col-span-full text-xs text-muted-foreground">
                           Save the asset first to issue a QR label.
                         </p>
                       )}
@@ -1229,7 +1231,7 @@ export default function AssetInventoryFormPage() {
                       data-testid="input-next-maintenance"
                     />
                   </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label>Maintenance Notes</Label>
                     <Textarea
                       value={formData.maintenanceNotes || ""}
@@ -1254,7 +1256,7 @@ export default function AssetInventoryFormPage() {
                           <Badge variant="outline">{row.kind.replace(/_/g, " ")}</Badge>
                           {row.at ? (
                             <span className="text-muted-foreground">
-                              {locale.formatDate(new Date(row.at), "PP")}
+                              {locale.formatDate(new Date(row.at), "d MMM yyyy")}
                             </span>
                           ) : null}
         </div>
@@ -1265,6 +1267,10 @@ export default function AssetInventoryFormPage() {
                   </ul>
                 )}
               </FormSection>
+            </TabsContent>
+
+            <TabsContent value="parts" className="space-y-4">
+              {assetId ? <AssetStockUse assetId={assetId} assetName={formData.name || "Asset"} /> : null}
             </TabsContent>
 
             <TabsContent value="evidence" className="space-y-4">
@@ -1406,7 +1412,7 @@ export default function AssetInventoryFormPage() {
                       }
                     />
               </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label>Estimate source</Label>
                     <Input
                       value={formData.replacementEstimateSource || ""}
@@ -1456,7 +1462,7 @@ export default function AssetInventoryFormPage() {
                   </SelectContent>
                 </Select>
               </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label>Condition basis</Label>
                     <Textarea
                       value={formData.replacementConditionBasis || ""}
@@ -1466,7 +1472,7 @@ export default function AssetInventoryFormPage() {
                       rows={2}
                     />
             </div>
-                  <div className="col-span-2">
+                  <div className="col-span-full">
                     <Label>Funding proposal notes</Label>
                     <Textarea
                       value={formData.fundingProposalNotes || ""}
@@ -1477,7 +1483,7 @@ export default function AssetInventoryFormPage() {
                     />
       </div>
                   {blockManagementEnabled && assetId ? (
-                    <div className="col-span-2 flex flex-wrap items-center gap-2">
+                    <div className="col-span-full flex flex-wrap items-center gap-2">
                     <Button
                         type="button"
                         disabled={

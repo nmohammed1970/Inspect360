@@ -191,4 +191,33 @@ const properties = [
   }
 }
 
+{
+  // Questions that happen to contain a "command" word stay questions
+  for (const q of [
+    "How many open work orders do we have?",
+    "Which units have a change of tenant this month?",
+    "Is the inspection for Flat 1 set for Monday?",
+    "Show me open maintenance",
+    "Any update on the boiler repair?",
+    "open work orders",
+    "Inspection schedule this week?",
+    "Can you show me the open repairs?",
+    "How many team members do we have set up?",
+    "Did anyone close the leak case?",
+  ]) {
+    assert.ok(!isActCrudIntent(q), `should be a question: ${q}`);
+    assert.equal(detectForbiddenCrudDomain(q), null, q);
+  }
+  for (const c of [
+    "Can you create a repair for Flat 2?",
+    "please add a unit in block A",
+    "Hi IVY, open a new work order for the boiler repair",
+    "I want to schedule an inspection for Flat 2",
+    "How do I add a property?",
+    "Find the leak repair and assign it to Sam",
+  ]) {
+    assert.ok(isActCrudIntent(c), `should be a command: ${c}`);
+  }
+}
+
 console.log("crudIntent.test.ts: all assertions passed");

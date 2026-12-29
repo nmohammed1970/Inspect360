@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { Link } from "wouter";
 import { Check, Circle, Loader2, Ban } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -76,14 +77,14 @@ export function LiveFlow({ stages, className, orientation = "auto" }: Props) {
                     stage.owner ? `Owner: ${stage.owner}` : null,
                     stage.waitingOn ? `Waiting: ${stage.waitingOn}` : null,
                     stage.dueAt && status !== "completed"
-                      ? `SLA ${new Date(stage.dueAt).toLocaleString("en-GB")}${
+                      ? `SLA ${new Date(stage.dueAt).toLocaleString("en-GB", DATE_TIME)}${
                           new Date(stage.dueAt).getTime() < Date.now() ? " overdue" : ""
                         }`
                       : null,
                     stage.completedAt
-                      ? `Done ${new Date(stage.completedAt).toLocaleDateString("en-GB")}`
+                      ? `Done ${new Date(stage.completedAt).toLocaleDateString("en-GB", SHORT_DATE)}`
                       : stage.startedAt
-                        ? `Started ${new Date(stage.startedAt).toLocaleDateString("en-GB")}`
+                        ? `Started ${new Date(stage.startedAt).toLocaleDateString("en-GB", SHORT_DATE)}`
                         : null,
                   ]
                     .filter(Boolean)

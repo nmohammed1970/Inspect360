@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { Link } from "wouter";
 import { cn } from "@/lib/utils";
 import { resolveAttentionHref } from "@shared/ivyAttentionHref";
@@ -114,8 +115,8 @@ export function IvyEntityCards({ sources, className, limit = 8, onOpenRecord }: 
                     </span>
                   ) : null}
                   {s.type ? (
-                    <span className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
-                      {s.type}
+                    <span className="text-xs font-medium text-muted-foreground">
+                      {s.type.replace(/_/g, " ")}
                     </span>
                   ) : null}
                 </div>
@@ -131,7 +132,7 @@ export function IvyEntityCards({ sources, className, limit = 8, onOpenRecord }: 
                 ) : null}
                 {s.updatedAt ? (
                   <p className="text-[11px] text-muted-foreground">
-                    Updated {new Date(s.updatedAt).toLocaleString("en-GB")}
+                    Updated {new Date(s.updatedAt).toLocaleString("en-GB", DATE_TIME)}
                   </p>
                 ) : null}
               </div>

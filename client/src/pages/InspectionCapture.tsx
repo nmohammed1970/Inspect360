@@ -1,3 +1,5 @@
+import { HeaderArt } from "@/components/HeaderArt";
+import { SHORT_DATE } from "@/lib/dates";
 import React, { useState, useEffect, useRef } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -5,6 +7,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
+import { AiAnalysisProblem } from "@/components/TryAgain";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
@@ -102,6 +105,8 @@ interface AIAnalysisStatus {
   progress: number;
   totalFields: number;
   error: string | null;
+  /** Items with photos the last run could not analyse. Missing on older servers. */
+  failed?: { entryId: string; sectionRef: string; fieldKey: string; label: string }[];
 }
 
 interface TemplateSection {
@@ -243,6 +248,13 @@ export default function InspectionCapture() {
   // Each local edit bumps the per-key sequence; older in-flight POSTs are ignored on settle.
   const entryWriteSeqRef = React.useRef<Record<string, number>>({});
   const pendingEntryKeysRef = React.useRef<Set<string>>(new Set());
+  /** Answers waiting in the offline queue. The screen keeps them until they are sent. */
+  const queuedEntryKeysRef = React.useRef<Set<string>>(new Set());
+  const keepOnScreen = (sectionRef: string, fieldKey: string) => {
+    const key = entryStorageKey(sectionRef, fieldKey);
+    pendingEntryKeysRef.current.add(key);
+    queuedEntryKeysRef.current.add(key);
+  };
   const entriesRef = React.useRef(entries);
   entriesRef.current = entries;
 
@@ -412,6 +424,23 @@ export default function InspectionCapture() {
       setShowChecklistSoftGate(true);
       return;
     }
+    void continueToComplete();
+  };
+
+  /** Last stop before the completion dialog: AI notes nobody has read yet. */
+  const continueToComplete = async () => {
+    setCheckingAiNotes(true);
+    try {
+      const rows = await fetchUnreviewedAiNotes();
+      if (rows.length > 0) {
+        setAiNotesToReview(rows.length);
+        return;
+      }
+    } catch {
+      // Offline or an older server: the check is a reminder, never a block.
+    } finally {
+      setCheckingAiNotes(false);
+    }
     setShowCompleteDialog(true);
   };
 
@@ -508,8 +537,12 @@ export default function InspectionCapture() {
 
   // Start AI analysis mutation
   const startAIAnalysis = useMutation({
-    mutationFn: async () => {
-      const response = await apiRequest("POST", `/api/ai/analyze-inspection/${id}`);
+    mutationFn: async (retryFailed: boolean | void) => {
+      const response = await apiRequest(
+        "POST",
+        `/api/ai/analyze-inspection/${id}`,
+        retryFailed ? { retryFailed: true } : undefined,
+      );
       return response.json();
     },
     onSuccess: (data: any) => {
@@ -529,16 +562,74 @@ export default function InspectionCapture() {
     },
   });
 
+  const aiFailed = aiAnalysisStatus?.failed ?? [];
+  const aiTotal = aiAnalysisStatus?.totalFields ?? 0;
+  const aiWorked = Math.max(0, aiTotal - aiFailed.length);
+
   // Refetch entries when AI analysis completes
   useEffect(() => {
     if (aiAnalysisStatus?.status === "completed") {
       queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
-      toast({
-        title: "AI Analysis Complete",
-        description: "All inspection fields have been analyzed.",
-      });
+      const failed = aiAnalysisStatus.failed ?? [];
+      if (failed.length > 0) {
+        const total = aiAnalysisStatus.totalFields ?? 0;
+        const names = failed.slice(0, 5).map((f) => f.label).join(", ");
+        toast({
+          variant: "destructive",
+          title: `AI analysed ${Math.max(0, total - failed.length)} of ${total} items`,
+          description: `Not analysed: ${names}${failed.length > 5 ? ` and ${failed.length - 5} more` : ""}. Use "Try failed items again".`,
+        });
+      } else {
+        toast({
+          title: "AI Analysis Complete",
+          description: "All items with photos were analysed. Please review the AI-generated notes.",
+        });
+      }
     }
   }, [aiAnalysisStatus?.status, id, toast]);
+
+  // AI-written notes nobody has edited or confirmed, as the server has them.
+  const unreviewedAiNoteIds = React.useMemo(
+    () =>
+      new Set<string>(
+        (existingEntries || [])
+          .filter((entry: any) => entry?.aiNoteStatus === "unreviewed")
+          .map((entry: any) => String(entry.id)),
+      ),
+    [existingEntries],
+  );
+  const [aiNotesToReview, setAiNotesToReview] = useState<number | null>(null);
+  const [checkingAiNotes, setCheckingAiNotes] = useState(false);
+
+  /** Ask the server which AI notes are still unreviewed, so unsaved typing here is not disturbed. */
+  const fetchUnreviewedAiNotes = async (only?: { sectionRef: string; fieldKey: string }) => {
+    const response = await apiRequest("GET", `/api/inspections/${id}/entries`);
+    const rows: any[] = await response.json();
+    return rows.filter(
+      (row) =>
+        row?.aiNoteStatus === "unreviewed" &&
+        (!only || (row.sectionRef === only.sectionRef && row.fieldKey === only.fieldKey)),
+    );
+  };
+
+  const confirmAiNotes = async (only?: { sectionRef: string; fieldKey: string }) => {
+    try {
+      const rows = await fetchUnreviewedAiNotes(only);
+      if (rows.length > 0) {
+        await apiRequest("POST", `/api/inspections/${id}/ai-notes/confirm`, {
+          entryIds: rows.map((row) => row.id),
+        });
+      }
+      return true;
+    } catch (error: any) {
+      toast({
+        variant: "destructive",
+        title: "Could not confirm the AI notes",
+        description: error?.message || "Please try again",
+      });
+      return false;
+    }
+  };
 
   // Load existing entries into state on mount and auto-populate property address
   useEffect(() => {
@@ -749,14 +840,36 @@ export default function InspectionCapture() {
         _clientSeq = started.seq;
       }
       const { _clientKey: _k, _clientSeq: _s, ...payload } = entry;
-      const response = await fetch(`/api/inspection-entries`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          inspectionId: id,
-          ...payload,
-        }),
-      });
+      // Kept here and sent by the queue: a photo still has to upload, or the connection dropped.
+      const keep = () => {
+        offlineQueue.enqueue({
+          inspectionId: id!,
+          sectionRef: payload.sectionRef,
+          fieldKey: payload.fieldKey,
+          fieldType: payload.fieldType,
+          valueJson: payload.valueJson,
+          note: payload.note,
+          photos: payload.photos,
+          markedForReview: payload.markedForReview,
+        });
+        keepOnScreen(payload.sectionRef, payload.fieldKey);
+        setPendingCount(offlineQueue.getPendingCount());
+        return { saved: null, _clientKey: _clientKey!, _clientSeq: _clientSeq!, payload };
+      };
+      if (offlineQueue.mustQueue({ inspectionId: id!, ...payload })) return keep();
+      let response: Response;
+      try {
+        response = await fetch(`/api/inspection-entries`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            inspectionId: id,
+            ...payload,
+          }),
+        });
+      } catch {
+        return keep();
+      }
       if (!response.ok) throw new Error(await response.text());
       const saved = await response.json();
       return { saved, _clientKey: _clientKey!, _clientSeq: _clientSeq!, payload };
@@ -779,6 +892,9 @@ export default function InspectionCapture() {
         }
         return;
       }
+
+      // Still waiting to be sent, so what the server has is older than what is on screen.
+      if (!saved) return;
 
       pendingEntryKeysRef.current.delete(_clientKey);
       setEntries((prev) => {
@@ -1090,6 +1206,14 @@ export default function InspectionCapture() {
     return () => clearInterval(interval);
   }, []);
 
+  // Everything went out: show what the server has again
+  useEffect(() => {
+    if (pendingCount > 0 || queuedEntryKeysRef.current.size === 0) return;
+    queuedEntryKeysRef.current.forEach((key) => pendingEntryKeysRef.current.delete(key));
+    queuedEntryKeysRef.current.clear();
+    queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
+  }, [pendingCount, id]);
+
   // Auto-sync when coming online
   useEffect(() => {
     if (isOnline && pendingCount > 0 && !isSyncing) {
@@ -1099,6 +1223,7 @@ export default function InspectionCapture() {
 
   const handleSync = async () => {
     if (isSyncing || pendingCount === 0) return;
+    offlineQueue.retryAll();
 
     setIsSyncing(true);
     try {
@@ -1582,6 +1707,7 @@ export default function InspectionCapture() {
         note,
         photos: resolvedPhotos,
       });
+      keepOnScreen(sectionRef, fieldKey);
 
       // Update local state optimistically (canonical primary only)
       setEntries((prev) => {
@@ -1725,6 +1851,7 @@ export default function InspectionCapture() {
     const entryKey = `${entry.sectionRef}-${entry.fieldKey}`;
     if (!isOnline) {
       beginEntryWrite(entry.sectionRef, entry.fieldKey);
+      keepOnScreen(entry.sectionRef, entry.fieldKey);
       setEntries((prev) => ({ ...prev, [entryKey]: entry }));
       offlineQueue.enqueue({
         inspectionId: id!,
@@ -2071,6 +2198,10 @@ export default function InspectionCapture() {
                             photos={entry?.photos}
                             inspectionId={id}
                             entryId={entry?.id}
+                            aiNoteUnreviewed={!!entry?.id && unreviewedAiNoteIds.has(String(entry.id))}
+                            onConfirmAiNote={() =>
+                              void confirmAiNotes({ sectionRef: entry?.sectionRef || sectionRef, fieldKey: entry?.fieldKey || expanded.id })
+                            }
                             isCheckOut={inspection?.type === "check_out"}
                             markedForReview={entry?.markedForReview || false}
                             sectionName={instanceName}
@@ -2532,6 +2663,7 @@ export default function InspectionCapture() {
           </p>
         </div>
         )}
+        {isTenantPerformer ? null : <HeaderArt />}
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 md:gap-4 min-w-0">
           {/* Only show connectivity when offline — Online badge was noisy in the header */}
           {!isOnline && (
@@ -2578,10 +2710,33 @@ export default function InspectionCapture() {
               <span className="hidden sm:inline">Analysing ({aiAnalysisStatus.progress}/{aiAnalysisStatus.totalFields})</span>
               <span className="sm:hidden">Analysing</span>
             </Button>
+          ) : aiAnalysisStatus?.status === "completed" && aiFailed.length > 0 ? (
+            <>
+              <span
+                data-testid="badge-ai-partial"
+                title={`Not analysed: ${aiFailed.map((f) => f.label).join(", ")}`}
+                className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs sm:text-sm font-medium tracking-normal"
+                style={optionPillStyle(resolvePaletteHex("amber")) || undefined}
+              >
+                <span className="hidden sm:inline">AI analysed {aiWorked} of {aiTotal}</span>
+                <span className="sm:hidden">AI {aiWorked}/{aiTotal}</span>
+              </span>
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs sm:text-sm h-7 sm:h-8"
+                disabled={startAIAnalysis.isPending}
+                onClick={() => startAIAnalysis.mutate(true)}
+                data-testid="button-ai-retry-failed"
+              >
+                <span className="hidden sm:inline">Try failed items again</span>
+                <span className="sm:hidden">Retry</span>
+              </Button>
+            </>
           ) : aiAnalysisStatus?.status === "completed" ? (
             <span
               data-testid="badge-ai-complete"
-              className="inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-xs sm:text-sm font-medium tracking-normal"
+              className="inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs sm:text-sm font-medium tracking-normal"
               style={optionPillStyle(resolvePaletteHex("green")) || undefined}
             >
               <CheckCircle2 className="w-3.5 h-3.5 shrink-0" aria-hidden />
@@ -2640,6 +2795,43 @@ export default function InspectionCapture() {
       </div>
 
       <AlertDialog
+        open={aiNotesToReview !== null}
+        onOpenChange={(open) => {
+          if (!open) setAiNotesToReview(null);
+        }}
+      >
+        <AlertDialogContent data-testid="dialog-ai-notes-review">
+          <AlertDialogHeader>
+            <AlertDialogTitle>AI notes not reviewed yet</AlertDialogTitle>
+            <AlertDialogDescription>
+              {aiNotesToReview} note{aiNotesToReview === 1 ? "" : "s"} written by AI{" "}
+              {aiNotesToReview === 1 ? "has" : "have"} not been edited or confirmed. These notes are marked
+              "AI-generated" in the form. Go back to read them, or confirm that you have reviewed them all.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter className="flex-col sm:flex-row gap-2">
+            <AlertDialogCancel data-testid="button-ai-notes-go-back">Go back</AlertDialogCancel>
+            <AlertDialogAction
+              disabled={checkingAiNotes}
+              onClick={async (e) => {
+                e.preventDefault();
+                setCheckingAiNotes(true);
+                const ok = await confirmAiNotes();
+                setCheckingAiNotes(false);
+                if (!ok) return;
+                queryClient.invalidateQueries({ queryKey: [`/api/inspections/${id}/entries`] });
+                setAiNotesToReview(null);
+                setShowCompleteDialog(true);
+              }}
+              data-testid="button-ai-notes-confirm-all"
+            >
+              I have reviewed them — continue
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
         open={COMPLETION_CHECKLIST_INSPECTION_UI_VISIBLE && showChecklistSoftGate}
         onOpenChange={setShowChecklistSoftGate}
       >
@@ -2658,7 +2850,7 @@ export default function InspectionCapture() {
               onClick={(e) => {
                 e.preventDefault();
                 setShowChecklistSoftGate(false);
-                setShowCompleteDialog(true);
+                void continueToComplete();
               }}
               className="bg-secondary text-secondary-foreground hover:bg-secondary/80"
               data-testid="button-soft-gate-complete-anyway"
@@ -2873,7 +3065,7 @@ export default function InspectionCapture() {
               {checkInData ? (
                 <>
                   <div className="text-xs text-muted-foreground mb-3">
-                    Copy data from the most recent check-in inspection ({checkInData.inspection.scheduledDate ? new Date(checkInData.inspection.scheduledDate).toLocaleDateString() : 'N/A'})
+                    Copy data from the most recent check-in inspection ({checkInData.inspection.scheduledDate ? new Date(checkInData.inspection.scheduledDate).toLocaleDateString("en-GB", SHORT_DATE) : 'N/A'})
                   </div>
                   <div className="flex flex-wrap gap-4">
                     <div className="flex items-center space-x-2">
@@ -2946,17 +3138,7 @@ export default function InspectionCapture() {
       )}
 
       {/* AI Analysis Error */}
-      {aiAnalysisStatus?.status === "failed" && aiAnalysisStatus.error && (
-        <Card className="border-destructive/20 bg-destructive/5">
-          <CardContent className="p-4">
-            <div className="flex items-center gap-2 text-destructive">
-              <AlertCircle className="w-4 h-4" />
-              <span className="text-sm font-medium">AI Analysis Failed</span>
-            </div>
-            <p className="text-sm text-muted-foreground mt-1">{aiAnalysisStatus.error}</p>
-          </CardContent>
-        </Card>
-      )}
+      {id && <AiAnalysisProblem inspectionId={id} />}
 
       {/* Progress bar */}
       <Card>
@@ -3372,6 +3554,10 @@ export default function InspectionCapture() {
                             photos={entry?.photos}
                             inspectionId={id}
                             entryId={entry?.id}
+                            aiNoteUnreviewed={!!entry?.id && unreviewedAiNoteIds.has(String(entry.id))}
+                            onConfirmAiNote={() =>
+                              void confirmAiNotes({ sectionRef: entry?.sectionRef || sectionRef, fieldKey: entry?.fieldKey || field.id })
+                            }
                             isCheckOut={inspection?.type === "check_out"}
                             markedForReview={entry?.markedForReview || false}
                             sectionName={instanceName}
@@ -3490,6 +3676,10 @@ export default function InspectionCapture() {
                       photos={entry?.photos}
                       inspectionId={id}
                       entryId={entry?.id}
+                      aiNoteUnreviewed={!!entry?.id && unreviewedAiNoteIds.has(String(entry.id))}
+                      onConfirmAiNote={() =>
+                        void confirmAiNotes({ sectionRef: entry?.sectionRef || currentSection.id, fieldKey: entry?.fieldKey || field.id })
+                      }
                       isCheckOut={inspection?.type === "check_out"}
                       markedForReview={entry?.markedForReview || false}
                       sectionName={currentSection.title}

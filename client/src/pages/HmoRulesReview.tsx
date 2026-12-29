@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
@@ -315,7 +316,7 @@ export default function HmoRulesReview() {
                       <p className="font-semibold text-sm leading-snug">{s.authorityName}</p>
                       <p className="text-xs text-muted-foreground mt-1">
                         Last checked{" "}
-                        {s.checkedAt ? new Date(s.checkedAt).toLocaleString() : "never"}
+                        {s.checkedAt ? new Date(s.checkedAt).toLocaleString("en-GB", DATE_TIME) : "never"}
                       </p>
                     </div>
                     <div className="p-1.5 bg-primary/10 rounded-full shrink-0">
@@ -373,7 +374,7 @@ export default function HmoRulesReview() {
                 type="button"
                 onClick={() => setSelectedRuleId(r.id)}
                 className={cn(
-                  "text-left rounded-xl border bg-card transition-colors",
+                  "surface-glass flex flex-col items-stretch justify-start text-left rounded-xl transition-colors",
                   isLocal ? "border-l-4 border-l-yellow-500" : "border-l-4 border-l-green-500",
                   selected && "ring-2 ring-primary/40 bg-primary/[0.03]",
                 )}
@@ -548,7 +549,7 @@ export default function HmoRulesReview() {
                   </div>
                   <Badge variant="outline" className={statusMeta("APPROVED").className}>
                     {r.approvedAt
-                      ? new Date(r.approvedAt).toLocaleDateString()
+                      ? new Date(r.approvedAt).toLocaleDateString("en-GB", SHORT_DATE)
                       : "Approved"}
                   </Badge>
                 </CardContent>

@@ -3,6 +3,8 @@
  * Carrying out / performing the inspection itself is not allowed.
  */
 
+import { isQuestionNotCommand } from "./ivyCommandIntent";
+
 export const IVY_CARRY_OUT_INSPECTION_REPLY = "Sorry, I'm not allowed to do this.";
 
 const CARRY_OUT_STATUSES = new Set(["in_progress", "completed", "complete"]);
@@ -28,7 +30,7 @@ export function isCarryOutInspectionIntent(
 
   const aboutInspection = /\binspections?\b/.test(text) || contextType === "inspection";
   if (!aboutInspection) return false;
-  if (isInformationalInspectionAsk(text)) return false;
+  if (isInformationalInspectionAsk(text) || isQuestionNotCommand(text)) return false;
 
   if (/\bcarry(?:ing)?\s*out\b|\bcarried\s*out\b|\bcarryout\b/.test(text)) return true;
   if (/\b(perform|performing|conduct|conducting)\b/.test(text)) return true;

@@ -171,6 +171,8 @@ function PropertyOperationsPricing({
   );
 }
 
+const PAYG_PLAN = "ai_payg";
+
 export default function Pricing() {
   const search = useSearch();
   const params = useMemo(() => new URLSearchParams(search), [search]);
@@ -323,6 +325,12 @@ export default function Pricing() {
       return;
     }
     setCheckoutBusy(planCode);
+    if (planCode === PAYG_PLAN) {
+      // A one-off pack, not a subscription.
+      await startTopup("payg_10");
+      setCheckoutBusy(null);
+      return;
+    }
     try {
       const sub = billingSub?.subscription;
       const canChangeInPlace =
@@ -342,11 +350,15 @@ export default function Pricing() {
           title:
             data.mode === "downgrade_scheduled"
               ? "Downgrade scheduled"
-              : "Upgrade payment processing",
+              : data.mode === "downgrade_canceled"
+                ? "Plan change cancelled"
+                : "Plan upgraded",
           description:
             data.mode === "downgrade_scheduled"
               ? "Takes effect at the end of your billing period."
-              : "Your current plan stays active until the upgrade charge succeeds.",
+              : data.mode === "downgrade_canceled"
+                ? "You are staying on your current plan."
+                : "Your new plan and its extra credits are active now.",
         });
         window.location.href = "/billing";
         return;
@@ -468,7 +480,7 @@ export default function Pricing() {
                           {formatGbp(discountedMinor(amount))}
                         </span>
                         <span className="text-sm font-normal text-muted-foreground">
-                          /{cycle === "yearly" ? "year" : "month"}
+                          {plan.code === PAYG_PLAN ? " for 10" : cycle === "yearly" ? "/year" : "/month"}
                         </span>
                       </div>
                       <p className="text-xs font-medium text-teal-800 dark:text-teal-300">
@@ -479,7 +491,7 @@ export default function Pricing() {
                     <p className="text-3xl font-bold tracking-tight">
                       {formatGbp(amount)}
                       <span className="text-sm font-normal text-muted-foreground">
-                        /{cycle === "yearly" ? "year" : "month"}
+                        {plan.code === PAYG_PLAN ? " for 10" : cycle === "yearly" ? "/year" : "/month"}
                       </span>
                     </p>
                   )}

@@ -126,10 +126,10 @@ export default function ProjectsPage() {
     <BmSection
       icon={FolderKanban}
       title="Major works & Section 20"
-      description="Award is gated on legal + finance approvals. Consultation deadlines are flagged, never auto-approved."
+      description="Large projects and leaseholder consultation. Legal and finance must both approve before a contract is awarded."
       testId="page-bm-projects"
     >
-      <BmPanel title="Org S20 applicability rules" description="Configurable process thresholds — not certified legal advice.">
+      <BmPanel title="Your Section 20 rules" description="Cost limits you can set. This is not legal advice.">
         <div className="grid gap-3 sm:grid-cols-3 items-end">
           <div className="space-y-2">
             <Label>Works £ / leaseholder</Label>
@@ -151,7 +151,7 @@ export default function ProjectsPage() {
         </div>
       </BmPanel>
 
-      <BmPanel title="Create project" description="Full contract fields. Not legal advice — gates enforce process only.">
+      <BmPanel title="Create project" description="The steps check that the process is followed. This is not legal advice.">
         <div className="space-y-3">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
             <BmBlockSelect value={blockId} onValueChange={setBlockId} />
@@ -236,7 +236,7 @@ export default function ProjectsPage() {
         <BmEmptyState
           icon={FolderKanban}
           title="No major works yet"
-          description="Create a project to track consultation, legal and finance gates before award."
+          description="Create a project to track consultation and approvals."
         />
       ) : (
         <BmListSection title="Projects" count={projects.length}>

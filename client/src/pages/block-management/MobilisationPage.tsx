@@ -44,6 +44,7 @@ import {
   useBmStaffUsers,
   useBmUserLabelMap,
 } from "./BmBlockSelect";
+import { BmRecordPicker } from "./BmRecordPicker";
 import { ContextualLink } from "@/navigation";
 import { formGrid2 } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
@@ -119,7 +120,7 @@ function formatShortDate(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function toDateInput(value?: string | null) {
@@ -144,11 +145,13 @@ function ItemEditor({
   items,
   userLabels,
   planId,
+  blockId,
 }: {
   item: PlanItem;
   items: PlanItem[];
   userLabels: Map<string, string>;
   planId: string;
+  blockId: string;
 }) {
   const { toast } = useToast();
   const [responsibleUserId, setResponsibleUserId] = useState(item.responsibleUserId || "");
@@ -215,7 +218,7 @@ function ItemEditor({
     onSuccess: (r) => {
       invalidate();
       toast({
-        title: "Hub evidence request created",
+        title: "Document requested",
         description: r?.case?.reference ? `Case ${r.case.reference}` : undefined,
       });
     },
@@ -328,30 +331,9 @@ function ItemEditor({
               </SelectContent>
             </Select>
           </div>
-          <div className="space-y-2">
-            <Label>Compliance doc ID</Label>
-            <Input
-              value={complianceDocumentId}
-              onChange={(e) => setComplianceDocumentId(e.target.value)}
-              placeholder="Link ID"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Inspection ID</Label>
-            <Input
-              value={inspectionId}
-              onChange={(e) => setInspectionId(e.target.value)}
-              placeholder="Link ID"
-            />
-          </div>
-          <div className="space-y-2">
-            <Label>Building document ID</Label>
-            <Input
-              value={buildingDocumentId}
-              onChange={(e) => setBuildingDocumentId(e.target.value)}
-              placeholder="Link ID"
-            />
-          </div>
+          <BmRecordPicker source="compliance" label="Compliance document" blockId={blockId} value={complianceDocumentId} onValueChange={setComplianceDocumentId} />
+          <BmRecordPicker source="inspection" label="Inspection" blockId={blockId} value={inspectionId} onValueChange={setInspectionId} />
+          <BmRecordPicker source="buildingDocument" label="Building document" blockId={blockId} value={buildingDocumentId} onValueChange={setBuildingDocumentId} />
           <div className="space-y-2 sm:col-span-2 lg:col-span-3">
             <Label>Comments</Label>
             <Textarea
@@ -374,7 +356,7 @@ function ItemEditor({
               ]}
             >
               <span className="text-primary underline-offset-2 hover:underline">
-                Hub case linked
+                Inbox case linked
               </span>
             </ContextualLink>
           ) : null}
@@ -412,7 +394,7 @@ function ItemEditor({
               disabled={evidenceMutation.isPending}
             >
               <MessageSquareWarning className="h-3.5 w-3.5 mr-1.5" />
-              Request Hub evidence
+              Request document
             </Button>
             <Button
               variant="outline"
@@ -421,7 +403,7 @@ function ItemEditor({
               disabled={woMutation.isPending}
             >
               <Wrench className="h-3.5 w-3.5 mr-1.5" />
-              Defect → work order
+              Create work order
             </Button>
             <Button
               size="sm"
@@ -554,7 +536,7 @@ function MobilisationDetail({ planId }: { planId: string }) {
     <BmSection
       icon={ClipboardList}
       title="Mobilisation plan"
-      description="Checklist links evidence in Compliance, Inspections, Maintenance, and Hub — payloads are not copied."
+      description="Everything needed before this block can be handed over."
       testId="page-bm-mobilisation-detail"
       actions={
         <div className="flex flex-wrap gap-2">
@@ -599,15 +581,15 @@ function MobilisationDetail({ planId }: { planId: string }) {
         <>
           <div className="flex flex-wrap items-center gap-2 md:gap-3 text-sm">
             <Badge className="capitalize">{plan.status.replace(/_/g, " ")}</Badge>
-            <span className="rounded-md border border-border/80 bg-card px-2.5 py-1 text-xs md:text-sm">
+            <span className="rounded-md bg-[#E3E8EF] px-2.5 py-1 text-xs md:text-sm">
               Readiness {plan.readinessPercent ?? 0}%
             </span>
             <span
               className={cn(
-                "rounded-md border px-2.5 py-1 text-xs md:text-sm",
+                "rounded-md px-2.5 py-1 text-xs md:text-sm",
                 criticalOpen
-                  ? "border-amber-300/80 bg-amber-50 text-amber-900"
-                  : "border-border/80 bg-card text-muted-foreground",
+                  ? "border-amber-300/80 bg-[#FFEBC7] text-[#8F5200]"
+                  : "bg-[#E3E8EF] text-muted-foreground",
               )}
             >
               Critical gaps {plan.criticalBlockers ?? 0}
@@ -659,7 +641,7 @@ function MobilisationDetail({ planId }: { planId: string }) {
           {showException && !alreadyLive ? (
             <BmPanel
               title="Exception approval"
-              description="Named approver, basis, mitigation, owner and expiry are required when critical gaps remain."
+              description="To approve with critical items missing, record who approved it, why, how the risk is managed, who owns it and when it ends."
             >
               <div className="grid gap-3 sm:grid-cols-2">
                 <BmUserSelect
@@ -728,7 +710,7 @@ function MobilisationDetail({ planId }: { planId: string }) {
           <div className="space-y-6">
             {byWorkstream.map(([ws, wsItems]) => (
               <div key={ws} className="space-y-2">
-                <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <h3 className="text-sm font-semibold capitalize text-foreground">
                   {ws.replace(/_/g, " ")}
                 </h3>
                 {wsItems.map((item) => (
@@ -738,6 +720,7 @@ function MobilisationDetail({ planId }: { planId: string }) {
                     items={items}
                     userLabels={userLabels}
                     planId={planId}
+                    blockId={plan.blockId}
                   />
                 ))}
               </div>
@@ -810,12 +793,12 @@ export default function MobilisationPage() {
     <BmSection
       icon={ClipboardList}
       title="Mobilisation"
-      description="Template-driven handover. Critical items block normal approval unless an exception is recorded."
+      description="Handover checklists for new blocks. Critical items must be done, or an exception recorded, before approval."
       testId="page-bm-mobilisation"
     >
       <BmPanel
         title="Create plan"
-        description="Block, template, manager and target date are required. Checklist clones the template version, not prior evidence."
+        description="Choose a block, template, manager and target date. The checklist starts fresh from the template."
       >
         <div className="space-y-4">
           <div className={cn(formGrid2, "items-end")}>
@@ -925,7 +908,7 @@ export default function MobilisationPage() {
                       {p.completeCount ?? 0}/{p.requiredCount ?? p.itemCount ?? 0} required done
                     </BmMetaChip>
                     {(p.criticalBlockers ?? 0) > 0 ? (
-                      <BmMetaChip className="border-amber-300/80 bg-amber-50 text-amber-900">
+                      <BmMetaChip className="border-amber-300/80 bg-[#FFEBC7] text-[#8F5200]">
                         {p.criticalBlockers} critical gap
                         {p.criticalBlockers === 1 ? "" : "s"}
                       </BmMetaChip>

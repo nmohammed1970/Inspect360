@@ -8,7 +8,6 @@ import {
   IvyDigitalEmployeePanel,
   readPanelExpandedDefault,
 } from "@/components/ivy/IvyDigitalEmployeePanel";
-import { IvyProactiveToast } from "@/components/ivy/IvyProactiveToast";
 import {
   IvyIntro,
   IvyTips,
@@ -36,7 +35,6 @@ export function IvyChatbot() {
   const [expanded, setExpanded] = useState(readPanelExpandedDefault);
   const [showIntro, setShowIntro] = useState(false);
   const [showTips, setShowTips] = useState(false);
-  const [toastActive, setToastActive] = useState(false);
   const [fabTipVisible, setFabTipVisible] = useState(false);
   const [idleMs, setIdleMs] = useState(0);
 
@@ -76,6 +74,7 @@ export function IvyChatbot() {
 
   const { data: attention, refetch: refetchAttention, isLoading: attentionLoading } = useQuery<{
     highCount?: number;
+    total?: number;
     items?: DockAttentionItem[];
   }>({
     queryKey: ["/api/ivy/attention", attentionQuery],
@@ -130,7 +129,7 @@ export function IvyChatbot() {
 
   const fabMood = deriveIvyMood({ highCount, idleMs });
   const fabState = moodToCharacterState(fabMood);
-  const showFabTip = fabTipVisible && !toastActive && !showTips;
+  const showFabTip = fabTipVisible && !showTips;
 
   if (!roleOk) return null;
 
@@ -212,18 +211,8 @@ export function IvyChatbot() {
         </div>
       ) : null}
 
-      {status?.enabled && !isOpen && !showIntro ? (
-        <IvyProactiveToast
-          items={attentionItems}
-          pageKey={page.pageKey || page.contextType}
-          onOpenPanel={() => setIsOpen(true)}
-          visible
-          onActiveChange={setToastActive}
-        />
-      ) : null}
-
-      {/* Tips share the same dock chrome; defer while an attention toast is up. */}
-      {status?.enabled && !isOpen && !showIntro && showTips && !toastActive ? (
+      {/* Attention items are announced by the badge only, so nothing covers the page; they open in the panel. */}
+      {status?.enabled && !isOpen && !showIntro && showTips ? (
         <IvyTips visible onDismiss={() => setShowTips(false)} />
       ) : null}
 
@@ -242,6 +231,7 @@ export function IvyChatbot() {
         onToggleExpand={() => setExpanded((v) => !v)}
         asksToday={usage?.asksToday ?? null}
         attentionItems={attentionItems}
+        attentionTotal={attention?.total}
         attentionLoading={attentionLoading}
       />
     </>

@@ -22,12 +22,6 @@ export type AlertListFilters = {
 
 export async function listMonitorAlerts(organizationId: string, filters: AlertListFilters = {}) {
   const limit = Math.min(Math.max(filters.limit || 100, 1), 20000);
-  const rows = await db
-    .select()
-    .from(ivyMonitorAlerts)
-    .where(eq(ivyMonitorAlerts.organizationId, organizationId))
-    .orderBy(desc(ivyMonitorAlerts.lastSeenAt));
-
   const statusSet = filters.status
     ? new Set(
         (Array.isArray(filters.status) ? filters.status : String(filters.status).split(",")).map(
@@ -38,11 +32,21 @@ export async function listMonitorAlerts(organizationId: string, filters: AlertLi
       ? null
       : new Set(["open", "acknowledged", "snoozed"]);
 
+  const rows = await db
+    .select()
+    .from(ivyMonitorAlerts)
+    .where(
+      and(
+        eq(ivyMonitorAlerts.organizationId, organizationId),
+        statusSet ? inArray(ivyMonitorAlerts.status, [...statusSet]) : undefined,
+      ),
+    )
+    .orderBy(desc(ivyMonitorAlerts.lastSeenAt));
+
   const q = filters.q?.toLowerCase().trim();
 
   return rows
     .filter((r) => {
-      if (statusSet && !statusSet.has(r.status)) return false;
       if (filters.severity && r.severity !== filters.severity) return false;
       if (filters.category && r.category !== filters.category) return false;
       if (filters.propertyId && r.propertyId !== filters.propertyId) return false;
@@ -51,11 +55,6 @@ export async function listMonitorAlerts(organizationId: string, filters: AlertLi
       if (q) {
         const hay = `${r.title} ${r.detail || ""} ${r.alertKind}`.toLowerCase();
         if (!hay.includes(q)) return false;
-      }
-      // Critical/safety cannot stay hidden while still active after dismiss
-      if (r.status === "dismissed" && (r.severity === "safety" || r.severity === "urgent")) {
-        // still show in active lists so they are not permanently hidden
-        if (statusSet && (statusSet.has("open") || statusSet.has("acknowledged"))) return true;
       }
       return true;
     })

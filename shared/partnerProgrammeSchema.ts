@@ -216,6 +216,9 @@ export const commissionLedger = pgTable(
     payoutComment: text("payout_comment"),
     paidAt: timestamp("paid_at"),
     paidByAdminId: varchar("paid_by_admin_id").references(() => adminUsers.id),
+    /** Approved for payment by one admin; a different admin marks it as paid. */
+    payoutApprovedByAdminId: varchar("payout_approved_by_admin_id"),
+    payoutApprovedAt: timestamp("payout_approved_at"),
     metadataJson: jsonb("metadata_json").$type<Record<string, unknown>>(),
     createdAt: timestamp("created_at").defaultNow(),
   },

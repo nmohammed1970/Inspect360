@@ -232,6 +232,47 @@ export async function applyPendingSqlMigrations({
   return { pending: appliedNow };
 }
 
+const SAMPLE_TENANT_STEP = "data/reset-sample-tenant-passwords";
+
+function scryptHex(password, salt) {
+  return new Promise((resolve, reject) => {
+    crypto.scrypt(password, salt, 64, (error, key) => (error ? reject(error) : resolve(key)));
+  });
+}
+
+/**
+ * Runs once. Every new company used to get a sample tenant with the same well-known password.
+ * Gives those still using it a random one; sample tenants whose password was changed are left alone.
+ */
+export async function resetSampleTenantPasswords(client) {
+  await ensureAppliedSqlTable(client);
+  if ((await loadAppliedSql(client)).has(SAMPLE_TENANT_STEP)) return 0;
+  const { rows } = await client.query(
+    `select id, password from users where role = 'tenant' and email like 'joe.bloggs+%@inspect360.demo'`,
+  );
+  let changed = 0;
+  await client.query("BEGIN");
+  try {
+    for (const row of rows) {
+      const [hash, salt] = String(row.password || "").split(".");
+      if (!salt || !/^[0-9a-f]{128}$/i.test(hash)) continue;
+      const known = await scryptHex("password123", salt);
+      if (!crypto.timingSafeEqual(known, Buffer.from(hash, "hex"))) continue;
+      const newSalt = crypto.randomBytes(16).toString("hex");
+      const newKey = await scryptHex(crypto.randomBytes(32).toString("hex"), newSalt);
+      await client.query("update users set password = $1 where id = $2", [`${newKey.toString("hex")}.${newSalt}`, row.id]);
+      changed += 1;
+    }
+    await recordAppliedSql(client, SAMPLE_TENANT_STEP, "1", "apply");
+    await client.query("COMMIT");
+  } catch (error) {
+    await client.query("ROLLBACK");
+    throw error;
+  }
+  console.log(`Sample tenants given a random password: ${changed} of ${rows.length}`);
+  return changed;
+}
+
 export async function connectWithRetry(connectionString) {
   let lastError;
   for (let attempt = 1; attempt <= CONNECT_ATTEMPTS; attempt += 1) {
@@ -320,6 +361,7 @@ export async function runMigrations({
       expectedDatabase,
       migrationsFolder,
     });
+    await resetSampleTenantPasswords(client);
     return {
       pending: [...pending.map((entry) => entry.tag), ...sqlResult.pending],
     };

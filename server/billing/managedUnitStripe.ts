@@ -104,7 +104,7 @@ export function invoiceServicePeriod(invoice: any): { start: Date; end: Date } |
     : null;
 }
 
-const taxOf = (invoice: Stripe.Invoice) =>
+export const taxOf = (invoice: Stripe.Invoice) =>
   (invoice.total_taxes || []).reduce((sum, tax) => sum + tax.amount, 0);
 
 /** Provider-calculated cost of switching a live subscription to a new amount now. */
@@ -186,7 +186,14 @@ export async function releaseSchedule(stripe: Stripe, stripeSub: Stripe.Subscrip
 export async function schedulePriceAtRenewal(
   stripe: Stripe,
   stripeSub: Stripe.Subscription,
-  input: { priceId: string; cycle: BillingCycle; quoteId: string },
+  input: {
+    priceId: string;
+    cycle: BillingCycle;
+    metadata: Record<string, string>;
+    /** Copied onto the subscription when the new price starts. */
+    renewalMetadata?: Record<string, string>;
+    extraItems?: Array<{ price: string; quantity: number }>;
+  },
 ): Promise<{ scheduleId: string; effectiveAt: Date }> {
   if (stripeSub.cancel_at_period_end) {
     throw new BillingError(409, "Reactivate the subscription before scheduling a change", "CANCELING");
@@ -216,7 +223,7 @@ export async function schedulePriceAtRenewal(
   await stripe.subscriptionSchedules.update(schedule.id, {
     end_behavior: "release",
     proration_behavior: "none",
-    metadata: { quoteId: input.quoteId },
+    metadata: input.metadata,
     phases: [
       {
         ...keep,
@@ -227,7 +234,8 @@ export async function schedulePriceAtRenewal(
       },
       {
         ...keep,
-        items: [{ price: input.priceId, quantity: 1 }],
+        ...(input.renewalMetadata ? { metadata: input.renewalMetadata } : {}),
+        items: [{ price: input.priceId, quantity: 1 }, ...(input.extraItems ?? [])],
         duration: { interval: interval(input.cycle), interval_count: 1 },
         proration_behavior: "none",
         // Without this Stripe backdates the new interval to the old anchor and never bills for it.

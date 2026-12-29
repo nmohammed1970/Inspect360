@@ -118,20 +118,34 @@ export async function getCommunicationsAnalytics(
     .where(and(orgEq, sinceEq))
     .groupBy(communicationCases.priority);
 
+  const isOverdue = sql<boolean>`((${communicationCases.firstResponseAt} is null and ${communicationCases.firstResponseDueAt} < now()) or (${communicationCases.resolvedAt} is null and ${communicationCases.resolutionDueAt} < now())) is true`;
   const attention = await db
-    .select()
+    .select({
+      case: communicationCases,
+      overdue: isOverdue,
+      categoryKey: communicationCategories.key,
+      categoryLabel: communicationCategories.label,
+    })
     .from(communicationCases)
+    .leftJoin(
+      communicationCategories,
+      eq(communicationCases.categoryId, communicationCategories.id),
+    )
     .where(
       and(
         orgEq,
         sql`${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party')`,
         sql`(
           ${communicationCases.priority} = 'urgent'
-          OR (${communicationCases.firstResponseAt} is null and ${communicationCases.firstResponseDueAt} < now())
-          OR (${communicationCases.resolvedAt} is null and ${communicationCases.resolutionDueAt} < now())
+          OR ${isOverdue}
           OR ${communicationCases.ownerUserId} is null
         )`,
       ),
+    )
+    .orderBy(
+      sql`${isOverdue} desc`,
+      sql`array_position(array['urgent','high','medium','low'], ${communicationCases.priority}::text)`,
+      communicationCases.createdAt,
     )
     .limit(25);
 
@@ -209,7 +223,7 @@ export async function getCommunicationsAnalytics(
       resolvedCount: Number(r.resolvedCount || 0),
       overdueCount: Number(r.overdueCount || 0),
     })),
-    attentionList: attention.map((c) => ({
+    attentionList: attention.map(({ case: c, overdue, categoryKey, categoryLabel }) => ({
       id: c.id,
       reference: c.reference,
       subject: c.subject,
@@ -218,6 +232,9 @@ export async function getCommunicationsAnalytics(
       ownerUserId: c.ownerUserId,
       firstResponseDueAt: c.firstResponseDueAt,
       resolutionDueAt: c.resolutionDueAt,
+      overdue,
+      categoryKey,
+      categoryLabel,
     })),
   };
 }

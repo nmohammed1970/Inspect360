@@ -1,3 +1,4 @@
+import { useTenantEntitlement } from '../../hooks/useTenantEntitlement';
 import React, { useState } from 'react';
 import {
   View,
@@ -69,6 +70,7 @@ export default function TenantCreateRequestScreen({ navigation, route }: Props) 
   const [aiSuggestedFixes, setAiSuggestedFixes] = useState(prefill?.aiSuggestedFixes ?? '');
   const [uploading, setUploading] = useState(false);
   const [analyzing, setAnalyzing] = useState(false);
+  const { locked } = useTenantEntitlement();
 
   const tenancyQuery = useQuery({
     queryKey: ['/api/tenant/tenancy'],
@@ -287,7 +289,7 @@ export default function TenantCreateRequestScreen({ navigation, route }: Props) 
               })}
             </ScrollView>
           ) : null}
-          {photos.length > 0 ? (
+          {photos.length > 0 && !locked ? (
             <Button
               title={analyzing ? 'Analyzing…' : 'Analyze with AI'}
               variant="secondary"

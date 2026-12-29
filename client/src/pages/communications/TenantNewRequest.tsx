@@ -18,6 +18,7 @@ import {
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -85,6 +86,7 @@ export default function TenantNewRequest() {
   const { toast } = useToast();
   const { user } = useAuth();
   const [shortcut, setShortcut] = useState("general");
+  const [repairType, setRepairType] = useState("");
   const [subject, setSubject] = useState("");
   const [body, setBody] = useState("");
   const [propertyId, setPropertyId] = useState("");
@@ -101,6 +103,12 @@ export default function TenantNewRequest() {
     queryKey: ["/api/tenant/tenancy"],
   });
 
+  const { data: repairTypes } = useQuery<Array<{ name: string }>>({
+    queryKey: ["/api/tenant/maintenance-categories"],
+    enabled: shortcut === "maintenance",
+    retry: false,
+  });
+
   useEffect(() => {
     const t = tenancyQuery.data;
     if (!t?.tenancy) return;
@@ -115,6 +123,7 @@ export default function TenantNewRequest() {
         body,
         shortcut,
         categoryKey: shortcut,
+        repairType: shortcut === "maintenance" ? repairType || undefined : undefined,
         propertyId: propertyId || undefined,
         tenancyId: tenancyId || undefined,
         blockId: tenancyQuery.data?.block?.id || undefined,
@@ -254,6 +263,27 @@ export default function TenantNewRequest() {
               ))}
             </div>
           </div>
+
+          {shortcut === "maintenance" && Array.isArray(repairTypes) && repairTypes.length > 0 ? (
+            <div className="tp-fld">
+              <label htmlFor="nr-repair-type">What kind of repair is it?</label>
+              <Select value={repairType} onValueChange={setRepairType}>
+                <SelectTrigger id="nr-repair-type" data-testid="select-repair-type">
+                  <SelectValue placeholder="Choose the closest match" />
+                </SelectTrigger>
+                <SelectContent>
+                  {repairTypes.map((type) => (
+                    <SelectItem key={type.name} value={type.name}>
+                      {type.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <p className="tp-help">
+                <span>This helps us send it to the right team. Leave it empty if you are not sure.</span>
+              </p>
+            </div>
+          ) : null}
 
           <div className="tp-fld">
             <label htmlFor="nr-subject">

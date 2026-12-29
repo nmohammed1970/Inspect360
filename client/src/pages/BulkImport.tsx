@@ -1,12 +1,14 @@
 import { useState, useCallback } from "react";
 import { useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Badge } from "@/components/ui/badge";
 import { Progress } from "@/components/ui/progress";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { useCompanyModules } from "@/hooks/useCompanyModules";
+import { queryClient } from "@/lib/queryClient";
 import { pagePad, textBreak, textTruncate } from "@/lib/responsive";
 import { 
   Download, 
@@ -29,6 +31,7 @@ interface ValidationResult {
   validRows: number;
   errorCount: number;
   errors: { row: number; column: string; message: string }[];
+  notes: string[];
   preview: { rowNum: number; data: any }[];
 }
 
@@ -37,12 +40,13 @@ interface ImportResult {
   imported: number;
   failed: number;
   errors: { row: number; message: string }[];
+  warnings: { row: number; message: string }[];
 }
 
 const entityConfig: Record<EntityType, { title: string; description: string; icon: any }> = {
   tenants: {
     title: "Tenants",
-    description: "Import tenant details including contact information and lease assignments",
+    description: "Import tenants with their property, lease dates, rent and deposit. They aren't emailed: they choose a password with \"Forgot password\" on the login page.",
     icon: Users,
   },
   properties: {
@@ -57,7 +61,7 @@ const entityConfig: Record<EntityType, { title: string; description: string; ico
   },
   assets: {
     title: "Assets",
-    description: "Import asset inventory for properties",
+    description: "Import Internal Inventory assets for properties",
     icon: Package,
   },
 };
@@ -92,7 +96,7 @@ function ImportTab({ entity }: { entity: EntityType }) {
       } else {
         toast({
           title: "Validation Complete",
-          description: `${data.validRows} valid rows, ${data.errorCount} errors found`,
+          description: `${data.validRows} rows ready, ${data.errorCount} with mistakes that will be skipped`,
           variant: "destructive",
         });
       }
@@ -121,6 +125,7 @@ function ImportTab({ entity }: { entity: EntityType }) {
     },
     onSuccess: (data) => {
       setImportResult(data);
+      void queryClient.invalidateQueries();
       setValidation(null);
       setFile(null);
       if (data.failed === 0) {
@@ -149,6 +154,8 @@ function ImportTab({ entity }: { entity: EntityType }) {
     const selectedFile = e.target.files?.[0];
     if (selectedFile) {
       setFile(selectedFile);
+      // So the same file can be chosen again after it is corrected
+      e.target.value = "";
       setValidation(null);
       setImportResult(null);
     }
@@ -279,11 +286,15 @@ function ImportTab({ entity }: { entity: EntityType }) {
                 <div className="flex items-center gap-2">
                   <Badge variant="destructive">
                     <XCircle className="h-3 w-3 mr-1" />
-                    {validation.errorCount} Errors
+                    {validation.errorCount} Will be skipped
                   </Badge>
                 </div>
               )}
             </div>
+
+            {validation.notes?.map((note) => (
+              <p key={note} className={`text-sm rounded-lg border bg-muted/50 p-3 ${textBreak}`}>{note}</p>
+            ))}
 
             {validation.errors.length > 0 && (
               <div className="space-y-2 min-w-0">
@@ -327,9 +338,7 @@ function ImportTab({ entity }: { entity: EntityType }) {
                         <tr key={idx} className="border-t">
                           <td className="p-2 whitespace-nowrap">{item.rowNum}</td>
                           <td className="p-2">
-                            <code className={`text-xs bg-muted px-1 py-0.5 rounded block ${textBreak}`}>
-                              {JSON.stringify(item.data).slice(0, 100)}...
-                            </code>
+                            <span className={textBreak}>{Object.values(item.data).filter((v) => v != null && v !== "").join(" · ")}</span>
                           </td>
                         </tr>
                       ))}
@@ -395,6 +404,10 @@ function ImportTab({ entity }: { entity: EntityType }) {
               )}
             </div>
 
+            {importResult.warnings?.map((w) => (
+              <p key={w.row} className={`text-sm rounded-lg border bg-muted/50 p-3 ${textBreak}`}>Row {w.row}: {w.message}</p>
+            ))}
+
             {importResult.errors.length > 0 && (
               <div className="space-y-2">
                 <h4 className="font-medium text-sm">Failed Records:</h4>
@@ -430,16 +443,15 @@ function ImportTab({ entity }: { entity: EntityType }) {
 }
 
 export default function BulkImport() {
+  const { tenanciesEnabled } = useCompanyModules();
   return (
     <div className={`${pagePad} space-y-6 min-w-0`}>
-      <div className="min-w-0">
-        <h1 className="text-xl sm:text-2xl font-semibold break-words" data-testid="text-page-title">
-          Bulk Import
-        </h1>
-        <p className="text-muted-foreground mt-1 text-sm sm:text-base">
-          Import data from Excel spreadsheets
-        </p>
-      </div>
+      <PageHeader
+        icon={Boxes}
+        title="Bulk Import"
+        titleTestId="text-page-title"
+        description="Import data from Excel spreadsheets"
+      />
 
       <Tabs defaultValue="blocks" className="space-y-6 min-w-0">
         <TabsList className="flex h-auto min-h-11 w-full max-w-full justify-start overflow-x-auto flex-nowrap sm:grid sm:max-w-lg sm:grid-cols-4 sm:overflow-visible">
@@ -451,10 +463,10 @@ export default function BulkImport() {
             <Building2 className="h-4 w-4 shrink-0" />
             Properties
           </TabsTrigger>
-          <TabsTrigger value="tenants" data-testid="tab-tenants" className="min-h-11 shrink-0 gap-2">
+          {tenanciesEnabled ? <TabsTrigger value="tenants" data-testid="tab-tenants" className="min-h-11 shrink-0 gap-2">
             <Users className="h-4 w-4 shrink-0" />
             Tenants
-          </TabsTrigger>
+          </TabsTrigger> : null}
           <TabsTrigger value="assets" data-testid="tab-assets" className="min-h-11 shrink-0 gap-2">
             <Package className="h-4 w-4 shrink-0" />
             Assets

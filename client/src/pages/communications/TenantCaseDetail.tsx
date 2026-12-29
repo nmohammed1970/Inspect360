@@ -125,7 +125,7 @@ export default function TenantCaseDetail() {
                 <div className="mb-1 text-xs" style={{ color: "#4B5D75" }}>
                   {m.authorNameSnapshot || m.direction}
                   {m.createdAt
-                    ? ` · ${format(new Date(m.createdAt), "dd MMM yyyy HH:mm")}`
+                    ? ` · ${format(new Date(m.createdAt), "d MMM yyyy, HH:mm")}`
                     : ""}
                 </div>
                 <p className="whitespace-pre-wrap">{m.body}</p>

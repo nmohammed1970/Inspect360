@@ -1,4 +1,4 @@
-import { eq } from "drizzle-orm";
+import { and, asc, eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { ivyConversations, ivyMessages } from "@shared/ivySchema";
 import { getChatModel } from "../aiModels";
@@ -13,10 +13,11 @@ import {
 import { buildPageGroundedAsk, resolvePageKey, type AskPageContext } from "./pageAsk";
 import {
   evaluateAskGuardrails,
+  isFollowUpQuestion,
   formatGreetingReply,
   IVY_ASK_GUARDRAIL_RULES,
 } from "./askGuardrails";
-import { selectRelevantAskSources } from "./askSources";
+import { selectSourcesForReply } from "./askSources";
 import {
   formatFindingAskMarkdown,
   loadFindingAskContext,
@@ -60,9 +61,30 @@ export async function ensureConversation(input: {
   return created;
 }
 
-export async function listConversationMessages(conversationId: string, organizationId: string) {
-  const rows = await db.select().from(ivyMessages).where(eq(ivyMessages.conversationId, conversationId));
-  return rows.filter((r) => r.organizationId === organizationId);
+/** A conversation belongs to one person; returns null when it is not this user's. */
+export async function listConversationMessages(input: {
+  conversationId: string;
+  organizationId: string;
+  userId: string;
+}) {
+  const [conversation] = await db
+    .select({ id: ivyConversations.id })
+    .from(ivyConversations)
+    .where(
+      and(
+        eq(ivyConversations.id, input.conversationId),
+        eq(ivyConversations.organizationId, input.organizationId),
+        eq(ivyConversations.userId, input.userId),
+      ),
+    )
+    .limit(1);
+  if (!conversation) return null;
+  return db
+    .select()
+    .from(ivyMessages)
+    .where(eq(ivyMessages.conversationId, conversation.id))
+    // A question and its answer can share a timestamp: the question goes first.
+    .orderBy(asc(ivyMessages.createdAt), sql`case when ${ivyMessages.role} = 'user' then 0 else 1 end`);
 }
 
 type AskSourceRef = {
@@ -112,6 +134,12 @@ export async function persistAskTurn(input: {
     metadataJson: input.metadataJson,
   });
 
+  // Keeps the history list in "last used" order.
+  await db
+    .update(ivyConversations)
+    .set({ updatedAt: new Date() })
+    .where(eq(ivyConversations.id, conversation.id));
+
   await writeIvyAudit({
     organizationId: input.organizationId,
     actorType: "user",
@@ -125,6 +153,29 @@ export async function persistAskTurn(input: {
   return conversation;
 }
 
+/** The question names one of this organisation's properties, blocks or tenants. */
+async function namesOwnRecord(organizationId: string, message: string): Promise<boolean> {
+  const { storage } = await import("../storage");
+  const { findNamedTargets } = await import("./askFocus");
+  const [properties, blocks, tenants] = await Promise.all([
+    storage.getPropertiesByOrganization(organizationId),
+    storage.getBlocksByOrganization(organizationId),
+    storage.getTenantAssignmentsByOrganization(organizationId),
+  ]);
+  return findNamedTargets(message, { properties, blocks, tenants }).length > 0;
+}
+
+/** Start of the period a "what changed since…" question refers to. */
+export function changesSince(message: string, now = new Date()): Date | undefined {
+  const start = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const back = (days: number) => new Date(start.getTime() - days * 24 * 60 * 60 * 1000);
+  if (/\byesterday|last night\b/i.test(message)) return back(1);
+  if (/\btoday|this morning\b/i.test(message)) return start;
+  if (/\bweek\b/i.test(message)) return back(7);
+  if (/\bmonth\b/i.test(message)) return back(30);
+  return undefined;
+}
+
 export async function runIvyAsk(input: {
   organizationId: string;
   userId: string;
@@ -136,7 +187,15 @@ export async function runIvyAsk(input: {
   viewerRole?: string | null;
   finding?: FindingAskInput | null;
 }) {
-  const guard = evaluateAskGuardrails(input.message, input.page?.contextType);
+  let guard = evaluateAskGuardrails(input.message, input.page?.contextType);
+  if (
+    !guard.allowed &&
+    guard.reason === "out_of_scope" &&
+    ((input.history?.length && isFollowUpQuestion(input.message)) ||
+      (await namesOwnRecord(input.organizationId, input.message)))
+  ) {
+    guard = { allowed: true, reason: "own_record_or_follow_up" };
+  }
 
   // Strict refuse before loading org DATA / calling the model
   if (!guard.allowed) {
@@ -202,12 +261,16 @@ export async function runIvyAsk(input: {
     };
   }
 
-  const { planAskRetrieval, findAmbiguousEntities } = await import("./askPlan");
+  const { planAskRetrieval, findAmbiguousEntities, topicSlices } = await import("./askPlan");
   const plan = planAskRetrieval(input.message);
 
   const context = await loadIvyOrgContext(input.organizationId, {
     viewerRole: input.viewerRole,
+    focus: { message: input.message, location: input.page?.location },
+    changedSince:
+      plan.intent === "what_changed" ? changesSince(input.message) || changesSince("yesterday") : undefined,
   });
+  const focus = context.focus;
 
   const ambiguous = findAmbiguousEntities(input.message, [
     ...context.propertiesList.map((p) => ({
@@ -231,7 +294,7 @@ export async function runIvyAsk(input: {
     ? await loadFindingAskContext(input.organizationId, input.finding)
     : null;
 
-  if (!findingContext && plan.clarifyIfAmbiguous && ambiguous.length > 0) {
+  if (!findingContext && !focus && plan.clarifyIfAmbiguous && ambiguous.length > 0) {
     const clarify = ambiguous
       .map(
         (a) =>
@@ -269,30 +332,18 @@ export async function runIvyAsk(input: {
     };
   }
 
-  let changeDigestBlock: Record<string, unknown> | null = null;
-  if (plan.includeChangeDigest) {
-    try {
-      const { buildChangeDigest } = await import("./retrieval/changeDigest");
-      changeDigestBlock = (await buildChangeDigest(input.organizationId)) as unknown as Record<
-        string,
-        unknown
-      >;
-    } catch {
-      changeDigestBlock = null;
-    }
-  }
-
   const orgData = {
-    ...buildCompactAskPayload(context, 5),
+    // With the record itself at hand, the organisation-wide lists only need a taste.
+    ...buildCompactAskPayload(context, focus?.records.length ? 2 : 4, {
+      slices: [...plan.slices, ...topicSlices(input.message)],
+      limit: focus?.records.length ? 4 : 15,
+    }),
     askPlan: plan,
     gaps: context.gaps,
     missingData: context.gaps,
-    changeDigest: changeDigestBlock,
-    quotesAwaiting: context.quotesAwaitingList.slice(0, 5),
-    delayedMaintenance: context.delayedMaintenanceList.slice(0, 5),
-    awaitingResponse: context.awaitingResponseList.slice(0, 5),
+    recentChanges: context.recentChanges || undefined,
     evidenceNote:
-      "Recommendations are labelled separately from facts. Source timestamps are on evidence refs (updatedAt).",
+      "Keep recommendations separate from facts. updatedAt is only when a record was last saved.",
   };
   const orgFallback = formatIvySnapshotMarkdown(context);
 
@@ -316,6 +367,12 @@ Then say what should be done next from DATA.finding.nextStep.
 Do not say you cannot verify the alert when DATA.finding.alert or DATA.finding.record is present.`
     : "";
 
+  const focusRules = focus?.records.length
+    ? `The focus records hold everything on file for ${focus.records.map((r) => r.name).join(", ")}${focus.from === "page" ? " (open on screen: use them for \"this\", \"here\" or \"it\")" : ""}. Answer from them first; "none" is only true if their list or count is empty.`
+    : focus?.candidates.length
+      ? "Several records match the name used (nameMatches). Answer for each if that is short, then ask which one is meant."
+      : "";
+
   let responseText: string;
 
   // Attention-card Ask: answer from the loaded alert and live record.
@@ -329,12 +386,14 @@ Do not say you cannot verify the alert when DATA.finding.alert or DATA.finding.r
   } else {
     const systemPrompt = `IVY (AI) for Inspect360 ops. Use ONLY DATA. Never invent figures.
 Retrieval plan: ${plan.label} (${plan.intent}). Prefer slices: ${plan.slices.join(", ")}.
-Label recommendations as [Recommendation] vs facts as [Fact]. Include source updatedAt when present.
+Today is ${new Date().toISOString().slice(0, 10)}.
 You have organisation knowledge for: properties/blocks, tenants, inspections, compliance, maintenance/work orders, finance/rent arrears (role-gated), communications inbox, tasks/decisions, documents, quotes awaiting approval, and organisation staff/teams (read-only).
 ${IVY_ASK_GUARDRAIL_RULES}
 IMPORTANT: unit === property in Inspect360. Questions about vacant/occupied units are about vacant/occupied properties (same count). Do not treat them as different entities.
 Do not invent team invites, outbound SMS, or rent ledger writes — those stay gated.
 Call out gaps/missing-data from DATA.gaps explicitly.
+Totals come from summary, never from counting a list. Lists show only the most pressing rows, so never say a record or document does not exist because it is missing from a list.
+${focusRules}
 ${findingExtra}
 ${grounded.systemExtra}
 ${IVY_RESPONSE_FORMAT_RULES}
@@ -367,15 +426,22 @@ DATA:${JSON.stringify(askData)}`;
       } catch {
         /* cost ledger is internal and non-fatal */
       }
-    } catch {
+    } catch (error: any) {
       responseText = findingFallback || grounded.fallbackMarkdown;
+      if (error?.code === "AI_LIMIT_REACHED") responseText = `${error.message}\n\n${responseText}`;
     }
   }
 
   const pageKey = resolvePageKey(input.page || {});
   const sources = findingContext?.source
     ? [findingContext.source]
-    : selectRelevantAskSources(input.message, pageKey, context.sources, {
+    : selectSourcesForReply({
+        message: input.message,
+        pageKey,
+        reply: responseText,
+        sources: context.sources,
+        focusSources: focus?.sources,
+        ambiguous: !!focus?.candidates.length,
         preferDeterministicExplain: grounded.preferDeterministicExplain,
       });
   const conversation = await persistAskTurn({

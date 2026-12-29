@@ -2,7 +2,7 @@
  * Run: npx tsx server/ivy/askSources.test.ts
  */
 import assert from "node:assert/strict";
-import { selectRelevantAskSources } from "./askSources";
+import { selectRelevantAskSources, selectSourcesForReply } from "./askSources";
 
 const sources = [
   { type: "inspection", id: "u1", label: "Unassigned inspection · Property C", href: "/inspections/u1" },
@@ -62,6 +62,22 @@ const sources = [
 {
   const maint = selectRelevantAskSources("Show urgent maintenance", "maintenance_list", sources);
   assert.ok(maint.every((s) => s.type === "maintenance"));
+}
+
+{
+  const attention = selectRelevantAskSources("What needs my attention?", "dashboard", sources);
+  assert.ok(attention.length > 0);
+  assert.ok(!attention.some((s) => s.type === "finance"), "attention cards are not a rent list");
+}
+
+{
+  const cards = selectSourcesForReply({
+    message: "What needs attention?",
+    pageKey: "dashboard",
+    reply: "Start with the overdue inspection at Property B.",
+    sources,
+  });
+  assert.deepEqual(cards.map((s) => s.id), ["i2"], "cards follow the answer");
 }
 
 console.log("askSources.test.ts: all assertions passed");

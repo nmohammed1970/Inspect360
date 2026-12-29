@@ -12,7 +12,7 @@ export function humanizeMaintenanceStatus(status?: string | null) {
 export function formatMessageTime(value?: string | Date | null) {
   if (!value) return "";
   const d = new Date(value);
-  return d.toLocaleTimeString(undefined, { hour: "numeric", minute: "2-digit" });
+  return d.toLocaleTimeString("en-GB", { hour: "numeric", minute: "2-digit" });
 }
 
 export function formatMessageDay(value?: string | Date | null) {
@@ -23,7 +23,7 @@ export function formatMessageDay(value?: string | Date | null) {
   const yesterday = new Date();
   yesterday.setDate(today.getDate() - 1);
   if (d.toDateString() === yesterday.toDateString()) return "Yesterday";
-  return d.toLocaleDateString(undefined, {
+  return d.toLocaleDateString("en-GB", {
     weekday: "short",
     month: "short",
     day: "numeric",
@@ -34,8 +34,8 @@ export function lastSeenLabel(user?: MessagingUserSummary | null) {
   if (!user) return "";
   if (user.online) return "Online";
   if (!user.lastSeenAt) return "Offline";
-  return `Last seen ${new Date(user.lastSeenAt).toLocaleString(undefined, {
-    dateStyle: "short",
+  return `Last seen ${new Date(user.lastSeenAt).toLocaleString("en-GB", {
+    dateStyle: "medium",
     timeStyle: "short",
   })}`;
 }

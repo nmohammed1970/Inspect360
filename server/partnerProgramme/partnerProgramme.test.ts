@@ -9,7 +9,9 @@ import { fileURLToPath } from "node:url";
 import {
   allocateAnnualEligibleMinor,
   commissionFromEligibleMinor,
+  commissionToTakeBack,
   nextCalendarMonthYm,
+  paidWithoutTaxMinor,
   payoutDueYmForSchedule,
   resolvePayeeFromFacts,
 } from "./commissionMath";
@@ -137,10 +139,10 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
     "utf8",
   );
   assert.equal(lifecycle.includes("trial_period_days"), false);
-  assert.ok(lifecycle.includes("partnerOwnDiscountForOrg"), "checkout applies partner discount");
 
-  const planLimits = fs.readFileSync(path.join(root, "server/billing/planLimits.ts"), "utf8");
-  assert.ok(planLimits.includes("partnerOwnDiscountForOrg"), "change-plan applies partner discount");
+  // Checkout and plan changes share this file.
+  const plans = fs.readFileSync(path.join(root, "server/billing/planSubscription.ts"), "utf8");
+  assert.ok(plans.includes("partnerOwnDiscountForOrg"), "partner discount is applied");
 
   const webhook = fs.readFileSync(
     path.join(root, "server/billing/stripeWebhookService.ts"),
@@ -352,6 +354,25 @@ const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..")
     upcomingOnly: false,
   });
   assert.equal(all.length, 2);
+}
+
+// ---- VAT never earns commission ----
+assert.equal(paidWithoutTaxMinor({ amount_paid: 12000, total: 12000, total_taxes: [{ amount: 2000 }] }), 10000);
+assert.equal(paidWithoutTaxMinor({ amount_paid: 12000, total: 12000, tax: 2000 }), 10000, "older events");
+assert.equal(paidWithoutTaxMinor({ amount_paid: 6000, total: 12000, total_taxes: [{ amount: 2000 }] }), 5000, "half paid from credit");
+assert.equal(paidWithoutTaxMinor({ amount_paid: 10000, total: 10000, total_taxes: [] }), 10000);
+assert.equal(paidWithoutTaxMinor({ amount_paid: 0, total: 0 }), 0);
+
+// ---- Refunds: each part once, never more than was earned ----
+{
+  const take = (refundedFraction: number, thisRefund = 0, total = thisRefund) =>
+    commissionToTakeBack({ earnedMinor: 2000, takenBackForThisRefundMinor: thisRefund, takenBackInTotalMinor: total, refundedFraction });
+  assert.equal(take(0.25), 500);
+  assert.equal(take(0.25, 500), 0, "a repeated event adds nothing");
+  assert.equal(take(0.75, 500), 1000, "a second part adds only its own share");
+  assert.equal(take(1, 0, 1500), 500, "stops at what was earned");
+  assert.equal(take(3), 2000);
+  assert.equal(take(-1), 0);
 }
 
 console.log("partnerProgramme Tests A/B + wiring checks passed");

@@ -215,8 +215,8 @@ export default function DocumentsPage() {
     onSuccess: (res) => {
       refetch();
       toast({
-        title: "Hub evidence requested",
-        description: "A Communications Hub case was opened for this request.",
+        title: "Document requested",
+        description: "A case was opened in the Inbox for this request.",
       });
       void res;
     },
@@ -306,13 +306,13 @@ export default function DocumentsPage() {
   return (
     <BmSection
       icon={FileText}
-      title="Documents / golden thread"
-      description="Versioned metadata over object storage. Compliance certificates stay in Compliance."
+      title="Documents"
+      description="Building safety records (the golden thread), with every version kept. Compliance certificates are in Compliance."
       testId="page-bm-documents"
     >
       <BmPanel
         title="Register document"
-        description="Category, classification and owner are required. Golden-thread applicability follows assessed building classification."
+        description="Category, classification and owner are required. Whether golden thread rules apply depends on the building’s assessed classification."
       >
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end">
           <BmBlockSelect value={blockId} onValueChange={setBlockId} label="Block *" />
@@ -496,7 +496,7 @@ export default function DocumentsPage() {
       </BmPanel>
 
       <div className="grid gap-3 lg:grid-cols-2">
-        <BmPanel title="Hub evidence request" description="Opens a Communications Hub case for missing evidence.">
+        <BmPanel title="Request a missing document" description="Opens a case in the Inbox asking for it.">
           <div className="grid gap-3 sm:grid-cols-2 items-end">
             <div className="space-y-2 sm:col-span-2">
               <Label>Request title</Label>
@@ -525,7 +525,7 @@ export default function DocumentsPage() {
 
         <BmPanel
           title="Evidence pack builder"
-          description="Approved-only by default. Missing index and redactions are logged on export."
+          description="Includes approved documents only, unless you change it. Missing and hidden items are recorded when you export."
         >
           <div className="grid gap-3 sm:grid-cols-2 items-end">
             <div className="space-y-2">
@@ -590,8 +590,8 @@ export default function DocumentsPage() {
               title="No documents yet"
               description={
                 blockId
-                  ? "Upload a file and register it against this block to start the golden thread."
-                  : "No documents across blocks yet. Select a block and register a file to begin."
+                  ? "Upload the first document for this block."
+                  : "No documents yet. Choose a block and upload a file to start."
               }
             />
           ) : (

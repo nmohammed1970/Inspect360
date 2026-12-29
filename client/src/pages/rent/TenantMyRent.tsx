@@ -148,6 +148,7 @@ export default function TenantMyRent() {
     <TenantPage testId="page-tenant-rent">
       <TenantPageHeader
         title="My Rent"
+        icon={<PoundSterling className="h-5 w-5" />}
         subtitle={`${data?.property?.name || "Your property"} · Reference ${data?.account?.payerReference || "—"}`}
         actions={
           <Button

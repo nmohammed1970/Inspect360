@@ -25,8 +25,10 @@ import {
 } from "lucide-react";
 import { createSignatureValue, parseSignatureValue } from "@shared/signature";
 import { PageHeader } from "@/components/PageHeader";
+import { JobMaterials } from "@/pages/block-management/inventory/JobMaterials";
 import { LinkedCasesPanel } from "@/components/communications/LinkedCasesPanel";
 import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { JobOffers } from "@/components/JobOffers";
 import { WorkOrderCertificatePanel } from "@/components/WorkOrderCertificatePanel";
 import {
   WorkOrderCompletionChecklistPanel,
@@ -267,6 +269,39 @@ const detailAssigneeLabel = (workOrder: WorkOrderDetail): string | null => {
   return null;
 };
 
+
+type VisitContact = { id: string; firstName?: string | null; lastName?: string | null; phone?: string | null };
+
+/** Who lives there, so a contractor can arrange the visit. */
+function VisitContacts({ propertyId }: { propertyId: string }) {
+  const { data: tenants = [] } = useQuery<VisitContact[]>({
+    queryKey: ["/api/properties", propertyId, "tenants"],
+    queryFn: async () => {
+      const res = await fetch(`/api/properties/${propertyId}/tenants`, { credentials: "include" });
+      return res.ok ? res.json() : [];
+    },
+  });
+  if (tenants.length === 0) return null;
+  return (
+    <section className="surface-glass rounded-card p-4 space-y-3" data-testid="work-order-visit-contacts">
+      <h2 className="text-sm font-semibold">Tenant to contact</h2>
+      <ul className="space-y-2">
+        {tenants.map((tenant) => (
+          <li key={tenant.id} className="flex flex-wrap items-center justify-between gap-2 text-sm">
+            <span>{[tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || "Tenant"}</span>
+            {tenant.phone ? (
+              <a href={`tel:${tenant.phone}`} className="font-medium text-primary hover:underline">
+                {tenant.phone}
+              </a>
+            ) : (
+              <span className="text-muted-foreground">No phone number</span>
+            )}
+          </li>
+        ))}
+      </ul>
+    </section>
+  );
+}
 
 const WorkOrderDetailPage = () => {
   const params = useParams<{ workOrderId: string }>();
@@ -615,7 +650,7 @@ const WorkOrderDetailPage = () => {
       />
 
       <div
-        className="flex flex-col gap-3 rounded-xl border border-border/80 bg-card p-3 sm:flex-row sm:items-center sm:justify-between"
+        className="flex flex-col gap-3 surface-glass rounded-card p-3 sm:flex-row sm:items-center sm:justify-between"
         data-testid="work-order-detail-actions"
       >
         {workOrderId ? (
@@ -677,7 +712,7 @@ const WorkOrderDetailPage = () => {
 
       <div className="grid gap-5 lg:grid-cols-[minmax(0,1fr)_22rem] lg:items-start">
         <div className="space-y-4" data-testid="work-order-detail-summary">
-          <section className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+          <section className="surface-glass rounded-card p-4 space-y-3">
             <h2 className="text-sm font-semibold">Job details</h2>
             {workOrder.maintenanceRequest.description ? (
               <p className="text-sm text-muted-foreground whitespace-pre-wrap">
@@ -690,8 +725,8 @@ const WorkOrderDetailPage = () => {
               <div className="rounded-lg bg-muted/40 px-3 py-2 text-sm">
                 <p className="font-medium">Scheduled visit</p>
                 <p className="text-muted-foreground">
-                  {new Date(workOrder.scheduledAt).toLocaleString(undefined, {
-                    dateStyle: "full",
+                  {new Date(workOrder.scheduledAt).toLocaleString("en-GB", {
+                    dateStyle: "medium",
                     timeStyle: "short",
                   })}
                 </p>
@@ -701,8 +736,8 @@ const WorkOrderDetailPage = () => {
               <div className="rounded-lg border border-primary/25 bg-primary/[0.04] px-3 py-2 text-sm">
                 <p className="font-medium">Arrived on site</p>
                 <p className="text-muted-foreground">
-                  {new Date(workOrder.arrivedAt).toLocaleString(undefined, {
-                    dateStyle: "full",
+                  {new Date(workOrder.arrivedAt).toLocaleString("en-GB", {
+                    dateStyle: "medium",
                     timeStyle: "short",
                   })}
                 </p>
@@ -710,9 +745,15 @@ const WorkOrderDetailPage = () => {
             )}
           </section>
 
+          {user?.role === "contractor" && !isClosed && workOrder.property?.id && (
+            <VisitContacts propertyId={workOrder.property.id} />
+          )}
+
+          <JobMaterials workOrderId={workOrder.id} />
+
           {!isClosed && (
             <section
-              className="space-y-3 rounded-xl border border-border/80 bg-card p-4"
+              className="space-y-3 surface-glass rounded-card p-4"
               data-testid="work-order-detail-completion"
             >
               <div>
@@ -868,7 +909,7 @@ const WorkOrderDetailPage = () => {
               const sig = parseSignatureValue(workOrder.customerSignatureJson);
               if (!sig?.image) return null;
               return (
-                <section className="space-y-2 rounded-xl border border-border/80 bg-card p-4">
+                <section className="space-y-2 surface-glass rounded-card p-4">
                   <h2 className="text-sm font-semibold">Customer signature</h2>
                   {sig.signedByName && (
                     <p className="text-xs text-muted-foreground">{sig.signedByName}</p>
@@ -884,7 +925,7 @@ const WorkOrderDetailPage = () => {
         </div>
 
         <aside className="space-y-4" data-testid="work-order-detail-sidebar">
-          <section className="rounded-xl border border-border/80 bg-card p-4 space-y-3">
+          <section className="surface-glass rounded-card p-4 space-y-3">
             <h2 className="text-sm font-semibold">Assignment</h2>
             {workOrder.team?.name && (
               <p className="text-sm">
@@ -925,7 +966,7 @@ const WorkOrderDetailPage = () => {
                   <SelectTrigger
                     id="work-order-status-select"
                     className={cn(
-                      "w-full h-9 rounded-full text-xs font-medium",
+                      "w-full h-9 rounded-full border-0 text-xs font-medium",
                       toneClass(workOrderStatusTone(workOrder.status)),
                     )}
                     data-testid="select-work-order-status-detail"
@@ -943,9 +984,10 @@ const WorkOrderDetailPage = () => {
                 </Select>
               </div>
             )}
+            <JobOffers workOrderId={workOrder.id} />
           </section>
 
-          <section className="space-y-2 rounded-xl border border-border/80 bg-card p-4">
+          <section className="space-y-2 surface-glass rounded-card p-4">
             <h2 className="text-sm font-semibold">Quotes & invoices</h2>
             <WorkOrderQuotesInvoicesPanel workOrderId={workOrder.id} />
           </section>
@@ -962,7 +1004,7 @@ const WorkOrderDetailPage = () => {
             />
           ) : null}
 
-          <section className="rounded-xl border border-border/80 bg-card p-4">
+          <section className="surface-glass rounded-card p-4">
             <WorkOrderCertificatePanel
               workOrderId={workOrder.id}
               propertyId={workOrder.maintenanceRequest.propertyId}
@@ -1201,7 +1243,7 @@ function AssigneeProfile({
 function ProfileSection({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="space-y-2">
-      <h3 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">{title}</h3>
+      <h3 className="text-xs font-semibold text-muted-foreground">{title}</h3>
       <div className="rounded-lg border bg-muted/30 p-3 space-y-2">{children}</div>
     </section>
   );

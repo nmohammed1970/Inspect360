@@ -174,7 +174,7 @@ export function formatGenericPageMarkdown(input: {
       : [];
   return [
     "## Summary",
-    input.reason || `This screen is ${input.pageLabel}.`,
+    input.reason || `You are on ${input.pageLabel}.`,
     "",
     "## What this page is",
     `- ${input.purpose}`,
@@ -275,12 +275,46 @@ function fromOrgSummary(orgData: any, pageLabel: string, findings: string[], sam
   };
 }
 
+const RECORD_PAGES: Record<string, string> = {
+  property: "Property",
+  property_form: "Property",
+  property_tenants: "Property tenants",
+  block: "Block",
+  block_form: "Block",
+  block_tenants: "Block tenants",
+  inspection: "Inspection",
+  inspection_form: "Inspection",
+  inspection_workflow: "Inspection",
+  maintenance: "Maintenance request",
+  work_order: "Work order",
+  tenants: "Tenant",
+};
+
 async function loadPageBundle(
   key: string,
   organizationId: string,
   orgData: any,
 ): Promise<PageBundle | null> {
   const s = orgData?.summary || {};
+
+  // A single record is open: describe that record, not organisation-wide counts.
+  const open = RECORD_PAGES[key] ? orgData?.focus?.records?.[0] : null;
+  if (open && orgData.focus.from === "page") {
+    const c = open.counts || {};
+    return {
+      label: RECORD_PAGES[key],
+      data: { page: RECORD_PAGES[key], openRecord: open.name, note: "Full details are in portfolio.focus." },
+      findings: [
+        `- ${open.name}${open.kind === "block" ? ` · ${open.occupiedUnits} of ${open.unitCount} units occupied` : ` · ${open.occupied ? "occupied" : "vacant"}`}`,
+        `- Compliance documents: ${c.complianceDocuments} (${c.expiredDocuments} expired)`,
+        `- Open maintenance: ${c.openMaintenance}`,
+        `- Open work orders: ${c.openWorkOrders}`,
+        `- Inspections: ${c.inspections}`,
+        `- Active tenants: ${c.activeTenants}`,
+      ],
+      samples: (open.openMaintenance || []).slice(0, 5).map((m: any) => `- ${m.title} · ${m.priority}`),
+    };
+  }
 
   switch (key) {
     case "blocks":
@@ -301,6 +335,11 @@ async function loadPageBundle(
     case "bm_maintenance":
     case "bm_compliance":
       return loadBlocksPageData(organizationId);
+
+    case "bm_inventory": {
+      const { stockFactsForIvy } = await import("../stock/ivyFacts");
+      return stockFactsForIvy(organizationId);
+    }
 
     case "properties":
     case "property":
@@ -475,10 +514,10 @@ async function loadPageBundle(
       ]);
 
     case "assets":
-      return fromOrgSummary(orgData, "Asset inventory", [
+      return fromOrgSummary(orgData, "Internal Inventory", [
         `- Properties in portfolio: ${s.totalProperties ?? 0}`,
         `- Blocks: ${s.totalBlocks ?? 0}`,
-        "- Asset rows are managed on the Asset Inventory screen for this organisation.",
+        "- Asset rows are managed on the Internal Inventory screen for this organisation.",
       ]);
 
     case "comparisons":
@@ -578,7 +617,7 @@ Answer using Portfolio Watch DATA for THIS organisation. Do not invent a differe
       pageLabel: label,
       purpose,
       snapshotAt: input.orgSnapshotAt,
-      reason: `This screen is ${label} for this organisation.`,
+      reason: `You are on ${label}.`,
       findings: bundle.findings,
       samples: bundle.samples,
     });
@@ -586,7 +625,7 @@ Answer using Portfolio Watch DATA for THIS organisation. Do not invent a differe
       data: explain ? bundle.data : { page: bundle.data, portfolio: input.orgData },
       systemExtra: `${lookingAt}
 Page purpose: ${purpose}
-Use page.* DATA for anything about this screen, listed rows, or "this/here". Use portfolio only if the user clearly asks for wider org stats. Never say this is the Operations Dashboard unless page key is dashboard. Never invent entities not in DATA.`,
+Use page.* DATA for anything about this screen, listed rows, or "this/here". Use portfolio.* for wider questions; portfolio.summary holds the true totals. Never say this is the Operations Dashboard unless page key is dashboard. Never invent entities not in DATA.`,
       fallbackMarkdown: fallback,
       // Always prefer deterministic page answer for explain; for other Qs let the model use page DATA
       preferDeterministicExplain: explain,
@@ -607,7 +646,7 @@ Explain THIS page first. Do not call it the Operations Dashboard unless key is d
         pageLabel: label,
         purpose,
         snapshotAt: input.orgSnapshotAt,
-        reason: `This screen is ${label}.`,
+        reason: `You are on ${label}.`,
         findings: [
           "- Page purpose is known for this organisation.",
           "- Use portfolio DATA only for related org counts if helpful.",

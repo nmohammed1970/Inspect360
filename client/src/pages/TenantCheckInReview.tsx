@@ -240,9 +240,9 @@ export default function TenantCheckInReview() {
         icon={<ClipboardCheck className="h-5 w-5" />}
         actions={
           <>
-            {isSigned && <Badge className="bg-green-500">Signed</Badge>}
+            {isSigned && <Badge variant="success">Signed</Badge>}
             {isPending && (
-              <Badge variant="outline" className="border-orange-500 text-orange-600">
+              <Badge variant="warning">
                 Signature Required
               </Badge>
             )}
@@ -293,7 +293,7 @@ export default function TenantCheckInReview() {
                 <Label className="text-sm text-muted-foreground">Completed Date</Label>
                 <div className="flex items-center gap-2 mt-1">
                   <Calendar className="w-4 h-4" />
-                  <span>{format(new Date(inspection.completedDate), "PPpp")}</span>
+                  <span>{format(new Date(inspection.completedDate), "d MMM yyyy, HH:mm")}</span>
                 </div>
               </div>
             )}
@@ -473,7 +473,7 @@ export default function TenantCheckInReview() {
               )}
               {inspection.tenantApprovedAt && (
                 <p className="text-xs text-muted-foreground">
-                  Signed {format(new Date(inspection.tenantApprovedAt), "PPpp")}
+                  Signed {format(new Date(inspection.tenantApprovedAt), "d MMM yyyy, HH:mm")}
                 </p>
               )}
             </div>

@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { useState } from "react";
@@ -60,7 +61,7 @@ export default function RiskRecordDetailPage() {
               ? record.incidentType
               : record.hazard
       }
-      description="Claims stay open independently of linked maintenance jobs. Restricted attachments are staff-only."
+      description="A claim stays open even when its repair job is closed. Restricted files are for staff only."
     >
       <div className="flex flex-wrap gap-2 text-sm">
         <ContextualLink
@@ -89,7 +90,7 @@ export default function RiskRecordDetailPage() {
             <p>Insurer: {record.insurer || "—"}</p>
             <p>Cover: {record.coverScope || "—"}</p>
             <p>Excess: {record.excess || "—"}</p>
-            <p>Ends: {record.endAt ? new Date(record.endAt).toLocaleDateString() : "—"}</p>
+            <p>Ends: {record.endAt ? new Date(record.endAt).toLocaleDateString("en-GB", SHORT_DATE) : "—"}</p>
             <p>Valuation: {record.valuationAmount || "—"}</p>
             <p>Renewal owner: {record.renewalOwnerUserId || "—"}</p>
           </div>
@@ -233,12 +234,12 @@ export default function RiskRecordDetailPage() {
       {kind === "risk" ? (
         <BmPanel title="Risk assessment">
           <div className="grid gap-2 text-sm sm:grid-cols-2">
-            <p>Methodology: {record.methodology || "5x5_matrix"}</p>
+            <p>Methodology: {String(record.methodology || "5x5_matrix").replace(/_/g, " ")}</p>
             <p>
               Likelihood {record.likelihood} · Impact {record.impact}
             </p>
             <p>
-              Residual: {record.residualRisk} ({record.residualLikelihood}×{record.residualImpact})
+              Residual: {record.residualRisk != null ? `${record.residualRisk} (${record.residualLikelihood}×${record.residualImpact})` : "—"}
             </p>
             <p>Mitigation: {record.mitigation || "—"}</p>
           </div>

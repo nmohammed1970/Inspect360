@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation } from "wouter";
@@ -9,7 +10,8 @@ import { queryClient } from "@/lib/queryClient";
 import { postJson } from "@/lib/billing";
 import { Badge } from "@/components/ui/badge";
 import { Checkbox } from "@/components/ui/checkbox";
-import { Plus, Trash2, Edit, Eye, EyeOff } from "lucide-react";
+import { Plus, Trash2, Edit, Eye, EyeOff, Users } from "lucide-react";
+import { PageHeader } from "@/components/PageHeader";
 import {
   Table,
   TableBody,
@@ -212,19 +214,18 @@ export default function AdminTeam() {
   return (
     <>
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-        <Card className="min-w-0 overflow-hidden">
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between space-y-0 pb-4">
-            <div className="min-w-0">
-              <CardTitle>Admin Users</CardTitle>
-              <CardDescription>
-                Manage admin accounts with access to this dashboard
-              </CardDescription>
-            </div>
-            <Button onClick={handleCreateClick} data-testid="button-create-admin" className="shrink-0 w-full sm:w-auto">
+        <PageHeader
+          icon={Users}
+          title="Admin Users"
+          description="Manage admin accounts with access to this dashboard"
+          actions={
+            <Button onClick={handleCreateClick} data-testid="button-create-admin">
               <Plus className="w-4 h-4 mr-2" />
               Add Admin
             </Button>
-          </CardHeader>
+          }
+        />
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-0 min-w-0">
             <div className="overflow-x-auto min-w-0">
             <Table className="min-w-[320px] [&_th]:bg-muted/40 [&_td]:py-3">
@@ -265,7 +266,7 @@ export default function AdminTeam() {
                       </TableCell>
                       <TableCell className={cn("hidden sm:table-cell", textBreak)}>{admin.email}</TableCell>
                       <TableCell className="hidden md:table-cell text-sm text-muted-foreground whitespace-nowrap">
-                        {new Date(admin.createdAt).toLocaleDateString()}
+                        {new Date(admin.createdAt).toLocaleDateString("en-GB", SHORT_DATE)}
                       </TableCell>
                       <TableCell className="text-right space-x-2 whitespace-nowrap">
                         <Button

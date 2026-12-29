@@ -374,7 +374,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
         : "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
     },
     {
-      label: dryRun ? "Dry-run" : "Live",
+      label: dryRun ? "Practice mode" : "Live",
       tone: dryRun
         ? "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200"
         : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
@@ -388,7 +388,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
           <Button
             variant="outline"
             size="sm"
-            className="rounded-full"
             onClick={() => simulateMut.mutate()}
             disabled={!status?.enabled || simulateMut.isPending}
           >
@@ -410,7 +409,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
           <Button
             variant="outline"
             size="sm"
-            className="rounded-full"
             asChild
             disabled={!status?.enabled}
           >
@@ -428,7 +426,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
         <TooltipTrigger asChild>
           <Button
             size="sm"
-            className="rounded-full"
             onClick={() => saveMut.mutate()}
             disabled={!isOwner || !status?.enabled || saveMut.isPending}
           >
@@ -451,9 +448,9 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
       >
       <div className={cn(ivyShellCard)}>
         <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-4 px-4 py-4")}>
-          <div className="flex min-w-0 items-start gap-3">
+          <div className="flex min-w-0 items-start gap-3 lg:min-w-[380px] lg:flex-1">
             <IvyCharacter state={paused ? "paused" : status?.enabled ? "idle" : "paused"} size="lg" />
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">
                 Digital Employee
               </p>
@@ -461,14 +458,14 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                 <div>
                   <h2 className="text-2xl font-semibold tracking-tight text-foreground">IVY Settings</h2>
                   <p className="mt-1 text-sm text-muted-foreground">
-                    Policy, channels, allowlist, and digests — organised by topic
+                    What IVY may do, who it can contact and when it sends summaries
                   </p>
                 </div>
               ) : (
                 <PageHeader
                   icon={Settings}
                   title="Manage IVY"
-                  description="Policy, channels, allowlist, and digests — organised by topic"
+                  description="What IVY may do, who it can contact and when it sends summaries"
                 />
               )}
               <div className="flex flex-wrap gap-1.5 pt-0.5">
@@ -496,28 +493,28 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             {!embedded ? (
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <Button
-                  className="rounded-full bg-primary text-primary-foreground shadow-sm hover:bg-primary/90"
+                  className="shadow-none"
                   asChild
                 >
                   <Link href="/ivy">Workspace</Link>
                 </Button>
                 <Button
                   variant="outline"
-                  className="rounded-full border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+                  className="border-teal-400 bg-teal-50 text-teal-700 hover:bg-teal-100"
                   asChild
                 >
                   <Link href="/ivy?view=watch">Portfolio Watch</Link>
                 </Button>
-                <Button variant="outline" className="rounded-full" asChild>
+                <Button variant="outline" asChild>
                   <Link href="/ivy/decisions">Decision Centre</Link>
                 </Button>
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button variant="outline" size="sm" className="rounded-full" asChild>
+                <Button variant="outline" size="sm" asChild>
                   <Link href="/ivy">Workspace</Link>
                 </Button>
-                <Button variant="outline" size="sm" className="rounded-full" asChild>
+                <Button variant="outline" size="sm" asChild>
                   <Link href="/ivy/decisions">Decisions</Link>
                 </Button>
               </div>
@@ -579,7 +576,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                 />
                 <SettingRow
                   title="Global pause"
-                  description="Stops Act adapters. Ask remains available."
+                  description="IVY stops doing things for you. You can still ask questions."
                   tip="Kill switch for automation. IVY can still Answer (Ask) but will not Act until resumed."
                   control={
                     <Switch
@@ -591,15 +588,15 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                   }
                 />
                 <SettingRow
-                  title="Dry-run review"
-                  description="Build proposals without provider side-effects."
+                  title="Practice mode"
+                  description="IVY prepares changes but doesn’t send or change anything, even after approval. Turn off when you want approved actions to run."
                   tip="Safe testing mode: proposals and decisions are built, but no live sends or provider writes."
                   control={
                     <Switch
                       checked={dryRun}
                       disabled={disabled}
                       onCheckedChange={setDryRun}
-                      aria-label="Enable dry-run review"
+                      aria-label="Practice mode"
                     />
                   }
                 />
@@ -661,7 +658,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                       {isOwner ? (
                         <SettingRow
                           title="Org email digests"
-                          description="Feature flag — off by default. Save policy to apply."
+                          description="Off until you turn it on. Press Save to apply."
                           tip="Organisation-wide flag allowing email digests. Must Save policy after changing."
                           control={
                             <Switch
@@ -732,7 +729,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                           type="button"
                           size="sm"
                           variant="outline"
-                          className="rounded-full"
                           disabled={!status?.enabled}
                           onClick={async () => {
                             try {
@@ -761,7 +757,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                           type="button"
                           size="sm"
                           variant="secondary"
-                          className="rounded-full"
                           disabled={!status?.enabled}
                           onClick={async () => {
                             try {
@@ -1034,7 +1029,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             </CardHeader>
             <CardContent className="grid gap-3 p-4 sm:grid-cols-2">
               <div className={cn(ivySoftPanel, "space-y-1 p-3")}>
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   Tenant messaging
                 </p>
                 <p className="text-sm font-medium text-foreground">
@@ -1048,7 +1043,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                 </p>
               </div>
               <div className={cn(ivySoftPanel, "space-y-1 p-3")}>
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   SMS
                 </p>
                 <p className="text-sm font-medium text-foreground">

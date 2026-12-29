@@ -469,6 +469,10 @@ export async function updateWorkOrderFields(input: {
     .set(updates as any)
     .where(eq(workOrders.id, input.workOrderId))
     .returning();
+  if (input.status !== undefined) {
+    const { onWorkOrderStatus } = await import("./stock/jobs");
+    await onWorkOrderStatus(row);
+  }
 
   if (
     reassignRequested &&

@@ -7,6 +7,7 @@ import { offerWorkOrderToNextMember } from "./assignmentOfferService";
 import { notifyAssignmentEvent } from "./assignmentNotifications";
 import { effectiveAutonomy, getCurrentPolicy, isIvyEnabledForOrg } from "../ivy/policyService";
 import { ivyJobs } from "@shared/ivySchema";
+import { isAccountLocked } from "../entitlementService";
 
 export function isMaintenanceAutopilotEnabled(rulesJson: Record<string, unknown> | null | undefined) {
   return rulesJson?.maintenance_autopilot_pipeline === true;
@@ -146,7 +147,8 @@ export async function scheduleMaintenancePipelineAfterConfirm(input: {
   const enabled = await isIvyEnabledForOrg(input.organizationId);
   const policy = enabled ? await getCurrentPolicy(input.organizationId) : null;
   const rules = ((policy?.rulesJson || {}) as Record<string, unknown>);
-  const flagOn = isMaintenanceAutopilotEnabled(rules);
+  // A locked account can still receive reports, but automatic assigning is a paid feature.
+  const flagOn = isMaintenanceAutopilotEnabled(rules) && !(await isAccountLocked(input.organizationId));
 
   if (!enabled || !flagOn || !policy) {
     const workOrder = await createLinkedWorkOrder({

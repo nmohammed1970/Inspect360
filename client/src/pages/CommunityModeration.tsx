@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -538,6 +539,7 @@ export default function CommunityModeration() {
               Started by {threadData.authorName} {threadData.isOperator && <Badge variant="outline" className="ml-1 text-xs">Staff</Badge>}
             </p>
           </div>
+          <HeaderArt />
         </div>
 
         <Card>
@@ -553,7 +555,7 @@ export default function CommunityModeration() {
                     <div className="flex items-center gap-2 flex-wrap">
                       <span className="font-medium">{threadData.authorName}</span>
                       {threadData.isOperator && <Badge variant="outline">Staff</Badge>}
-                      <span className="text-sm text-muted-foreground">{format(new Date(threadData.createdAt), "PPp")}</span>
+                      <span className="text-sm text-muted-foreground">{format(new Date(threadData.createdAt), "d MMM yyyy, HH:mm")}</span>
                     </div>
                     <p className="mt-2 whitespace-pre-wrap">{threadData.content}</p>
                   </div>
@@ -571,7 +573,7 @@ export default function CommunityModeration() {
                       <div className="flex items-center gap-2 flex-wrap">
                         <span className="font-medium">{post.authorName}</span>
                         {post.isOperator && <Badge variant="outline">Staff</Badge>}
-                        <span className="text-sm text-muted-foreground">{format(new Date(post.createdAt), "PPp")}</span>
+                        <span className="text-sm text-muted-foreground">{format(new Date(post.createdAt), "d MMM yyyy, HH:mm")}</span>
                       </div>
                       <p className="mt-2 whitespace-pre-wrap">{post.content}</p>
                     </div>
@@ -723,6 +725,7 @@ export default function CommunityModeration() {
               <p className="text-xs md:text-sm text-muted-foreground truncate">{currentGroup.blockName}</p>
             </div>
           </div>
+          <HeaderArt />
           <Button onClick={() => navigate("/community-moderation/new")} className="w-full sm:w-auto shrink-0" data-testid="button-new-thread">
             <Plus className="h-4 w-4 mr-2" />
             New Thread
@@ -759,7 +762,7 @@ export default function CommunityModeration() {
                         {thread.isLocked && <Badge variant="outline">Locked</Badge>}
                       </CardTitle>
                       <CardDescription className="break-words">
-                        by {thread.authorName} {thread.isOperator && <Badge variant="outline" className="ml-1">Staff</Badge>} | {format(new Date(thread.createdAt), "PP")}
+                        by {thread.authorName} {thread.isOperator && <Badge variant="outline" className="ml-1">Staff</Badge>} | {format(new Date(thread.createdAt), "d MMM yyyy")}
                       </CardDescription>
                     </div>
                     <div className="flex items-center gap-4 text-sm text-muted-foreground shrink-0">
@@ -976,7 +979,7 @@ export default function CommunityModeration() {
                                 {group.name}
                               </CardTitle>
                               <CardDescription className="text-xs md:text-sm">
-                                {group.blockName} | Created by {group.creatorName} | {format(new Date(group.createdAt), "PP")}
+                                {group.blockName} | Created by {group.creatorName} | {format(new Date(group.createdAt), "d MMM yyyy")}
                               </CardDescription>
                             </div>
                             <div className="flex gap-2 w-full sm:w-auto">
@@ -1125,7 +1128,7 @@ export default function CommunityModeration() {
                                 <span className="truncate">{flag.content?.title || "Reply"}</span>
                               </CardTitle>
                               <CardDescription className="text-xs md:text-sm">
-                                Reported by {flag.reporterName} | {format(new Date(flag.createdAt), "PPp")}
+                                Reported by {flag.reporterName} | {format(new Date(flag.createdAt), "d MMM yyyy, HH:mm")}
                               </CardDescription>
                             </div>
                             <Button
@@ -1173,7 +1176,7 @@ export default function CommunityModeration() {
                             <div className="flex-1 min-w-0">
                               <CardTitle className="text-sm md:text-base">{flag.content?.title || flag.content?.type}</CardTitle>
                               <CardDescription className="text-xs md:text-sm">
-                                {flag.reason} | Resolved {format(new Date(flag.createdAt), "PP")}
+                                {flag.reason} | Resolved {format(new Date(flag.createdAt), "d MMM yyyy")}
                               </CardDescription>
                             </div>
                             <Badge variant="secondary" className="text-xs">Resolved</Badge>
@@ -1215,7 +1218,7 @@ export default function CommunityModeration() {
                         )}
                       </div>
                       <span className="text-sm text-muted-foreground shrink-0">
-                        {format(new Date(log.createdAt), "PPp")}
+                        {format(new Date(log.createdAt), "d MMM yyyy, HH:mm")}
                       </span>
                     </div>
                   ))}
@@ -1261,7 +1264,7 @@ export default function CommunityModeration() {
                         <div className="min-w-0 flex-1">
                           <CardTitle className="text-sm md:text-base truncate">{block.tenantName}</CardTitle>
                           <CardDescription className="text-xs md:text-sm">
-                            {block.tenantEmail} | Blocked by {block.blockedByName} on {format(new Date(block.createdAt), "PP")}
+                            {block.tenantEmail} | Blocked by {block.blockedByName} on {format(new Date(block.createdAt), "d MMM yyyy")}
                           </CardDescription>
                         </div>
                       </div>

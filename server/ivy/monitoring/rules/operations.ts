@@ -61,7 +61,7 @@ export async function scanMaintenance(ctx: ScanContext): Promise<MonitorCandidat
         alertKind: "urgent_safety",
         severity: "safety",
         title: row.title,
-        reason: `Urgent maintenance is still ${row.status} at ${place}.`,
+        reason: `Urgent maintenance is still ${String(row.status).replaceAll("_", " ")} at ${place}.`,
         recommendedAction: "Assign a contractor and attend the issue.",
       }));
     } else if (open && row.priority === "high") {
@@ -347,7 +347,7 @@ export async function scanInspections(ctx: ScanContext): Promise<MonitorCandidat
         alertKind: "missed_inspection",
         severity: "high",
         title: `Overdue inspection at ${place}`,
-        reason: `The inspection scheduled for ${scheduled.toISOString().slice(0, 10)} is still ${row.status}.`,
+        reason: `The inspection scheduled for ${scheduled.toISOString().slice(0, 10)} is still ${String(row.status).replaceAll("_", " ")}.`,
         recommendedAction: "Complete the inspection or reschedule it.",
         windowKey: "overdue",
       }));

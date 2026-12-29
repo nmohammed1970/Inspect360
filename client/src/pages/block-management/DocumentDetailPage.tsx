@@ -17,6 +17,7 @@ import {
 } from "@/components/ObjectUploader";
 import {
   BmEmptyState,
+  BmFacts,
   BmMetaChip,
   BmPanel,
   BmSection,
@@ -45,7 +46,7 @@ function formatWhen(value?: string | Date | null) {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -143,7 +144,7 @@ export default function DocumentDetailPage() {
     <BmSection
       icon={FileText}
       title={d.title}
-      description="Immutable versions — supersede never overwrites the prior binary."
+      description="Every version is kept. Uploading a new one never replaces the old file."
       testId="page-bm-document-detail"
     >
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -179,7 +180,7 @@ export default function DocumentDetailPage() {
               { href: "/block-management/documents", label: "Documents" },
             ]}
           >
-            Hub case
+            Inbox case
           </ContextualLink>
         ) : null}
         {d.complianceDocumentId ? (
@@ -261,9 +262,7 @@ export default function DocumentDetailPage() {
             </div>
             <div className="sm:col-span-2">
               <dt className="text-xs text-muted-foreground">Permissions / scope</dt>
-              <dd className="text-xs">
-                {JSON.stringify(current?.permissionsJson || d.permissionsJson || [])}
-              </dd>
+              <dd><BmFacts value={current?.permissionsJson ?? d.permissionsJson ?? []} /></dd>
             </div>
             <div className="sm:col-span-2">
               <dt className="text-xs text-muted-foreground">File</dt>
@@ -281,6 +280,9 @@ export default function DocumentDetailPage() {
         </BmPanel>
 
         <BmPanel title="Workflow">
+          {!["draft", "review", "rejected"].includes(d.status) ? (
+            <p className="text-sm text-muted-foreground">Nothing to do. Upload a new version to start another review.</p>
+          ) : null}
           <div className="flex flex-wrap gap-2">
             {["draft", "rejected"].includes(d.status) ? (
               <Button
@@ -339,8 +341,8 @@ export default function DocumentDetailPage() {
       </div>
 
       <BmPanel
-        title="Supersede (new version)"
-        description="Uploads a new version without overwriting prior binaries. Document returns to draft until re-approved."
+        title="Upload a new version"
+        description="The old version is kept. The document goes back to draft until it’s approved again."
       >
         <div className="grid gap-3 sm:grid-cols-2 items-end">
           <div className="space-y-2">

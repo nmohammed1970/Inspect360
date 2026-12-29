@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -229,9 +230,10 @@ export default function TenantCommunity() {
               {threadDetail.title}
             </h1>
             <p className="tp-subtitle">
-              Posted by {threadDetail.creatorName} {format(new Date(threadDetail.createdAt), "PPp")}
+              Posted by {threadDetail.creatorName} {format(new Date(threadDetail.createdAt), "d MMM yyyy, HH:mm")}
             </p>
           </div>
+          <HeaderArt />
           <Button
             variant="ghost"
             size="sm"
@@ -273,7 +275,7 @@ export default function TenantCommunity() {
                   <div>
                     <span className="font-medium" data-testid={`text-post-author-${post.id}`}>{post.creatorName}</span>
                     <span className="text-muted-foreground text-sm ml-2">
-                      {format(new Date(post.createdAt), "PPp")}
+                      {format(new Date(post.createdAt), "d MMM yyyy, HH:mm")}
                       {post.isEdited && " (edited)"}
                     </span>
                   </div>
@@ -426,6 +428,7 @@ export default function TenantCommunity() {
             <h1 className="tp-title" data-testid="text-group-name">{selectedGroup.name}</h1>
             <p className="tp-subtitle">{selectedGroup.description}</p>
           </div>
+          <HeaderArt />
           {selectedGroup.isMember && !requiresRulesAcceptance && (
             <Button onClick={() => setShowCreateThread(true)} data-testid="button-new-thread" className="w-full sm:w-auto shrink-0">
               <Plus className="h-4 w-4 mr-2" />
@@ -505,7 +508,7 @@ export default function TenantCommunity() {
                     </span>
                     <span className="flex items-center gap-1">
                       <Clock className="h-3 w-3" />
-                      {format(new Date(thread.lastActivityAt), "PP")}
+                      {format(new Date(thread.lastActivityAt), "d MMM yyyy")}
                     </span>
                     <span>by {thread.creatorName}</span>
                   </div>

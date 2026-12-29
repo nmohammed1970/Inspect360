@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useRef, useState } from "react";
 import { Link } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -17,6 +18,7 @@ import {
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { tidyIvyReply } from "@/lib/ivyReply";
 import { IvyCharacter } from "@/components/ivy/IvyCharacter";
 import { deriveIvyMood, moodToCharacterState } from "@/components/ivy/deriveIvyMood";
 import { IvyEntityCards, type IvyEvidenceSource } from "@/components/ivy/IvyEntityCards";
@@ -41,6 +43,12 @@ import {
   IVY_CARRY_OUT_INSPECTION_REPLY,
   isCarryOutInspectionIntent,
 } from "@shared/ivyInspectionCarryOut";
+import { IvyPracticeNotice, useIvyPracticeMode } from "@/components/ivy/IvyPracticeNotice";
+import {
+  detectForbiddenCrudDomain,
+  formatForbiddenCrudReply,
+  isActCrudIntent,
+} from "@shared/ivyCommandIntent";
 
 function displayAskUserMessage(text: string): string {
   return String(text || "")
@@ -73,6 +81,8 @@ type Props = {
   asksToday?: number | null;
   /** Live attention items from GET /api/ivy/attention — shown on open, no AI. */
   attentionItems?: DockAttentionItem[];
+  /** How many there are in all; the list itself is capped. */
+  attentionTotal?: number;
   attentionLoading?: boolean;
 };
 
@@ -87,10 +97,12 @@ export function IvyDigitalEmployeePanel({
   onToggleExpand,
   asksToday,
   attentionItems = [],
+  attentionTotal,
   attentionLoading = false,
 }: Props) {
   const { toast } = useToast();
   const { isMobile } = useSidebar();
+  const practiceMode = useIvyPracticeMode();
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<IvyPanelMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
@@ -160,7 +172,8 @@ export function IvyDigitalEmployeePanel({
         imageUrl: imageUrl || undefined,
         finding: finding || undefined,
         conversationId,
-        history: messages.slice(-8).map((m) => ({ role: m.role, content: m.content })),
+        // The question itself is already on screen; send only what came before it.
+        history: (messages[messages.length - 1]?.role === "user" ? messages.slice(0, -1) : messages).slice(-8).map((m) => ({ role: m.role, content: m.content })),
         pageLabel: page.label,
         contextType: page.contextType,
         contextId: page.contextId ?? null,
@@ -169,20 +182,33 @@ export function IvyDigitalEmployeePanel({
       });
       return res.json();
     },
-    onSuccess: (data, input) => {
+    // Show the question straight away instead of with the answer.
+    onMutate: (input) => {
+      const id = `${Date.now()}-u`;
+      const text = typeof input === "string" ? input : input.text;
+      setMessages((prev) => [
+        ...prev,
+        { id, role: "user", content: displayAskUserMessage(text) },
+      ]);
+      setMessage("");
+      return { id };
+    },
+    onSuccess: (data, input, context) => {
       const text = typeof input === "string" ? input : input.text;
       if (data.conversationId) setConversationId(data.conversationId);
       setMaintenanceIntake(data.maintenanceIntake || null);
       setUploadedImage(null);
       setMessages((prev) => [
-        ...prev,
-        {
-          id: `${Date.now()}-u`,
-          role: "user",
-          content: displayAskUserMessage(
-            displayOperatorMaintenanceMessage(text, data.maintenanceIntake),
-          ),
-        },
+        ...prev.map((m) =>
+          m.id === context?.id
+            ? {
+                ...m,
+                content: displayAskUserMessage(
+                  displayOperatorMaintenanceMessage(text, data.maintenanceIntake),
+                ),
+              }
+            : m,
+        ),
         {
           id: `${Date.now()}-a`,
           role: "assistant",
@@ -192,12 +218,15 @@ export function IvyDigitalEmployeePanel({
           gaps: data.gaps,
         },
       ]);
-      setMessage("");
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/usage/today"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/conversations"] });
     },
-    onError: (e: any) =>
-      toast({ variant: "destructive", title: "IVY Ask failed", description: e.message }),
+    onError: (e: any, input, context) => {
+      // Put the question back in the box so it can be sent again.
+      setMessages((prev) => prev.filter((m) => m.id !== context?.id));
+      if (typeof input === "string") setMessage(input);
+      toast({ variant: "destructive", title: "IVY Ask failed", description: e.message });
+    },
   });
 
   const loadConvMut = useMutation({
@@ -305,7 +334,9 @@ export function IvyDigitalEmployeePanel({
           role: "assistant",
           content: approved
             ? "Done — I've queued that change. It should appear in the portfolio shortly."
-            : "Sent for approval in Decision Centre.",
+            : practiceMode
+              ? "Saved in Decision Centre. Practice mode is on, so nothing has been changed."
+              : "Sent for approval in Decision Centre.",
         },
       ]);
       toast({
@@ -325,12 +356,12 @@ export function IvyDigitalEmployeePanel({
     const text = raw.trim();
     if (!text) return;
 
-    const forbidden = detectForbiddenCrudClient(text);
-    if (forbidden) {
+    const forbiddenDomain = detectForbiddenCrudDomain(text);
+    if (forbiddenDomain) {
       setMessages((prev) => [
         ...prev,
         { id: `${Date.now()}-u`, role: "user", content: text },
-        { id: `${Date.now()}-a`, role: "assistant", content: forbidden },
+        { id: `${Date.now()}-a`, role: "assistant", content: formatForbiddenCrudReply(forbiddenDomain) },
       ]);
       setMessage("");
       setActDraft(null);
@@ -391,7 +422,7 @@ export function IvyDigitalEmployeePanel({
       return;
     }
 
-    if (isCrudInstructIntent(text)) {
+    if (isActCrudIntent(text)) {
       previewMut.mutate({ instruction: text, userVisibleText: text });
       return;
     }
@@ -459,6 +490,7 @@ export function IvyDigitalEmployeePanel({
 
   const chips = defaultAskChips(page.pageKey || page.contextType);
   const reviewItems = attentionItems;
+  const reviewTotal = Math.max(attentionTotal ?? 0, reviewItems.length);
   const hasReviewItems = reviewItems.length > 0;
   const sectionName = page.label?.trim() || "this section";
   const clearTitle =
@@ -653,7 +685,7 @@ export function IvyDigitalEmployeePanel({
 
       {historyOpen ? (
         <div className="border-b border-border/60 bg-muted/30 px-3 py-2 max-h-40 overflow-y-auto">
-          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">
+          <p className="text-xs font-semibold text-muted-foreground mb-1.5">
             Past conversations
           </p>
           {(conversations || []).length === 0 ? (
@@ -690,7 +722,7 @@ export function IvyDigitalEmployeePanel({
             aria-expanded={attentionExpanded}
           >
             <span>
-              {reviewItems.length} still {reviewItems.length === 1 ? "needs" : "need"} attention
+              {reviewTotal} still {reviewTotal === 1 ? "needs" : "need"} attention
             </span>
             {attentionExpanded ? (
               <ChevronUp className="h-3.5 w-3.5 shrink-0 text-muted-foreground" />
@@ -702,6 +734,7 @@ export function IvyDigitalEmployeePanel({
             <div className="mt-2 max-h-36 overflow-y-auto overscroll-contain pr-0.5">
               <IvyLivePriorities
                 items={reviewItems}
+                total={reviewTotal}
                 resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
                 onAsk={(prompt, item) => askMut.mutate({ text: prompt, finding: item })}
                 onOpenRecord={onClose}
@@ -733,6 +766,7 @@ export function IvyDigitalEmployeePanel({
                     </p>
                     <IvyLivePriorities
                       items={reviewItems}
+                      total={reviewTotal}
                       resetKey={`${page.pageKey || ""}:${page.path || ""}:${page.contextId || ""}:${page.query || ""}`}
                       onAsk={(prompt, item) => askMut.mutate({ text: prompt, finding: item })}
                       onOpenRecord={onClose}
@@ -805,10 +839,10 @@ export function IvyDigitalEmployeePanel({
                 >
                   {m.role === "assistant" ? (
                     <>
-                      <ChatMarkdown content={m.content} onInternalNavigate={onClose} />
+                      <ChatMarkdown content={tidyIvyReply(m.content)} onInternalNavigate={onClose} />
                       {m.sources?.length ? (
                         <div className="mt-3 pt-3 border-t border-border/50">
-                          <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+                          <p className="text-xs font-semibold text-muted-foreground mb-2">
                             Open related
                           </p>
                           <IvyEntityCards sources={m.sources} className="mt-0" onOpenRecord={onClose} />
@@ -816,7 +850,7 @@ export function IvyDigitalEmployeePanel({
                       ) : null}
                       {m.sources?.length && m.snapshotAt ? (
                         <div className="mt-2 text-[10px] text-muted-foreground space-y-0.5">
-                          <p>Snapshot · {new Date(m.snapshotAt).toLocaleString("en-GB")}</p>
+                          <p>Snapshot · {new Date(m.snapshotAt).toLocaleString("en-GB", DATE_TIME)}</p>
                           {m.gaps?.length ? <p>Gaps: {m.gaps.slice(0, 2).join("; ")}</p> : null}
                         </div>
                       ) : null}
@@ -844,7 +878,7 @@ export function IvyDigitalEmployeePanel({
 
         {preview ? (
           <div className="mt-3 rounded-2xl border border-border/70 bg-background p-3.5 text-sm space-y-2 shadow-sm">
-            <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+            <p className="text-xs font-semibold text-muted-foreground">
               Preview
             </p>
             <p className="font-medium">{preview.proposal?.actionType || preview.actionType}</p>
@@ -866,6 +900,7 @@ export function IvyDigitalEmployeePanel({
             {preview.proposal?.rationale ? (
               <p className="text-xs text-muted-foreground">{preview.proposal.rationale}</p>
             ) : null}
+            <IvyPracticeNotice />
             <div className="flex gap-2 pt-1">
               {preview.proposal?.id ? (
                 <Button
@@ -874,7 +909,11 @@ export function IvyDigitalEmployeePanel({
                   onClick={() => confirmMut.mutate(preview.proposal.id)}
                   disabled={confirmMut.isPending || inspectionActOpen}
                 >
-                  {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
+                  {practiceMode
+                    ? "Save for review"
+                    : preview.proposal.requiresApproval
+                      ? "Send for approval"
+                      : "Do it"}
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setPreview(null)}>
@@ -956,43 +995,6 @@ export function IvyDigitalEmployeePanel({
       </div>
     </div>
   );
-}
-
-/** Client-side mirror of server forbidden CRUD (contacts + team). */
-export function detectForbiddenCrudClient(text: string): string | null {
-  const t = String(text || "").toLowerCase();
-  const mutating =
-    /\b(add|create|delete|remove|update|edit|invite|hire|fire|deactivate|activate|rename|change|set)\b/.test(
-      t,
-    );
-  if (!mutating) return null;
-  if (/\bcontacts?\b/.test(t) || /\b(address\s*book|directory)\b/.test(t)) {
-    return "I can't create, edit, or delete contacts. Use the Contacts page for that — it's outside what I'm allowed to change.";
-  }
-  if (
-    (/\b(team\s*members?|staff|colleagues?)\b/.test(t) ||
-      /\b(invite|role|permissions?|password)\b/.test(t) ||
-      (/\b(team|staff|users?|members?)\b/.test(t) &&
-        !/\b(work[\s-]?order|maintenance|inspection|property|unit|block)\b/.test(t)))
-  ) {
-    return "I can't manage team members, staff accounts, roles, or teams. Use Team settings for that — identity and access stay human-only.";
-  }
-  return null;
-}
-
-/** Detect ops CRUD so chat routes to Instruct preview (not Ask Q&A). */
-export function isCrudInstructIntent(text: string): boolean {
-  if (detectForbiddenCrudClient(text)) return false;
-  const t = String(text || "").toLowerCase();
-  const verb =
-    /\b(add|create|delete|remove|update|edit|rename|change|set|assign|schedule|raise|open|log|book)\b/.test(
-      t,
-    );
-  const noun =
-    /\b(unit|units|propert(?:y|ies)|block|blocks|building|buildings|flat|flats|inspection|inspections|maintenance|repair|repairs|work[\s-]?order|work[\s-]?orders|compliance|certificate|certificates|tag|tags|case|cases)\b/.test(
-      t,
-    );
-  return verb && noun;
 }
 
 /** Always start compact; expand is an explicit full-page action. */

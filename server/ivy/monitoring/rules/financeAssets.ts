@@ -14,7 +14,7 @@ import {
 } from "@shared/rentSchema";
 import { listOverdueRentPeriodsForOrganization } from "../../../propertyFinanceService";
 import type { MonitorCandidate } from "../../monitorService";
-import { asDate, daysBetween, expirySeverity, finding, propertyLabel, startOfDay } from "../helpers";
+import { asDate, daysBetween, finding, propertyLabel, startOfDay } from "../helpers";
 import type { ScanContext } from "../types";
 
 export async function scanQuotesAndInvoices(ctx: ScanContext): Promise<MonitorCandidate[]> {
@@ -133,7 +133,7 @@ export async function scanRent(ctx: ScanContext): Promise<MonitorCandidate[]> {
         inArray(rentCharges.status, ["due", "part_paid", "overdue", "scheduled"]),
       ));
     const accountById = new Map(accounts.map((row) => [row.id, row]));
-    const lateByAccount = new Map<string, number>();
+    const lateByAccount = new Map<string, { count: number; owedMinor: number; oldest: Date | null }>();
 
     for (const charge of charges) {
       const account = accountById.get(charge.accountId);
@@ -142,51 +142,52 @@ export async function scanRent(ctx: ScanContext): Promise<MonitorCandidate[]> {
       const outstanding = Math.max(0, charge.amountMinor - charge.allocatedMinor);
       if (outstanding <= 0) continue;
       const place = propertyLabel(ctx, account.propertyId);
-      const days = due ? daysBetween(startOfDay(due), startOfDay(ctx.now)) : 0;
       const overdue = charge.status === "overdue" || (!!due && due < ctx.now);
-      if (overdue) lateByAccount.set(account.id, (lateByAccount.get(account.id) || 0) + 1);
-      const upcoming = !overdue && !!due && daysBetween(startOfDay(ctx.now), startOfDay(due)) <= 7;
-      if (!overdue && charge.status !== "part_paid" && !upcoming) continue;
+      if (overdue) {
+        // One entry per account below, however many payments were missed.
+        const late = lateByAccount.get(account.id) || { count: 0, owedMinor: 0, oldest: null };
+        late.count += 1;
+        late.owedMinor += outstanding;
+        if (due && (!late.oldest || due < late.oldest)) late.oldest = due;
+        lateByAccount.set(account.id, late);
+        continue;
+      }
+      const upcoming = !!due && daysBetween(startOfDay(ctx.now), startOfDay(due)) <= 7;
+      if (charge.status !== "part_paid" && !upcoming) continue;
       out.push(finding({
         recordType: "rent_charge",
         recordId: charge.id,
-        alertKind: overdue ? "rent_overdue" : charge.status === "part_paid" ? "rent_partial" : "rent_upcoming",
+        alertKind: charge.status === "part_paid" ? "rent_partial" : "rent_upcoming",
         module: "rent",
-        severity: overdue && days >= 14 ? "urgent" : overdue ? "high" : "medium",
-        title: overdue ? `Overdue rent at ${place}` : charge.status === "part_paid" ? `Part-paid rent at ${place}` : `Rent due soon at ${place}`,
-        reason: overdue
-          ? `Rent at ${place} is ${days} day${days === 1 ? "" : "s"} overdue.`
-          : `Rent at ${place} is ${charge.status.replaceAll("_", " ")}.`,
-        recommendedAction: overdue ? "Chase the outstanding balance." : "Confirm the payment is collected.",
+        severity: "medium",
+        title: charge.status === "part_paid" ? `Part-paid rent at ${place}` : `Rent due soon at ${place}`,
+        reason: `Rent at ${place} is ${charge.status.replaceAll("_", " ")}.`,
+        recommendedAction: "Confirm the payment is collected.",
         href: `/rent?accountId=${account.id}&chargeId=${charge.id}`,
         status: charge.status,
         relatedLabel: place,
         dueAt: due,
         propertyId: account.propertyId,
         blockId: ctx.propertyBlock.get(account.propertyId) ?? null,
-        windowKey: overdue ? "overdue" : "upcoming",
+        windowKey: "upcoming",
         updatedAt: charge.updatedAt,
       }));
     }
 
-    for (const [accountId, count] of lateByAccount) {
-      if (count < 2) continue;
+    for (const [accountId, late] of lateByAccount) {
       const account = accountById.get(accountId);
       if (!account) continue;
-      out.push(finding({
+      const place = propertyLabel(ctx, account.propertyId);
+      out.push(rentArrearsFinding({
         recordType: "rent_account",
         recordId: account.id,
-        alertKind: "repeated_late",
-        module: "rent",
-        severity: "high",
-        title: `Repeated late rent at ${propertyLabel(ctx, account.propertyId)}`,
-        reason: `${count} rent charges on this account are overdue.`,
-        recommendedAction: "Review the arrears case and contact the tenant.",
+        title: `Overdue rent at ${place}`,
+        place,
+        owed: money(late.owedMinor / 100, account.currency),
+        late,
         href: `/rent?accountId=${account.id}`,
-        status: "overdue",
-        relatedLabel: propertyLabel(ctx, account.propertyId),
         propertyId: account.propertyId,
-        blockId: ctx.propertyBlock.get(account.propertyId) ?? null,
+        ctx,
       }));
     }
 
@@ -276,27 +277,64 @@ export async function scanRent(ctx: ScanContext): Promise<MonitorCandidate[]> {
   }
 
   const legacy = await listOverdueRentPeriodsForOrganization(ctx.organizationId);
+  const byTenant = new Map<string, typeof legacy>();
   for (const row of legacy) {
-    const place = propertyLabel(ctx, row.propertyId);
-    out.push(finding({
-      recordType: "rent_period",
-      recordId: String(row.id),
-      alertKind: "rent_arrears",
-      module: "rent",
-      severity: Number(row.daysOverdue) >= 14 ? "urgent" : "high",
-      title: `Rent arrears · ${row.tenantName || place}`,
-      reason: `${row.amountOutstanding} is overdue by ${row.daysOverdue} days at ${place}.`,
-      recommendedAction: "Chase the outstanding rent.",
-      href: row.propertyId ? `/properties/${row.propertyId}` : "/rent",
-      status: "overdue",
-      relatedLabel: place,
-      dueAt: row.dueDate ? new Date(row.dueDate) : null,
-      propertyId: row.propertyId ?? null,
-      blockId: row.propertyId ? ctx.propertyBlock.get(row.propertyId) ?? null : null,
-      windowKey: "overdue",
+    const key = `${row.propertyId}:${row.tenantName}:${row.currency}`;
+    byTenant.set(key, [...(byTenant.get(key) || []), row]);
+  }
+  for (const [key, rows] of byTenant) {
+    const place = propertyLabel(ctx, rows[0].propertyId);
+    out.push(rentArrearsFinding({
+      recordType: "rent_arrears",
+      recordId: key,
+      title: `Overdue rent · ${rows[0].tenantName || place}`,
+      place,
+      owed: money(rows.reduce((sum, row) => sum + Number(row.amountOutstanding), 0), rows[0].currency),
+      late: { count: rows.length, oldest: asDate(rows[0].dueDate) },
+      href: rows[0].propertyId ? `/properties/${rows[0].propertyId}` : "/rent",
+      propertyId: rows[0].propertyId ?? null,
+      ctx,
     }));
   }
   return out;
+}
+
+function money(amount: number, currency: string | null | undefined): string {
+  return new Intl.NumberFormat("en-GB", { style: "currency", currency: currency || "GBP" }).format(amount);
+}
+
+/** One finding per tenancy, covering every missed payment on it. */
+function rentArrearsFinding(input: {
+  recordType: string;
+  recordId: string;
+  title: string;
+  place: string;
+  owed: string;
+  late: { count: number; oldest: Date | null };
+  href: string;
+  propertyId: string | null;
+  ctx: ScanContext;
+}): MonitorCandidate {
+  const { late, ctx } = input;
+  const days = late.oldest ? daysBetween(startOfDay(late.oldest), startOfDay(ctx.now)) : 0;
+  return finding({
+    recordType: input.recordType,
+    recordId: input.recordId,
+    alertKind: "rent_overdue",
+    module: "rent",
+    severity: "high",
+    title: input.title,
+    reason: `${input.owed} is overdue at ${input.place}: ${late.count} payment${late.count === 1 ? "" : "s"}, the oldest ${days} day${days === 1 ? "" : "s"} late.`,
+    recommendedAction:
+      late.count > 1 ? "Review the arrears and contact the tenant." : "Chase the outstanding balance.",
+    href: input.href,
+    status: "overdue",
+    relatedLabel: input.place,
+    dueAt: late.oldest,
+    propertyId: input.propertyId,
+    blockId: input.propertyId ? ctx.propertyBlock.get(input.propertyId) ?? null : null,
+    windowKey: "overdue",
+  });
 }
 
 export async function scanAssets(ctx: ScanContext): Promise<MonitorCandidate[]> {
@@ -360,11 +398,12 @@ export async function scanAssets(ctx: ScanContext): Promise<MonitorCandidate[]> 
     const warranty = asDate(row.warrantyExpiryDate);
     if (warranty) {
       const days = daysBetween(startOfDay(ctx.now), startOfDay(warranty));
-      if (days <= 30) {
+      // Losing cover is worth knowing, not urgent; long-expired warranties are just history.
+      if (days <= 30 && days >= -90) {
         out.push(finding({
           ...base,
           alertKind: days < 0 ? "warranty_expired" : "warranty_expiring",
-          severity: expirySeverity(days),
+          severity: days >= 0 && days <= 7 ? "medium" : "low",
           title: `${days < 0 ? "Warranty expired" : "Warranty expiring"}: ${row.name}`,
           reason: days < 0
             ? `The warranty for ${row.name} has expired.`

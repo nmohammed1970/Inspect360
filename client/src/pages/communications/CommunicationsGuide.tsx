@@ -71,7 +71,7 @@ export default function CommunicationsGuide() {
       />
 
       <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,1fr)_16rem] gap-4">
-        <div className="rounded-lg border border-border/80 bg-card overflow-hidden min-h-[24rem]">
+        <div className="surface-glass rounded-card overflow-hidden min-h-[24rem]">
           {guideQuery.isLoading ? (
             <div className="p-6 space-y-3">
               <Skeleton className="h-8 w-2/3" />
@@ -94,7 +94,7 @@ export default function CommunicationsGuide() {
         </div>
 
         <aside className="space-y-3">
-          <div className="rounded-lg border border-border/80 bg-card p-4 space-y-2">
+          <div className="surface-glass rounded-card p-4 space-y-2">
             <div className="flex items-center gap-2 text-sm font-medium">
               <FileText className="w-4 h-4" />
               Report
@@ -118,7 +118,7 @@ export default function CommunicationsGuide() {
               </a>
             </Button>
           </div>
-          <div className="rounded-lg border border-border/80 bg-card p-4 space-y-2 text-sm">
+          <div className="surface-glass rounded-card p-4 space-y-2 text-sm">
             <p className="font-medium">Quick links</p>
             <ul className="space-y-1 text-muted-foreground">
               <li>

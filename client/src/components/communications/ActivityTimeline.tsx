@@ -58,7 +58,7 @@ export function CommunicationsActivityTimeline(props: {
       {items.map((item) => (
         <li
           key={`${item.type}-${item.id}`}
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-border/60 bg-card px-3 py-2 text-sm"
+          className="flex flex-wrap items-center gap-2 surface-glass rounded-card px-3 py-2 text-sm"
         >
           <Link
             href={`/communications/cases/${item.id}`}

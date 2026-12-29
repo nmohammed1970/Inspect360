@@ -2201,15 +2201,15 @@ export function QuotationsManagement() {
   };
 
   const getStatusBadge = (status: string) => {
-    const variants: Record<string, any> = {
-      pending: { label: "Pending", className: "bg-amber-500" },
-      quoted: { label: "Quoted", className: "bg-blue-500" },
-      accepted: { label: "Accepted", className: "bg-emerald-500" },
-      cancelled: { label: "Cancelled", className: "bg-gray-500" },
-      rejected: { label: "Rejected", className: "bg-red-500" },
-    };
-    const variant = variants[status] || { label: status, className: "bg-gray-500" };
-    return <Badge className={variant.className}>{variant.label}</Badge>;
+    const looks = {
+      pending: { label: "Pending", variant: "warning" },
+      quoted: { label: "Quoted", variant: "info" },
+      accepted: { label: "Accepted", variant: "success" },
+      cancelled: { label: "Cancelled", variant: "secondary" },
+      rejected: { label: "Rejected", variant: "destructive" },
+    } as const;
+    const look = looks[status as keyof typeof looks] ?? { label: status, variant: "secondary" as const };
+    return <Badge variant={look.variant}>{look.label}</Badge>;
   };
 
   const formatCurrency = (amount: number, currency: string) => {
@@ -2320,7 +2320,7 @@ export function QuotationsManagement() {
               ) : (
                 quotations?.map((item: any) => (
                   <TableRow key={item.id}>
-                    <TableCell>{format(new Date(item.createdAt), "MMM d, yyyy")}</TableCell>
+                    <TableCell>{format(new Date(item.createdAt), "d MMM yyyy")}</TableCell>
                     <TableCell className="font-medium">{item.organization?.name || "Unknown"}</TableCell>
                     <TableCell>{item.organization?.owner?.email || "N/A"}</TableCell>
                     <TableCell>{item.requestedInspections}</TableCell>
@@ -2481,7 +2481,7 @@ export function QuotationsManagement() {
                     </div>
                     <div>
                       <Label className="text-muted-foreground">Created</Label>
-                      <p className="font-medium">{format(new Date(requestDetails.request.createdAt), "PPp")}</p>
+                      <p className="font-medium">{format(new Date(requestDetails.request.createdAt), "d MMM yyyy, HH:mm")}</p>
                     </div>
                   </div>
                   {requestDetails.quotation && (
@@ -2539,7 +2539,7 @@ export function QuotationsManagement() {
                         <div>
                           <Label className="text-muted-foreground">Registration Date</Label>
                           <p className="font-medium">
-                            {format(new Date(requestDetails.organization.createdAt), "PP")}
+                            {format(new Date(requestDetails.organization.createdAt), "d MMM yyyy")}
                           </p>
                         </div>
                       </div>
@@ -2595,7 +2595,7 @@ export function QuotationsManagement() {
                           // Format dates
                           if ((key.toLowerCase().includes('date') || key.toLowerCase().includes('at')) && typeof value === 'string') {
                             try {
-                              return format(new Date(value), "PPp");
+                              return format(new Date(value), "d MMM yyyy, HH:mm");
                             } catch {
                               return value;
                             }
@@ -2633,7 +2633,7 @@ export function QuotationsManagement() {
                             <div className="flex items-center gap-2 mb-2">
                               <span className="font-medium capitalize">{log.action}</span>
                               <span className="text-xs text-muted-foreground">
-                                {format(new Date(log.createdAt), "PPp")}
+                                {format(new Date(log.createdAt), "d MMM yyyy, HH:mm")}
                               </span>
                             </div>
                             {formattedDetails && formattedDetails.length > 0 && (

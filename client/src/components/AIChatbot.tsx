@@ -318,7 +318,7 @@ export function AIChatbot() {
 
           {showConversations ? (
             <div className="border-b border-border/60 bg-muted/30 px-3 py-2 max-h-40 overflow-y-auto">
-              <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground mb-1.5">
+              <p className="text-xs font-semibold text-muted-foreground mb-1.5">
                 Past conversations
               </p>
               {isLoadingConversations ? (
@@ -369,7 +369,7 @@ export function AIChatbot() {
                     maintenance request.
                   </p>
                 </div>
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   Try asking
                 </p>
                 <div className="tp-chips">

@@ -74,7 +74,7 @@ function applyTrail(
 
   // Current page leaf
   let leaf = currentLeafLabel(pathname, meta);
-  // Prefer BM hub wording when arriving at Asset Inventory from Block Management
+  // Prefer BM hub wording when arriving at Internal Inventory from Block Management
   if (
     pathname.startsWith("/asset-inventory") &&
     ctx.trail.some(

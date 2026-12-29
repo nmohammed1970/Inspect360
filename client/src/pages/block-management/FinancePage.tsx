@@ -1,3 +1,5 @@
+import { MetricSummaryCard } from "@/components/workspace/MetricSummaryCard";
+import { SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useEffect, useId, useMemo, useState } from "react";
 import { useSearch } from "wouter";
@@ -22,6 +24,8 @@ import { useAuth } from "@/hooks/useAuth";
 import { ContextualLink } from "@/navigation/ContextualLink";
 import { canViewBmFinance } from "@shared/blockManagementSchema";
 import { scrollToIvyRecord } from "@/lib/ivyRecordFocus";
+import { SearchableSelect } from "@/components/SearchableSelect";
+import { BmRecordPicker } from "./BmRecordPicker";
 import { BmEmptyState, BmMetaChip, BmPanel, BmSection } from "./BmSection";
 import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
 
@@ -131,7 +135,7 @@ function formatDate(value?: string | null) {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString();
+  return d.toLocaleDateString("en-GB", SHORT_DATE);
 }
 
 function KpiCard({
@@ -143,15 +147,7 @@ function KpiCard({
   value: string;
   hint?: string;
 }) {
-  return (
-    <Card className="surface-glass-panel shadow-card">
-      <CardContent className="p-4 sm:p-5">
-        <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
-        <p className="mt-2 text-lg font-semibold tracking-tight tabular-nums">{value}</p>
-        {hint ? <p className="mt-1 text-xs text-muted-foreground">{hint}</p> : null}
-      </CardContent>
-    </Card>
-  );
+   return <MetricSummaryCard label={label} value={value} subLabel={hint} tone="primary" />;
 }
 
 export default function FinancePage() {
@@ -673,7 +669,7 @@ export default function FinancePage() {
 
   const hubLinkMutation = useMutation({
     mutationFn: async () => {
-      if (!hubLinkBalanceId || !hubCaseId.trim()) throw new Error("Balance and Hub case ID required.");
+      if (!hubLinkBalanceId || !hubCaseId.trim()) throw new Error("Choose a balance and a case first.");
       return apiRequest("PATCH", `/api/block-management/finance/balances/${hubLinkBalanceId}/hub-case`, {
         hubCaseId: hubCaseId.trim(),
       });
@@ -681,7 +677,7 @@ export default function FinancePage() {
     onSuccess: () => {
       setHubCaseId("");
       invalidateFinance();
-      toast({ title: "Hub case linked" });
+      toast({ title: "Case linked" });
     },
     onError: (e: Error) =>
       toast({ title: "Link failed", description: e.message, variant: "destructive" }),
@@ -691,7 +687,7 @@ export default function FinancePage() {
     <BmSection
       icon={PoundSterling}
       title="Service charge finance"
-      description="Stage 3 oversight — import, preview, reconcile, and year-end. Never writes Rent Manager. Demands/bank feeds stay Stage 4 gated."
+      description="Import service charge figures from your accounts system, compare them with the budget and prepare year-end statements. This never changes rent records or takes payments."
       testId="page-bm-finance"
     >
       {!canViewFinance ? (
@@ -735,9 +731,9 @@ export default function FinancePage() {
           }
           hint={
             masked
-              ? "Masked without finance-view"
+              ? "You don’t have permission to see this"
               : unavailable
-                ? "Commit an SC import batch to unlock figures."
+                ? "Import service charge figures to see this."
                 : undefined
           }
         />
@@ -767,7 +763,7 @@ export default function FinancePage() {
         <Card className="surface-glass-panel shadow-card">
           <CardContent className="p-4 sm:p-5 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
-              <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+              <p className="text-xs font-medium text-muted-foreground">
                 Last staged batch
               </p>
               <p className="mt-1 text-sm font-medium break-all">{lastBatchId}</p>
@@ -799,7 +795,7 @@ export default function FinancePage() {
             <BmEmptyState
               icon={PoundSterling}
               title="No committed budgets"
-              description="Stage and commit budget lines to see category variance."
+              description="Import and confirm budget lines to see how each category compares."
             />
           ) : (
             <BmPanel
@@ -848,7 +844,7 @@ export default function FinancePage() {
           )}
 
           {budgets.length > 0 ? (
-            <BmPanel title="Budget lines" description="Schedule, currency, approval, source drilldown.">
+            <BmPanel title="Budget lines" description="Schedule, currency, approval and where each figure came from.">
               <div className="overflow-x-auto -mx-1">
                 <table className="w-full text-sm">
                   <thead>
@@ -894,7 +890,7 @@ export default function FinancePage() {
 
           <BmPanel
             title="Import budget lines"
-            description="External SC budgets/actuals only — never posts to Rent Manager."
+            description="Budgets and actual spend from your accounts system. Rent records are not changed."
           >
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 max-w-md">
@@ -1007,7 +1003,7 @@ export default function FinancePage() {
                       />
                     </div>
                     <div className="space-y-2">
-                      <Label>Source ID</Label>
+                      <Label>Reference in your accounts system</Label>
                       <Input
                         value={line.sourceId}
                         onChange={(e) => updateBudgetLine(line.key, { sourceId: e.target.value })}
@@ -1053,7 +1049,7 @@ export default function FinancePage() {
 
           <BmPanel
             title="Add open commitment"
-            description="Tracking only — not a payment and never moves client money."
+            description="For tracking only. This is not a payment and never moves client money."
           >
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
               <BmBlockSelect value={commitmentBlockId} onValueChange={setCommitmentBlockId} />
@@ -1117,7 +1113,7 @@ export default function FinancePage() {
         <TabsContent value="apportionment" className="space-y-4">
           <BmPanel
             title="Apportionment preview"
-            description="Lease/schedule share basis with validated %. Reviewer records validation — no demand issuance."
+            description="How costs are shared between leases. A reviewer confirms the percentages. No demands are sent."
           >
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <BmBlockSelect value={apBlockId} onValueChange={setApBlockId} />
@@ -1178,7 +1174,7 @@ export default function FinancePage() {
             <BmEmptyState
               icon={PoundSterling}
               title="No apportionment previews"
-              description="Capture lease/schedule share basis for review."
+              description="Add how a cost is shared, ready for review."
             />
           ) : (
             <BmPanel title="Apportionment records">
@@ -1234,7 +1230,7 @@ export default function FinancePage() {
 
           <BmPanel
             title="Demand preview reference"
-            description="Preview-only external demand refs. Issue/post payments stay Stage 4 gated."
+            description="A preview only. Demands and payments are not sent from here."
           >
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <BmBlockSelect value={demandBlockId} onValueChange={setDemandBlockId} />
@@ -1313,7 +1309,7 @@ export default function FinancePage() {
         <TabsContent value="receipts" className="space-y-4">
           <BmPanel
             title="Import balances / invoices"
-            description="Arrears, reserve, operating, and supplier invoice refs from the accounting source."
+            description="Arrears, reserves, operating balances and supplier invoices from your accounts system."
           >
             <div className="space-y-4">
               <div className="grid gap-3 sm:grid-cols-2 max-w-md">
@@ -1435,31 +1431,30 @@ export default function FinancePage() {
                         }
                       />
                     </div>
+                    <BmRecordPicker
+                      source="project"
+                      label="Project"
+                      blockId={line.blockId}
+                      value={line.projectId}
+                      onValueChange={(projectId) => updateBalanceLine(line.key, { projectId })}
+                    />
+                    <BmRecordPicker
+                      source="job"
+                      label="Maintenance job"
+                      blockId={line.blockId}
+                      value={line.maintenanceRequestId}
+                      onValueChange={(maintenanceRequestId) =>
+                        updateBalanceLine(line.key, { maintenanceRequestId })
+                      }
+                    />
+                    <BmRecordPicker
+                      source="case"
+                      label="Inbox case"
+                      value={line.hubCaseId}
+                      onValueChange={(hubCaseId) => updateBalanceLine(line.key, { hubCaseId })}
+                    />
                     <div className="space-y-2">
-                      <Label>Project ID</Label>
-                      <Input
-                        value={line.projectId}
-                        onChange={(e) => updateBalanceLine(line.key, { projectId: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Job / maintenance request ID</Label>
-                      <Input
-                        value={line.maintenanceRequestId}
-                        onChange={(e) =>
-                          updateBalanceLine(line.key, { maintenanceRequestId: e.target.value })
-                        }
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Hub case ID</Label>
-                      <Input
-                        value={line.hubCaseId}
-                        onChange={(e) => updateBalanceLine(line.key, { hubCaseId: e.target.value })}
-                      />
-                    </div>
-                    <div className="space-y-2">
-                      <Label>Source ID</Label>
+                      <Label>Reference in your accounts system</Label>
                       <Input
                         value={line.sourceId}
                         onChange={(e) => updateBalanceLine(line.key, { sourceId: e.target.value })}
@@ -1511,18 +1506,32 @@ export default function FinancePage() {
             </div>
           </BmPanel>
 
-          <BmPanel title="Link Hub case to balance">
+          <BmPanel title="Link an Inbox case to a balance">
             <div className="grid gap-3 sm:grid-cols-3 items-end">
               <div className="space-y-2">
-                <Label>Balance ID</Label>
-                <Input value={hubLinkBalanceId} onChange={(e) => setHubLinkBalanceId(e.target.value)} />
+                <Label>Balance</Label>
+                <SearchableSelect
+                  options={balances.map((b) => ({
+                    value: b.id,
+                    label: `${b.accountRef} · ${b.balanceType} · ${formatMoney(b.amount, masked || b.financeMasked)}`,
+                  }))}
+                  value={hubLinkBalanceId}
+                  onValueChange={setHubLinkBalanceId}
+                  placeholder="Choose a balance"
+                  searchPlaceholder="Search by account…"
+                  emptyText="No balances yet."
+                  data-testid="select-link-balance"
+                />
               </div>
-              <div className="space-y-2">
-                <Label>Hub case ID</Label>
-                <Input value={hubCaseId} onChange={(e) => setHubCaseId(e.target.value)} />
-              </div>
+              <BmRecordPicker
+                source="case"
+                label="Inbox case"
+                value={hubCaseId}
+                onValueChange={setHubCaseId}
+                data-testid="select-link-case"
+              />
               <Button disabled={hubLinkMutation.isPending} onClick={() => hubLinkMutation.mutate()}>
-                {hubLinkMutation.isPending ? "Linking…" : "Link Hub case"}
+                {hubLinkMutation.isPending ? "Linking…" : "Link case"}
               </Button>
             </div>
           </BmPanel>
@@ -1531,7 +1540,7 @@ export default function FinancePage() {
             <BmEmptyState
               icon={PoundSterling}
               title="No balances yet"
-              description="Import arrears/invoice lines and commit the batch."
+              description="Import arrears or invoice lines, then confirm the import."
             />
           ) : (
             <BmPanel title="Balances & invoices">
@@ -1547,7 +1556,7 @@ export default function FinancePage() {
                       <th className="px-3 py-2 font-medium">Due</th>
                       <th className="px-3 py-2 font-medium">Dispute</th>
                       <th className="px-3 py-2 font-medium">Invoice / job</th>
-                      <th className="px-3 py-2 font-medium">Hub</th>
+                      <th className="px-3 py-2 font-medium">Case</th>
                     </tr>
                   </thead>
                   <tbody>
@@ -1569,7 +1578,11 @@ export default function FinancePage() {
                         <td className="px-3 py-2.5 text-muted-foreground">{formatDate(b.dueAt)}</td>
                         <td className="px-3 py-2.5">{b.disputeFlag ? "Yes" : "—"}</td>
                         <td className="px-3 py-2.5 text-xs text-muted-foreground">
-                          {[b.supplierInvoiceRef, b.projectId, b.maintenanceRequestId]
+                          {[
+                            b.supplierInvoiceRef,
+                            b.projectId && "Project linked",
+                            b.maintenanceRequestId && "Job linked",
+                          ]
                             .filter(Boolean)
                             .join(" · ") || "—"}
                         </td>
@@ -1608,7 +1621,7 @@ export default function FinancePage() {
         <TabsContent value="reserves" className="space-y-4">
           <BmPanel
             title="Record reserve fund"
-            description="Restricted purpose and forecast. Drawdowns are approval records only — not payments."
+            description="What the fund is for and its forecast. Withdrawals here are approval records, not payments."
           >
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <BmBlockSelect value={reserveBlockId} onValueChange={setReserveBlockId} />
@@ -1642,7 +1655,7 @@ export default function FinancePage() {
           </BmPanel>
 
           {reserves.length === 0 ? (
-            <BmEmptyState icon={PoundSterling} title="No reserves" description="Record restricted-purpose funds." />
+            <BmEmptyState icon={PoundSterling} title="No reserves" description="Add a reserve fund to start." />
           ) : (
             <BmPanel title="Reserve funds">
               <div className="overflow-x-auto -mx-1">
@@ -1680,7 +1693,7 @@ export default function FinancePage() {
             </BmPanel>
           )}
 
-          <BmPanel title="Drawdown approval record" description="Authorisation only — never posts a payment.">
+          <BmPanel title="Record a withdrawal approval" description="Approval only. No payment is made.">
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <div className="space-y-2">
                 <Label>Reserve</Label>
@@ -1706,13 +1719,13 @@ export default function FinancePage() {
                   onChange={(e) => setDrawdownAmount(e.target.value)}
                 />
               </div>
-              <div className="space-y-2">
-                <Label>Project ID (optional)</Label>
-                <Input
-                  value={drawdownProjectId}
-                  onChange={(e) => setDrawdownProjectId(e.target.value)}
-                />
-              </div>
+              <BmRecordPicker
+                source="project"
+                label="Project (optional)"
+                blockId={drawdownBlockId}
+                value={drawdownProjectId}
+                onValueChange={setDrawdownProjectId}
+              />
               <div className="space-y-2 sm:col-span-2">
                 <Label>Purpose</Label>
                 <Textarea
@@ -1789,13 +1802,13 @@ export default function FinancePage() {
         <TabsContent value="reconciliation" className="space-y-4">
           <BmPanel
             title="Import batches"
-            description="External status, period lock, stale/draft labels. Out-of-balance imports are quarantined."
+            description="Shows the status of each import. Imports that don’t balance are held back for checking."
           >
             {batches.length === 0 ? (
               <BmEmptyState
                 icon={PoundSterling}
                 title="No batches"
-                description="Stage a budget or balance import to create a batch."
+                description="Import a budget or balances to start."
               />
             ) : (
               <div className="overflow-x-auto -mx-1">
@@ -1868,16 +1881,16 @@ export default function FinancePage() {
           </BmPanel>
 
           <BmPanel
-            title="Authorised correction path"
-            description="Unlock a locked or quarantined period with a recorded reason — adjustments stay external."
+            title="Correct a locked period"
+            description="Unlock a locked or held-back period and record why. Make the correction itself in your accounts system."
           >
             <div className="grid gap-3 sm:grid-cols-2 items-end">
               <div className="space-y-2">
-                <Label>Batch ID</Label>
+                <Label>Import reference</Label>
                 <Input
                   value={correctionBatchId}
                   onChange={(e) => setCorrectionBatchId(e.target.value)}
-                  placeholder="Select Correct on a batch or paste ID"
+                  placeholder="Press Correct on an import, or paste its reference"
                 />
               </div>
               <div className="space-y-2 sm:col-span-2">
@@ -1902,7 +1915,7 @@ export default function FinancePage() {
         <TabsContent value="year-end" className="space-y-4">
           <BmPanel
             title="Year-end statement"
-            description="Approve then publish to packs/reporting. Published statements are immutable."
+            description="Approve, then publish to client reports. Published statements can’t be changed."
           >
             <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
               <BmBlockSelect value={yeBlockId} onValueChange={setYeBlockId} />
@@ -1930,7 +1943,7 @@ export default function FinancePage() {
             <BmEmptyState
               icon={PoundSterling}
               title="No year-end statements"
-              description="Draft an approved statement record for a period."
+              description="Create a statement for a period to start."
             />
           ) : (
             <BmPanel title="Statements">

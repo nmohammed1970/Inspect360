@@ -1,24 +1,25 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
-import { ContextualLink } from "@/navigation";
 import { format } from "date-fns";
-import { MessageSquarePlus, Plus, Inbox } from "lucide-react";
-import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Skeleton } from "@/components/ui/skeleton";
 import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
+  AlertTriangle,
+  ChevronRight,
+  CircleHelp,
+  Eye,
+  Image,
+  Inbox,
+  MessageSquareMore,
+  MessageSquarePlus,
+  Plus,
+  RefreshCw,
+  Send,
+} from "lucide-react";
 import { FeedbackSubmitForm } from "@/components/feedback/FeedbackSubmitForm";
-import { FeedbackStatusBadge, FeedbackTypeBadge } from "@/components/feedback/FeedbackBadges";
-import { PageHeader } from "@/components/PageHeader";
-import { pagePad } from "@/lib/responsive";
-import { cn } from "@/lib/utils";
+import { STATUS_LOOKS, TYPE_LOOKS } from "@/components/feedback/feedbackLooks";
+import { FlowStep, plural, PLAIN_LOOK, type Look } from "@/components/portal/PortalPage";
+import { ContextualLink } from "@/navigation";
+import { feedbackStatusLabel, feedbackTypeLabel } from "@shared/feedbackLabels";
 
 type FeedbackRow = {
   id: string;
@@ -26,132 +27,111 @@ type FeedbackRow = {
   type: string;
   subject: string;
   status: string;
-  updatedAt: string;
-  createdAt: string;
+  updatedAt: string | null;
+  createdAt: string | null;
+  screenshotCount?: number;
 };
+
+const UNKNOWN: Look = { ...PLAIN_LOOK, icon: CircleHelp };
 
 export default function FeedbackPage() {
   const [showForm, setShowForm] = useState(true);
-  const { data: rows = [], isLoading } = useQuery<FeedbackRow[]>({
-    queryKey: ["/api/feedback/mine"],
-  });
+  const query = useQuery<FeedbackRow[]>({ queryKey: ["/api/feedback/mine"] });
+  const rows = query.data ?? [];
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
-      <PageHeader
-        icon={MessageSquarePlus}
-        title="Feedback"
-        description="Report issues, request features, or ask questions — and track every case you send."
-        actions={
-          !showForm ? (
-            <Button
-              onClick={() => setShowForm(true)}
-              className="shrink-0"
-              size="lg"
-              data-testid="button-new-feedback"
-            >
-              <Plus className="h-4 w-4 mr-2" />
-              Submit Feedback
-            </Button>
-          ) : undefined
-        }
-      />
-
-      <div className="space-y-6">
-        {showForm && (
-          <Card className="border shadow-sm overflow-hidden">
-            <CardHeader className="border-b bg-muted/30 pb-4">
-              <CardTitle className="text-lg">Submit feedback</CardTitle>
-              <CardDescription>
-                Choose a type, describe what you need, and attach screenshots if helpful.
-              </CardDescription>
-            </CardHeader>
-            <CardContent className="pt-6">
-              <FeedbackSubmitForm
-                onCancel={rows.length > 0 ? () => setShowForm(false) : undefined}
-              />
-            </CardContent>
-          </Card>
-        )}
-
-        <Card className="border shadow-sm overflow-hidden">
-          <CardHeader className="border-b bg-muted/20 pb-4">
-            <div className="flex items-center gap-2">
-              <Inbox className="h-4 w-4 text-muted-foreground" />
-              <CardTitle className="text-lg">My feedback</CardTitle>
+    <div className="pp">
+      <div className="pp-content">
+        <header className="pp-head">
+          <div className="cs-head">
+            <span className="cs-head-icon"><MessageSquarePlus aria-hidden /></span>
+            <div className="min-w-0">
+              <h1 className="pp-title" data-testid="text-page-title">Feedback</h1>
+              <p className="pp-sub">Report issues, request features, or ask questions — and track every case you send.</p>
             </div>
-            <CardDescription>Cases you have submitted</CardDescription>
-          </CardHeader>
-          <CardContent className="pt-4">
-            {isLoading ? (
-              <div className="space-y-2">
-                <Skeleton className="h-11 w-full rounded-lg" />
-                <Skeleton className="h-11 w-full rounded-lg" />
+          </div>
+          <HeaderArt />
+          {showForm ? null : (
+            <button type="button" className="pp-btn is-primary fk-new" onClick={() => setShowForm(true)} data-testid="button-new-feedback"><Plus aria-hidden />Submit Feedback</button>
+          )}
+        </header>
+
+        {showForm ? (
+          <section className="pp-band fk-band" aria-label="Submit feedback">
+            <div className="pp-band-head">
+              <div className="pp-band-icon"><Send aria-hidden /></div>
+              <div>
+                <h2 className="pp-band-title">Submit feedback</h2>
+                <p className="pp-band-sub">Choose a type, describe what you need, and attach screenshots if helpful.</p>
               </div>
-            ) : rows.length === 0 ? (
-              <div className="text-center py-10 px-4 space-y-3">
-                <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-lg bg-muted">
-                  <Inbox className="h-6 w-6 text-muted-foreground" />
-                </div>
-                <p className="text-muted-foreground text-sm">You have not submitted any feedback yet.</p>
-                {!showForm && (
-                  <Button onClick={() => setShowForm(true)}>
-                    <Plus className="h-4 w-4 mr-2" />
-                    Submit Feedback
-                  </Button>
-                )}
-              </div>
-            ) : (
-              <div className="overflow-x-auto -mx-2 sm:mx-0">
-                <Table>
-                  <TableHeader>
-                    <TableRow>
-                      <TableHead>Reference</TableHead>
-                      <TableHead>Type</TableHead>
-                      <TableHead>Subject</TableHead>
-                      <TableHead>Status</TableHead>
-                      <TableHead>Last updated</TableHead>
-                    </TableRow>
-                  </TableHeader>
-                  <TableBody>
-                    {rows.map((row) => (
-                      <TableRow key={row.id} className="hover:bg-muted/40">
-                        <TableCell>
-                          <ContextualLink
-                            href={`/feedback/${row.id}`}
-                            fromLabel="Feedback"
-                            className="font-mono text-sm text-primary hover:underline"
-                          >
-                            {row.reference}
-                          </ContextualLink>
-                        </TableCell>
-                        <TableCell>
-                          <FeedbackTypeBadge type={row.type} />
-                        </TableCell>
-                        <TableCell className="max-w-[280px] truncate">
-                          <ContextualLink
-                            href={`/feedback/${row.id}`}
-                            fromLabel="Feedback"
-                            className="hover:underline font-medium"
-                          >
-                            {row.subject}
-                          </ContextualLink>
-                        </TableCell>
-                        <TableCell>
-                          <FeedbackStatusBadge status={row.status} />
-                        </TableCell>
-                        <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-                          {row.updatedAt ? format(new Date(row.updatedAt), "dd MMM yyyy HH:mm") : "—"}
-                        </TableCell>
-                      </TableRow>
-                    ))}
-                  </TableBody>
-                </Table>
-              </div>
-            )}
-          </CardContent>
-        </Card>
+            </div>
+            <div className="rent-card fk-card">
+              <FeedbackSubmitForm onCancel={rows.length > 0 ? () => setShowForm(false) : undefined} />
+            </div>
+          </section>
+        ) : null}
+
+        <section className="pp-band fk-mine" aria-label="My feedback">
+          <div className="rent-card-head">
+            <span className="pp-group-icon" style={{ background: "#DCE5F0", color: "#013765" }}><Inbox aria-hidden /></span>
+            <div className="min-w-0 flex-1">
+              <h2 className="rent-heading">My feedback</h2>
+              <p className="rent-help">Cases you have submitted</p>
+            </div>
+          </div>
+
+          {query.isLoading ? (
+            <div className="pp-skeleton" style={{ height: 140 }} aria-busy="true" aria-label="Loading your feedback" />
+          ) : query.isError ? (
+            <div className="cs-failed" role="alert">
+              <AlertTriangle aria-hidden /><span>Couldn't load your feedback.</span>
+              <button type="button" className="pp-btn" onClick={() => query.refetch()}><RefreshCw aria-hidden />Try again</button>
+            </div>
+          ) : rows.length ? (
+            <>
+              <p className="fk-count" data-testid="text-feedback-count"><b>{rows.length}</b> {rows.length === 1 ? "case" : "cases"} · latest activity first</p>
+              <ul className="fk-rows">{rows.map((row) => <CaseRow key={row.id} row={row} />)}</ul>
+            </>
+          ) : (
+            <div className="fk-empty">
+              <p data-testid="text-empty-state">You have not submitted any feedback yet.</p>
+              <ol className="fk-flow" aria-label="What happens after you send feedback">
+                <FlowStep step={1} icon={Send} title="You send feedback" text="Using the form above" />
+                <FlowStep step={2} icon={Eye} title="We review it" text="Each case gets a reference" />
+                <FlowStep step={3} icon={MessageSquareMore} title="You hear back" text="Its status updates here" />
+              </ol>
+            </div>
+          )}
+        </section>
       </div>
     </div>
+  );
+}
+
+function CaseRow({ row }: { row: FeedbackRow }) {
+  const type = TYPE_LOOKS[row.type] ?? UNKNOWN;
+  const status = STATUS_LOOKS[row.status] ?? UNKNOWN;
+  const updated = row.updatedAt && row.updatedAt !== row.createdAt ? format(new Date(row.updatedAt), "d MMM yyyy, HH:mm") : null;
+  const content = (
+    <>
+      <span className="fk-type-icon" style={{ background: type.bg, color: type.fg }}><type.icon aria-hidden /></span>
+      <div className="min-w-0">
+        <p className="fk-row-title">{row.subject}</p>
+        <p className="fk-row-facts">
+          <span className="rent-mono">{row.reference}</span>
+          <span>{feedbackTypeLabel(row.type)}</span>
+          {row.createdAt ? <span>Sent {format(new Date(row.createdAt), "d MMM yyyy")}</span> : null}
+          {updated ? <span>Updated {updated}</span> : null}
+          {row.screenshotCount ? <span><Image aria-hidden />{plural(row.screenshotCount, "screenshot")}</span> : null}
+        </p>
+      </div>
+      <span className="fk-status" style={{ background: status.bg, color: status.fg }}><status.icon aria-hidden />{feedbackStatusLabel(row.status)}</span>
+      <ChevronRight className="fk-go" aria-hidden />
+    </>
+  );
+  return (
+    <li data-testid={`row-feedback-${row.reference}`}>
+      <ContextualLink href={`/feedback/${row.id}`} fromLabel="Feedback" className="fk-row is-link">{content}</ContextualLink>
+    </li>
   );
 }

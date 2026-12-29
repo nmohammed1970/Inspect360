@@ -12,6 +12,7 @@ import {
   numeric,
   doublePrecision,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -278,6 +279,8 @@ export const organizations = pgTable("organizations", {
   bmS20Enabled: boolean("bm_s20_enabled").notNull().default(false),
   bmFinanceImportEnabled: boolean("bm_finance_import_enabled").notNull().default(false),
   bmPortalsEnabled: boolean("bm_portals_enabled").notNull().default(false),
+  /** External Inventory: stock control for stores (default OFF). */
+  bmInventoryEnabled: boolean("bm_inventory_enabled").notNull().default(false),
   /** Org S20 applicability rules (thresholds/routes). Process control — not legal advice. */
   bmS20PolicyJson: jsonb("bm_s20_policy_json").$type<{
     worksThresholdPerLeaseholderGbp?: number;
@@ -1203,6 +1206,8 @@ export const inspections = pgTable("inspections", {
   aiAnalysisProgress: integer("ai_analysis_progress").default(0), // Number of fields processed
   aiAnalysisTotalFields: integer("ai_analysis_total_fields").default(0), // Total fields with photos
   aiAnalysisError: text("ai_analysis_error"), // Error message if failed
+  aiAnalysisDonePoints: text("ai_analysis_done_points").array(), // Points an interrupted analysis does not repeat
+  aiPendingNotes: text("ai_pending_notes").array(), // AI text for one point, until it is saved into that point's note
   // Tenant approval tracking (for check-in inspections)
   tenantApprovalStatus: varchar("tenant_approval_status"), // null, pending, signed (legacy: approved, disputed, expired)
   tenantApprovalDeadline: timestamp("tenant_approval_deadline"), // Legacy deadline; unused for sign-to-complete flow
@@ -1311,6 +1316,7 @@ export const inspectionEntries = pgTable("inspection_entries", {
   assetInventoryId: varchar("asset_inventory_id"), // Link to asset for depreciation calculation
   defectsJson: jsonb("defects_json"), // Array of defect tags/types
   offlineId: varchar("offline_id").unique(), // For offline sync reconciliation (unique for idempotency)
+  aiNoteStatus: varchar("ai_note_status", { length: 16 }).$type<"unreviewed" | "reviewed">(), // Set by the server when the note holds AI text
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
@@ -1320,6 +1326,7 @@ export const inspectionEntries = pgTable("inspection_entries", {
 
 export const insertInspectionEntrySchema = createInsertSchema(inspectionEntries).omit({
   id: true,
+  aiNoteStatus: true,
   createdAt: true,
   updatedAt: true,
 }).extend({
@@ -1439,9 +1446,24 @@ export const complianceDocuments = pgTable("compliance_documents", {
   reviewNotes: text("review_notes"),
   /** Set when evidence is approved — drives verified-critical KPIs. */
   verifiedAt: timestamp("verified_at"),
+  /** Who gets the expiry reminders. Empty means every owner and compliance user. */
+  responsibleUserId: varchar("responsible_user_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+/** Expiry reminders each person has had. Stage is 60, 30 or 7 days before, or 0 once expired. */
+export const complianceReminders = pgTable("compliance_reminders", {
+  documentId: varchar("document_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  stage: integer("stage").notNull(),
+  expiryDate: varchar("expiry_date", { length: 10 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  emailedAt: timestamp("emailed_at", { withTimezone: true }),
+}, (table) => [
+  primaryKey({ columns: [table.documentId, table.userId, table.stage, table.expiryDate] }),
+  index("compliance_reminders_user_id_idx").on(table.userId),
+]);
 
 export const insertComplianceDocumentSchema = createInsertSchema(complianceDocuments).omit({
   id: true,
@@ -1526,6 +1548,7 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   description: text("description"),
   status: maintenanceStatusEnum("status").notNull().default("open"),
   priority: varchar("priority").notNull().default("medium"), // low, medium, high, urgent
+  category: varchar("category"), // Repair type, matched to the team that handles it
   photoUrls: text("photo_urls").array(), // Multiple photo support for maintenance teams
   aiSuggestedFixes: text("ai_suggested_fixes"), // AI-generated fix suggestions for tenant portal
   aiAnalysisJson: jsonb("ai_analysis_json"), // Full AI analysis data
@@ -2022,6 +2045,10 @@ export const comparisonReports = pgTable("comparison_reports", {
   checkInInspectionId: varchar("check_in_inspection_id").notNull(),
   checkOutInspectionId: varchar("check_out_inspection_id").notNull(),
   tenantId: varchar("tenant_id"), // Optional: Tenant assigned to property (null for vacant units during turnover)
+  /** Only these tenants can see the report, and only once staff have shared it. */
+  sharedTenantIds: text("shared_tenant_ids").array(),
+  sharedWithTenantAt: timestamp("shared_with_tenant_at"),
+  sharedByUserId: varchar("shared_by_user_id"),
   status: comparisonReportStatusEnum("status").notNull().default("draft"),
   totalEstimatedCost: numeric("total_estimated_cost", { precision: 10, scale: 2 }).default("0"),
   aiAnalysisJson: jsonb("ai_analysis_json"), // AI comparison results
@@ -2227,6 +2254,8 @@ export const workOrders = pgTable("work_orders", {
   authorisedTotalMinor: integer("authorised_total_minor"),
   /** User who created the work order (nullable for legacy rows). */
   createdBy: varchar("created_by"),
+  /** Set once managers have been told that nobody accepted the job. */
+  offerAlertSentAt: timestamp("offer_alert_sent_at", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -2239,6 +2268,7 @@ export const insertWorkOrderSchema = createInsertSchema(workOrders, {
   id: true,
   organizationId: true,
   createdBy: true,
+  offerAlertSentAt: true,
   createdAt: true,
   updatedAt: true,
 });
@@ -2617,6 +2647,13 @@ export const reapitWebhookEvents = pgTable("reapit_webhook_events", {
   index("reapit_webhook_events_status_idx").on(table.status),
 ]);
 
+/** Background work in progress. A quiet heartbeat means it was cut off. See server/backgroundWork.ts. */
+export const backgroundWork = pgTable("background_work", {
+  kind: varchar("kind", { length: 32 }).notNull(),
+  workId: varchar("work_id").notNull(),
+  heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.kind, table.workId] })]);
+
 export const reapitJobs = pgTable("reapit_jobs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: varchar("organization_id"),
@@ -2773,8 +2810,16 @@ export const workOrderAssignmentAttempts = pgTable("work_order_assignment_attemp
   workOrderId: varchar("work_order_id").notNull(),
   teamMemberId: varchar("team_member_id").notNull(),
   assignedToId: varchar("assigned_to_id"),
-  status: varchar("status", { length: 32 }).notNull().default("offered"), // offered | accepted | rejected | skipped
+  status: varchar("status", { length: 32 }).notNull().default("offered"), // offered | accepted | rejected | expired | undelivered | closed
+  /** Why it was rejected, or why it could not be delivered. */
   rejectReason: text("reject_reason"),
+  memberName: varchar("member_name"),
+  /** one = one person at a time, team = everyone at once. */
+  mode: varchar("mode", { length: 8 }).notNull().default("one"),
+  /** "Ask again" starts a new round. */
+  round: integer("round").notNull().default(1),
+  /** Empty on offers made before reply deadlines existed. */
+  respondBy: timestamp("respond_by", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow(),
   resolvedAt: timestamp("resolved_at"),
 }, (table) => [
@@ -3239,6 +3284,7 @@ export const updateMaintenanceRequestSchema = z.object({
   description: z.string().optional().nullable(),
   status: z.enum(["open", "in_progress", "completed", "closed"]).optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  category: z.string().nullable().optional(),
   assignedTo: z.string().nullable().optional(),
   photoUrls: z.array(z.string()).optional(),
   aiSuggestedFixes: z.string().optional().nullable(),
@@ -4623,4 +4669,7 @@ export * from "./whatsappSchema";
 export * from "./billingCatalogSchema";
 export * from "./partnerProgrammeSchema";
 export * from "./ivySchema";
+
+/** External Inventory (stock control) tables + types */
+export * from "./stockSchema";
 

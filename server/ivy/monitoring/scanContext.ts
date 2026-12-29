@@ -44,6 +44,7 @@ export async function loadScanContext(organizationId: string): Promise<ScanConte
       hmo: isCompanyModuleEnabled(org, "hmo_compliance"),
       communications: isCompanyModuleEnabled(org, "communications"),
       blockManagement: isCompanyModuleEnabled(org, "block_management"),
+      inventory: isCompanyModuleEnabled(org, "block_management") && !!org?.bmInventoryEnabled,
     },
     propertyName,
     propertyBlock,

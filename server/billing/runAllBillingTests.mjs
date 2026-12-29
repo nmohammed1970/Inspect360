@@ -52,6 +52,8 @@ const suites = [
   { id: "MU-CREDIT", name: "Credit grants, expiry and usage order", phase: "tiered", script: "tests/billing/entitlements.db.test.ts" },
   { id: "MU-RACE", name: "Concurrent grants and usage", phase: "tiered", script: "tests/billing/concurrency.db.test.ts" },
   { id: "MU-SUBS", name: "Subscriptions on the Stripe sandbox", phase: "tiered", script: "tests/billing/subscriptions.stripe.test.ts" },
+  { id: "AI-PLANS", name: "Inspection-company plans on the Stripe sandbox", phase: "tiered", script: "tests/billing/plans.stripe.test.ts" },
+  { id: "AI-E2E", name: "Buying an inspection plan in a browser", phase: "tiered", script: "tests/billing/plans.browser.test.ts" },
   { id: "MU-PACKS", name: "Packs, refunds and contracts on the Stripe sandbox", phase: "tiered", script: "tests/billing/creditsAndContracts.stripe.test.ts" },
   { id: "MU-HTTP", name: "Routes, roles and signed webhooks", phase: "tiered", script: "tests/billing/api.http.test.ts" },
   { id: "MU-E2E", name: "Browser journeys", phase: "tiered", script: "tests/billing/e2e.browser.test.ts" },

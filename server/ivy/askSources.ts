@@ -108,11 +108,13 @@ export function selectRelevantAskSources(
   ) {
     picked.push(...take("maintenance", 8));
   }
-  if (/\b(tenants?|tenanc(?:y|ies)|lease|occupant)\b/.test(m)) {
-    picked.push(...take("tenant", 8));
-  }
-  if (/\b(rent|arrears|payment|invoice|finance|deposit)\b/.test(m)) {
+  const wantsMoney = /\b(rent|arrears|owe[sd]?|owing|payment|invoice|finance|deposit)\b/.test(m);
+  if (wantsMoney) {
     picked.push(...take("finance", 8));
+  }
+  // "Which tenants are behind on rent?" is about the debts, not the tenant list
+  if (!wantsMoney && /\b(tenants?|tenanc(?:y|ies)|lease|occupant)\b/.test(m)) {
+    picked.push(...take("tenant", 8));
   }
   if (/\b(inbox|message|complaint|communication|conversation)\b/.test(m)) {
     picked.push(...take("communications", 8));
@@ -129,8 +131,20 @@ export function selectRelevantAskSources(
   if (/\b(propert(?:y|ies)|units?|blocks?|buildings?)\b/.test(m)) {
     picked.push(...take("property", 6));
   }
-  if (/\b(needs? attention|who still|action required)\b/.test(m)) {
-    return sources.slice(0, 8);
+  if (/\bwork[\s-]?orders?\b/.test(m)) {
+    picked.unshift(...take("work_order", 8));
+  }
+  // "What needs attention?" – a mix of the most pressing work, not whichever list loaded first
+  if (
+    !picked.length &&
+    /\b(needs? (?:my |our )?attention|who still|action required|focus on|priorit\w+|summary|overview|today)\b/.test(m)
+  ) {
+    const overdue = sources.filter((s) => s.type === "inspection" && /overdue/i.test(s.label));
+    picked.push(
+      ...sources.filter((s) => s.type === "maintenance" && /urgent/i.test(s.label)).slice(0, 3),
+      ...take("compliance", 3),
+      ...overdue.slice(0, 2),
+    );
   }
 
   const seen = new Set<string>();
@@ -140,4 +154,69 @@ export function selectRelevantAskSources(
     seen.add(k);
     return true;
   });
+}
+
+/** Label words that say nothing about which record it is. */
+const GENERIC_PART =
+  /^(?:expired|document|repair|urgent repair|inspection|overdue inspection|unassigned inspection|tenant|block|property|inbox|task|decision|user|team|delayed|work order|job|rent arrears|maintenance|whole organisation|compliance)$/i;
+
+function plain(text: string): string {
+  return ` ${text.toLowerCase().replace(/[^\p{L}\p{N}]+/gu, " ").trim()} `;
+}
+
+/** How many identifying parts of the card (title, place, person) the answer mentions. */
+function mentionScore(source: IvyEvidenceSource, reply: string): number {
+  return source.label
+    .split("·")
+    .map((part) => part.trim())
+    .filter((part) => part.length >= 3 && !GENERIC_PART.test(part))
+    .filter((part) => reply.includes(plain(part))).length;
+}
+
+/**
+ * Cards for a finished answer: records the answer actually talks about first,
+ * otherwise the ones that fit the question's topic.
+ */
+export function selectSourcesForReply(input: {
+  message: string;
+  pageKey?: string | null;
+  reply: string;
+  sources: IvyEvidenceSource[];
+  /** Records of the property/block in question. */
+  focusSources?: IvyEvidenceSource[];
+  ambiguous?: boolean;
+  preferDeterministicExplain?: boolean;
+}): IvyEvidenceSource[] {
+  const focus = input.focusSources || [];
+  // A name that fits several records: offer them all.
+  if (input.ambiguous && focus.length) return focus.slice(0, 6);
+  const pool = focus.length ? focus : input.sources;
+  const topical = selectRelevantAskSources(input.message, input.pageKey, pool, {
+    preferDeterministicExplain: input.preferDeterministicExplain,
+  });
+  if (input.preferDeterministicExplain && topical.length) return topical;
+
+  const reply = plain(input.reply);
+  const topicalKeys = new Set(topical.map((s) => `${s.type}:${s.id}`));
+  const seen = new Set<string>();
+  const mentioned = pool
+    .map((source) => ({
+      source,
+      score: mentionScore(source, reply),
+      topical: topicalKeys.has(`${source.type}:${source.id}`),
+    }))
+    // For one property every card shares its name, so the title has to match too.
+    .filter((row) => row.score >= (focus.length && row.source.type !== "property" ? 2 : 1))
+    .sort((a, b) => b.score - a.score || Number(b.topical) - Number(a.topical))
+    // Drop loose matches (same building, different record) once there are exact ones
+    .filter((row, _index, rows) => row.score === rows[0].score || row.topical)
+    .map((row) => row.source)
+    .filter((source) => {
+      // The same record can be listed twice, e.g. as a document and as expired compliance.
+      const key = source.href || `${source.type}:${source.id}`;
+      return seen.has(key) ? false : (seen.add(key), true);
+    });
+  if (mentioned.length) return mentioned.slice(0, 6);
+  if (focus.length) return topical.length ? topical.slice(0, 6) : focus.slice(0, 1);
+  return topical.slice(0, 8);
 }

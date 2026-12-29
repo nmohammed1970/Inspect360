@@ -27,6 +27,7 @@ import {
   type TenantAlertItem,
 } from "@/components/tenant/TenantHomeAlerts";
 import { useAuth } from "@/hooks/useAuth";
+import { useEntitlement } from "@/hooks/useEntitlement";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useLocale } from "@/contexts/LocaleContext";
 import { apiRequest } from "@/lib/queryClient";
@@ -112,6 +113,7 @@ function formatNotes(notes: string): string | null {
 export default function TenantHome() {
   const locale = useLocale();
   const { user } = useAuth();
+  const { data: entitlement } = useEntitlement();
   const {
     rentalsEnabled,
     maintenanceEnabled,
@@ -137,6 +139,8 @@ export default function TenantHome() {
 
   const { data: assignedInspections = [] } = useQuery<any[]>({
     queryKey: ["/api/inspections/my"],
+    // Closed while the account is locked; asking anyway would pop up a message on every visit.
+    enabled: !!entitlement && !entitlement.locked,
     staleTime: 0,
   });
 

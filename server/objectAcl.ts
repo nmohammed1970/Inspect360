@@ -10,7 +10,10 @@ export enum ObjectPermission {
 
 export interface ObjectAclPolicy {
   owner: string;
+  /** "public" = anyone in the owner's company; "private" = the owner only. See objectAccess.ts. */
   visibility: "public" | "private";
+  /** Filled in when the policy is saved, so access survives the uploader's account being deleted. */
+  organizationId?: string | null;
 }
 
 export async function setObjectAclPolicy(

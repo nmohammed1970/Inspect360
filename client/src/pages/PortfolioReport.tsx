@@ -1,6 +1,8 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import {
@@ -57,7 +59,7 @@ function formatDate(value: any): string {
   if (!value) return "";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString();
+  return d.toLocaleDateString("en-GB", SHORT_DATE);
 }
 
 function isActiveTenant(ta: any): boolean {
@@ -448,7 +450,7 @@ export default function PortfolioReport() {
         item: doc.documentName || doc.documentType || "—",
         itemSub: doc.notes || "",
         status: "Expired",
-        due: expiry.toLocaleDateString(),
+        due: expiry.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `${daysOverdue}d overdue`,
       });
     });
@@ -475,7 +477,7 @@ export default function PortfolioReport() {
         item: maintenance.title || "—",
         itemSub: maintenance.description || "",
         status: maintenance.status || "—",
-        due: dueDate.toLocaleDateString(),
+        due: dueDate.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `${daysOverdue}d overdue`,
       });
     });
@@ -500,7 +502,7 @@ export default function PortfolioReport() {
         item: `${inspection.type || "Inspection"} - ${inspection.status || "Pending"}`,
         itemSub: inspection.notes || "",
         status: inspection.status || "—",
-        due: scheduled.toLocaleDateString(),
+        due: scheduled.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `${daysOverdue}d overdue`,
       });
     });
@@ -544,7 +546,7 @@ export default function PortfolioReport() {
         locationSub: property?.name || "",
         item: doc.documentType || "—",
         itemSub: "",
-        due: expiry.toLocaleDateString(),
+        due: expiry.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `In ${daysUntil} days`,
       });
     });
@@ -576,7 +578,7 @@ export default function PortfolioReport() {
         locationSub: property?.name || "",
         item: maintenance.title || "—",
         itemSub: maintenance.description || "",
-        due: dueDate.toLocaleDateString(),
+        due: dueDate.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `In ${daysUntil} days`,
       });
     });
@@ -600,7 +602,7 @@ export default function PortfolioReport() {
         locationSub: property?.name || "",
         item: `${inspection.type || "Inspection"} - ${inspection.status || "Scheduled"}`,
         itemSub: inspection.notes || "",
-        due: scheduled.toLocaleDateString(),
+        due: scheduled.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `In ${daysUntil} days`,
       });
     });
@@ -634,7 +636,7 @@ export default function PortfolioReport() {
             ? formatMoneyValue(assignment.monthlyRent, formatCurrency)
             : "N/A"
         }`,
-        due: leaseEnd.toLocaleDateString(),
+        due: leaseEnd.toLocaleDateString("en-GB", SHORT_DATE),
         dueSub: `In ${daysUntil} days`,
       });
     });
@@ -733,56 +735,53 @@ export default function PortfolioReport() {
 
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 sm:gap-4">
+      <PageHeader
+        icon={FileBarChart}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-              <FileBarChart className="h-6 w-6 sm:h-8 sm:w-8 text-primary flex-shrink-0" />
-              <span>Portfolio Report</span>
-            </h1>
-            <p className="text-xs sm:text-sm md:text-base text-muted-foreground mt-1">
-              Full portfolio overview
-            </p>
+        }
+        title="Portfolio Report"
+        description="Full portfolio overview"
+        actions={
+          <div className="flex flex-col sm:flex-row gap-2 self-start sm:self-auto">
+            <Button
+              onClick={handleExportExcel}
+              disabled={exporting || isLoading}
+              variant="outline"
+              className="self-start sm:self-auto min-h-10"
+              data-testid="button-export-portfolio-data"
+            >
+              {isExportingExcel ? (
+                <>
+                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                  Generating Excel...
+                </>
+              ) : (
+                <>
+                  <Download className="mr-2 h-4 w-4" />
+                  Download Excel
+                </>
+              )}
+            </Button>
+            <PdfActionButton
+              onClick={handleExportPdf}
+              pending={isExportingPdf}
+              disabled={exporting || isLoading}
+              variant="brand"
+              className="self-start sm:self-auto"
+              data-testid="button-export-portfolio-pdf"
+            >
+              <FileDown className="mr-2 h-4 w-4" />
+              Export PDF
+            </PdfActionButton>
           </div>
-        </div>
-        <div className="flex flex-col sm:flex-row gap-2 self-start sm:self-auto">
-          <Button
-            onClick={handleExportExcel}
-            disabled={exporting || isLoading}
-            variant="outline"
-            className="self-start sm:self-auto min-h-10"
-            data-testid="button-export-portfolio-data"
-          >
-            {isExportingExcel ? (
-              <>
-                <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                Generating Excel...
-              </>
-            ) : (
-              <>
-                <Download className="mr-2 h-4 w-4" />
-                Download Excel
-              </>
-            )}
-          </Button>
-          <PdfActionButton
-            onClick={handleExportPdf}
-            pending={isExportingPdf}
-            disabled={exporting || isLoading}
-            variant="brand"
-            className="self-start sm:self-auto"
-            data-testid="button-export-portfolio-pdf"
-          >
-            <FileDown className="mr-2 h-4 w-4" />
-            Export PDF
-          </PdfActionButton>
-        </div>
-      </div>
+        }
+      />
 
       {isLoading ? (
         <div className="flex items-center justify-center py-16 text-muted-foreground">
@@ -901,7 +900,7 @@ export default function PortfolioReport() {
                           <CellStack title={row.propertyName} sub={row.propertyAddress} />
                         )}
                       </TableCell>
-                      <TableCell className="text-center hidden sm:table-cell">{row.type}</TableCell>
+                      <TableCell className="text-center hidden sm:table-cell capitalize">{row.type}</TableCell>
                       {tenanciesEnabled && (
                       <TableCell className="text-center">
                         {row.status === "—" ? (

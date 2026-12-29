@@ -39,6 +39,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { StatusBadge } from "@/components/StatusBadge";
 import { comparisonReportStatusTone } from "@shared/statusPriorityStyles";
+import { NO_CHECK_IN_PHOTOS, NOT_DECIDED, lacksCheckInPhotos, liabilityTotals } from "@shared/comparisonLiability";
 import { useLocale } from "@/contexts/LocaleContext";
 import {
   Breadcrumb,
@@ -103,7 +104,7 @@ interface ComparisonReportItem {
   estimatedCost: string;
   depreciation: string;
   finalCost: string;
-  liabilityDecision: string;
+  liabilityDecision: string | null;
   status: string;
   checkInPhotos?: string[];
   checkOutPhotos?: string[];
@@ -141,6 +142,7 @@ const itemStatusConfig: Record<string, { label: string; variant: "default" | "se
 };
 
 const liabilityConfig: Record<string, { label: string; color: string }> = {
+  undecided: { label: NOT_DECIDED, color: "text-muted-foreground" },
   tenant: { label: "Tenant Liable", color: "text-destructive" },
   landlord: { label: "Landlord Responsible", color: "text-green-600" },
   shared: { label: "Shared Responsibility", color: "text-amber-600" },
@@ -333,7 +335,7 @@ export default function TenantComparisonReportDetail() {
   }
 
   const statusInfo = statusConfig[report.status] || statusConfig.draft;
-  const totalCost = parseFloat(report.totalEstimatedCost || "0");
+  const totals = liabilityTotals(report.items);
   const canSign = (report.status === "awaiting_signatures" || report.status === "under_review") && !report.tenantSignature;
 
   return (
@@ -367,7 +369,7 @@ export default function TenantComparisonReportDetail() {
         }
       />
       <p className="tp-subtitle">
-        Generated on {format(new Date(report.createdAt), "MMMM d, yyyy 'at' h:mm a")}
+        Generated on {format(new Date(report.createdAt), "d MMM yyyy, HH:mm")}
       </p>
 
       {canSign && (
@@ -395,15 +397,17 @@ export default function TenantComparisonReportDetail() {
       <TenantBand
         icon={<PoundSterling className="h-5 w-5" />}
         title="Total liability summary"
-        subtitle="Your estimated liability after depreciation adjustments"
+        subtitle="What you are asked to pay, after depreciation"
       >
         <div className="tp-kgrid">
           <TenantKpi
             label="Your total liability"
             value={
-              <span data-testid="text-total-cost">{locale.formatCurrency(totalCost, false)}</span>
+              <span data-testid="text-total-cost">{locale.formatCurrency(totals.tenant.amount, false)}</span>
             }
-            hint={`Based on ${report.items.length} item${report.items.length !== 1 ? "s" : ""} marked for review`}
+            hint={`${totals.tenant.count} of ${report.items.length} item${report.items.length !== 1 ? "s" : ""}${
+              totals.shared.count ? `. Shared items cost ${locale.formatCurrency(totals.shared.amount, false)} in total` : ""
+            }`}
             icon={<PoundSterling className="h-4 w-4" />}
           />
           <TenantKpi
@@ -433,7 +437,7 @@ export default function TenantComparisonReportDetail() {
             const depreciation = parseFloat(item.depreciation || "0");
             const finalCost = parseFloat(item.finalCost || "0");
             const itemStatus = itemStatusConfig[item.status] || itemStatusConfig.pending;
-            const liability = liabilityConfig[item.liabilityDecision] || liabilityConfig.tenant;
+            const liability = liabilityConfig[item.liabilityDecision ?? ""] || liabilityConfig.undecided;
 
             return (
               <div key={item.id} className="space-y-4 pb-6 border-b last:border-b-0 min-w-0" data-testid={`item-${item.id}`}>
@@ -529,12 +533,14 @@ export default function TenantComparisonReportDetail() {
                   </div>
                 )}
 
+                {lacksCheckInPhotos(item) && <p className="text-sm text-muted-foreground">{NO_CHECK_IN_PHOTOS}</p>}
+
                 {/* Always show AI comparison after photos if available */}
                 {(item.aiSummary || aiAnalysis.differences) && (
                   <div className="mt-4 bg-blue-50 dark:bg-blue-950/20 p-4 rounded-lg border border-blue-200 dark:border-blue-800 space-y-2">
                     <h4 className="font-medium text-sm flex items-center gap-2 text-blue-900 dark:text-blue-100">
                       <ImageIcon className="w-4 h-4" />
-                      AI Comparison Analysis
+                      Comparison (written by AI)
                     </h4>
                     <p className="text-sm text-blue-800 dark:text-blue-200 whitespace-pre-wrap">{item.aiSummary || aiAnalysis.differences}</p>
                   </div>
@@ -544,7 +550,7 @@ export default function TenantComparisonReportDetail() {
                   <div className="bg-destructive/10 p-4 rounded-lg space-y-2">
                     <h4 className="font-medium text-sm flex items-center gap-2 text-destructive">
                       <AlertCircle className="w-4 h-4" />
-                      Damage Assessment
+                      Damage (written by AI)
                     </h4>
                     <p className="text-sm">{aiAnalysis.damage}</p>
                   </div>
@@ -570,7 +576,7 @@ export default function TenantComparisonReportDetail() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <Calculator className="w-4 h-4" />
-                      Your Liability
+                      After Depreciation
                     </div>
                     <div className="text-lg font-semibold text-primary">
                       {locale.formatCurrency(finalCost, false)}
@@ -658,7 +664,7 @@ export default function TenantComparisonReportDetail() {
                       </Badge>
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {format(new Date(comment.createdAt), "MMM d, h:mm a")}
+                      {format(new Date(comment.createdAt), "d MMM, HH:mm")}
                     </span>
                   </div>
                   <p className="text-sm whitespace-pre-wrap">{comment.content}</p>
@@ -723,7 +729,7 @@ export default function TenantComparisonReportDetail() {
                   )}
                   {report.operatorSignedAt && (
                     <p className="text-xs text-muted-foreground">
-                      {format(new Date(report.operatorSignedAt), "MMM d, yyyy 'at' h:mm a")}
+                      {format(new Date(report.operatorSignedAt), "d MMM yyyy, HH:mm")}
                     </p>
                   )}
                 </div>
@@ -759,7 +765,7 @@ export default function TenantComparisonReportDetail() {
                   )}
                   {report.tenantSignedAt && (
                     <p className="text-xs text-muted-foreground">
-                      {format(new Date(report.tenantSignedAt), "MMM d, yyyy 'at' h:mm a")}
+                      {format(new Date(report.tenantSignedAt), "d MMM yyyy, HH:mm")}
                     </p>
                   )}
                 </div>

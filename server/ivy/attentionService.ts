@@ -1,7 +1,7 @@
 /**
  * Attention signals for FAB badge + dock. Memoized ~60s per org and page.
  */
-import { desc, eq } from "drizzle-orm";
+import { and, desc, eq, isNotNull } from "drizzle-orm";
 import { db } from "../db";
 import { ivyMonitorRuns } from "@shared/ivySchema";
 import { listMonitorAlerts } from "./alertService";
@@ -12,18 +12,26 @@ import { filterAttentionItems } from "./monitoring/pageFilter";
 import type { PageAttentionQuery } from "./monitoring/types";
 import {
   buildIvyAttention,
+  mostPressing,
   isHighSeverity,
   type AttentionItem,
 } from "./attentionRules";
 
 const CACHE_TTL_MS = 60_000;
 const STALE_SCAN_MS = 5 * 60_000;
+/** Alerts considered before filtering to the page and viewer. */
 const ATTENTION_LIMIT = 10000;
+/** Items sent to the browser; `total` says how many there are in all. */
+const ATTENTION_PAGE = 50;
 
-type CacheEntry = {
-  expiresAt: number;
-  payload: { highCount: number; items: AttentionItem[]; generatedAt: string };
+export type IvyAttentionPayload = {
+  highCount: number;
+  total: number;
+  items: AttentionItem[];
+  generatedAt: string;
 };
+
+type CacheEntry = { expiresAt: number; payload: IvyAttentionPayload };
 
 const cache = new Map<string, CacheEntry>();
 const scanLocks = new Map<string, Promise<void>>();
@@ -56,28 +64,35 @@ export function clearIvyAttentionCache(organizationId?: string) {
   }
 }
 
+function startScan(organizationId: string): Promise<void> {
+  const running = scanLocks.get(organizationId);
+  if (running) return running;
+  const run = runMonitorScan(organizationId)
+    .then(() => clearIvyAttentionCache(organizationId))
+    .finally(() => scanLocks.delete(organizationId));
+  scanLocks.set(organizationId, run);
+  return run;
+}
+
+/**
+ * Keeps alerts fresh without making people wait: a stale list is shown at once
+ * and refreshed in the background. Only the very first scan is waited for.
+ */
 async function ensureFreshScan(organizationId: string): Promise<void> {
-  const existing = scanLocks.get(organizationId);
-  if (existing) {
-    await existing;
+  const [latest] = await db
+    .select({ completedAt: ivyMonitorRuns.completedAt })
+    .from(ivyMonitorRuns)
+    .where(and(eq(ivyMonitorRuns.organizationId, organizationId), isNotNull(ivyMonitorRuns.completedAt)))
+    .orderBy(desc(ivyMonitorRuns.completedAt))
+    .limit(1);
+  if (!latest?.completedAt) {
+    await startScan(organizationId);
     return;
   }
-  const run = (async () => {
-    const [latest] = await db
-      .select({ completedAt: ivyMonitorRuns.completedAt })
-      .from(ivyMonitorRuns)
-      .where(eq(ivyMonitorRuns.organizationId, organizationId))
-      .orderBy(desc(ivyMonitorRuns.completedAt))
-      .limit(1);
-    const completed = latest?.completedAt ? new Date(latest.completedAt).getTime() : 0;
-    if (completed && Date.now() - completed < STALE_SCAN_MS) return;
-    await runMonitorScan(organizationId);
-    clearIvyAttentionCache(organizationId);
-  })().finally(() => {
-    scanLocks.delete(organizationId);
-  });
-  scanLocks.set(organizationId, run);
-  await run;
+  if (Date.now() - new Date(latest.completedAt).getTime() < STALE_SCAN_MS) return;
+  startScan(organizationId).catch((error) =>
+    console.error("[ivy] background attention scan failed", error),
+  );
 }
 
 export async function getIvyAttention(
@@ -88,7 +103,7 @@ export async function getIvyAttention(
     bypassCache?: boolean;
     page?: PageAttentionQuery;
   } = {},
-): Promise<{ highCount: number; items: AttentionItem[]; generatedAt: string }> {
+): Promise<IvyAttentionPayload> {
   const page = opts.page || {};
   const key = cacheKey(organizationId, opts.viewerRole, opts.viewerUserId, page);
   const now = Date.now();
@@ -155,7 +170,8 @@ export async function getIvyAttention(
 
   const payload = {
     highCount: filtered.filter((item) => isHighSeverity(item.severity)).length,
-    items: filtered,
+    total: filtered.length,
+    items: mostPressing(filtered, ATTENTION_PAGE),
     generatedAt: new Date().toISOString(),
   };
   cache.set(key, { expiresAt: now + CACHE_TTL_MS, payload });

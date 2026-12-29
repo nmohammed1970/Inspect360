@@ -38,7 +38,7 @@ function formatWhen(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -127,10 +127,10 @@ export default function PacksPage() {
     <BmSection
       icon={BarChart3}
       title="Client reporting"
-      description="Draft → review → approve → publish. Published snapshots are frozen; corrections create a new version."
+      description="Create a report, have it reviewed and approved, then publish it. Published reports can’t be changed; a correction makes a new version."
       testId="page-bm-packs"
     >
-      <BmPanel title="Generate report" description="Client, scope, period, template, owner and audience are required for a defensible pack.">
+      <BmPanel title="Generate report" description="Client, scope, period, template, owner and audience are all required.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end">
           <div className="space-y-2">
             <Label>Title *</Label>
@@ -293,7 +293,7 @@ export default function PacksPage() {
                     <BmMetaChip>
                       Period{" "}
                       {p.periodStart
-                        ? new Date(p.periodStart).toLocaleDateString(undefined, {
+                        ? new Date(p.periodStart).toLocaleDateString("en-GB", {
                             month: "short",
                             year: "numeric",
                           })

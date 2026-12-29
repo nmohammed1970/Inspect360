@@ -42,10 +42,10 @@ export function PillFilterTabs({
             data-testid={`${testIdPrefix}-${tab.id}`}
             onClick={() => onChange(tab.id)}
             className={cn(
-              "inline-flex items-center gap-1.5 rounded-full border px-3 py-1.5 text-xs font-medium transition-colors",
+              "inline-flex items-center gap-1.5 rounded-full border min-h-[34px] px-3.5 py-1.5 text-[13px] font-semibold transition-colors",
               active
-                ? "border-primary bg-primary text-primary-foreground shadow-sm"
-                : "border-border bg-card text-muted-foreground hover:border-primary/30 hover:text-foreground",
+                ? "border-[#2FCBC3] bg-[#E4F8F6] text-foreground dark:bg-accent"
+                : "border-input bg-white/70 text-muted-foreground dark:bg-card hover:border-primary/30 hover:text-foreground",
             )}
           >
             <span>{tab.label}</span>
@@ -53,7 +53,7 @@ export function PillFilterTabs({
               <span
                 className={cn(
                   "tabular-nums",
-                  active ? "text-primary-foreground/90" : "text-muted-foreground",
+                  active ? "text-[#027A74]" : "text-muted-foreground",
                 )}
               >
                 {tab.count}

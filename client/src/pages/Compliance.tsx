@@ -24,8 +24,14 @@ import { FiltersSection } from "@/components/FiltersSection";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
-import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
+
+const STATUS_LABELS: Record<string, string> = {
+  current: "Current",
+  expiring: "Expiring Soon",
+  expired: "Expired",
+  no_expiry: "No expiry date",
+};
 
 export default function Compliance() {
   const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
@@ -35,7 +41,7 @@ export default function Compliance() {
   const [filterType, setFilterType] = useState<string>("all");
   const [filterStatus, setFilterStatus] = useState<string>(() => {
     const status = new URLSearchParams(window.location.search).get("status");
-    return status === "expired" || status === "expiring" || status === "current" ? status : "all";
+    return status && status in STATUS_LABELS ? status : "all";
   });
   const [filterProperty, setFilterProperty] = useState<string>("all");
   const [filterBlock, setFilterBlock] = useState<string>("all");
@@ -67,11 +73,7 @@ export default function Compliance() {
       setFilterBlock(blockIdFromUrl);
       setFilterProperty("all");
     }
-    if (
-      statusFromUrl === "expired" ||
-      statusFromUrl === "expiring" ||
-      statusFromUrl === "current"
-    ) {
+    if (statusFromUrl && statusFromUrl in STATUS_LABELS) {
       setFilterStatus(statusFromUrl);
     }
   }, [propertyIdFromUrl, blockIdFromUrl, statusFromUrl]);
@@ -170,7 +172,7 @@ export default function Compliance() {
     items: ComplianceDocument[];
     total: number;
     page: number;
-    counts: { total: number; expired: number; dueSoon: number; valid: number; expiring: number };
+    counts: { total: number; expired: number; dueSoon: number; valid: number; expiring: number; noExpiry?: number };
     documentTypes: string[];
     calendar: Array<{ id: string; documentType: string; validFrom?: string | Date | null; expiryDate: string | Date | null; documentUrl: string | null; createdAt: string | Date | null }>;
   }>({
@@ -334,7 +336,7 @@ export default function Compliance() {
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
       <PageHeader
         icon={FileText}
-        title={<span data-testid="heading-compliance">Compliance Center</span>}
+        title={<span data-testid="heading-compliance">Compliance</span>}
         description={
           propertyIdFromUrl
             ? `Documents for ${getPropertyName(propertyIdFromUrl) || "this property"}`
@@ -354,13 +356,6 @@ export default function Compliance() {
         </>
         }
       />
-
-      <div className="surface-glass-panel p-3">
-        <IvyCueStrip
-          contextType={selectedDoc || documentIdFromUrl ? "compliance" : "dashboard"}
-          contextId={selectedDoc || documentIdFromUrl || undefined}
-        />
-                </div>
 
       <FiltersSection headingId="compliance-filters-heading">
       {/* Filter and Sort Controls - Desktop */}
@@ -389,7 +384,7 @@ export default function Compliance() {
         )}
         {filterStatus !== "all" && (
           <Badge variant="secondary" className="gap-1">
-            Status: {filterStatus === "current" ? "Current" : filterStatus === "expiring" ? "Expiring Soon" : "Expired"}
+            Status: {STATUS_LABELS[filterStatus]}
             <button
               onClick={() => setFilterStatus("all")}
               className="ml-1 hover:bg-destructive/20 rounded-full p-0.5"
@@ -469,9 +464,9 @@ export default function Compliance() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
-                    <SelectItem value="current">Current</SelectItem>
-                    <SelectItem value="expiring">Expiring Soon</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
+                    {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -609,9 +604,9 @@ export default function Compliance() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
-                    <SelectItem value="current">Current</SelectItem>
-                    <SelectItem value="expiring">Expiring Soon</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
+                    {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -706,7 +701,7 @@ export default function Compliance() {
           )}
           {filterStatus !== "all" && (
             <Badge variant="secondary" className="gap-1">
-              Status: {filterStatus === "current" ? "Current" : filterStatus === "expiring" ? "Expiring Soon" : "Expired"}
+              Status: {STATUS_LABELS[filterStatus]}
               <button
                 onClick={() => setFilterStatus("all")}
                 className="ml-1 hover:bg-destructive/20 rounded-full p-0.5"
@@ -776,6 +771,20 @@ export default function Compliance() {
           icon={FileText}
         />
       </div>
+
+      {(complianceCounts.noExpiry ?? 0) > 0 && filterStatus !== "no_expiry" && (
+        <Alert>
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {complianceCounts.noExpiry === 1
+              ? "1 certificate has no expiry date, so nobody gets a reminder for it."
+              : `${complianceCounts.noExpiry} certificates have no expiry date, so nobody gets reminders for them.`}
+            <Button variant="outline" size="sm" onClick={() => setFilterStatus("no_expiry")} data-testid="button-show-no-expiry">
+              Show {complianceCounts.noExpiry === 1 ? "it" : "them"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
 
       {complianceCounts.expiring > 0 && (
         <Alert className="border-[color:var(--brand-warning)]/40 bg-[color:var(--brand-warning)]/10">

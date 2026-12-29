@@ -27,6 +27,7 @@ import {
   listScopeForUser,
   type WorkOrderIdentity,
 } from "./workOrderAccess";
+import { contractorScope } from "./contractorAccess";
 import { getUncachableStripeClient, getStripeSecretKey } from "./stripeClient";
 import { isHeicOrHeifBuffer, toOpenAIImageDataUrl } from "./imageForAi";
 import {
@@ -402,6 +403,23 @@ function detectImageMimeType(buffer: Buffer): string {
   return 'image/jpeg';
 }
 import { setupAuth, isAuthenticated, isAdminAuthenticated, requireRole, requireCompanyModule, hashPassword, comparePasswords, consumeAuthRateLimit } from "./auth";
+import { announceNewRepair, EMERGENCY_TEAM, listMaintenanceEmergencies, tenantReportPriority } from "./maintenance/safetyAlerts";
+import { offlineRecordId } from "./offlineRecordId";
+import { registerImportRoutes } from "./imports";
+import { beginLogin, TOO_MANY_LOGINS, unknownPasswordHash } from "./loginProtection";
+import { InterruptedError, stopIfRestarting, trackWork } from "./backgroundWork";
+import { COMPARISON_IN_PROGRESS, INTERRUPTED_ANALYSIS, INTERRUPTED_COMPARISON } from "@shared/interruptedWork";
+import { AiLimitError, aiRequestContext, keepAiContext, takeFromAiCounter } from "./billing/aiLimits";
+import {
+  assertComparisonCredits,
+  assertInspectionAiCredits,
+  assertSomeInspectionCredits,
+  chargeComparisonReport,
+  failInspectionAnalysis,
+  startInspectionAnalysis,
+  startPointAnalysis,
+} from "./billing/inspectionCreditGate";
+import { generateNotesComparison, isMissingNotesComparison } from "./comparisonNotes";
 import { isCompanyModuleEnabled, normalizeCompanyModuleFlags, reportModuleSurfaces } from "@shared/companyModules";
 import { validateNewPassword } from "@shared/passwordPolicy";
 import {
@@ -433,8 +451,11 @@ const isUserOrAdmin = (req: any, res: any, next: any) => {
   }
   res.status(401).json({ message: "Unauthorized" });
 };
-import { ObjectStorageService, ObjectNotFoundError } from "./objectStorage";
-import { ObjectPermission, getObjectAclPolicy } from "./objectAcl";
+import { ObjectStorageService, ObjectNotFoundError, ObjectRequestError, parseClientObjectId } from "./objectStorage";
+import { UPLOAD_MAX_BYTES } from "./uploadRules";
+import { checkSettings } from "./settingsCheck";
+import { REPORT_LINK_MS, objectPathOf, signObjectUrl } from "./objectAccess";
+import { getObjectAclPolicy } from "./objectAcl";
 import { db } from "./db";
 import { eq, and, lt, gt, desc, asc, inArray, or, sql } from "drizzle-orm";
 import OpenAI from "openai";
@@ -466,7 +487,6 @@ function safeErrorLog(message: string, error: any): void {
     console.error(message, "Failed to log error details");
   }
 }
-import { devRouter } from "./devRoutes";
 import { sendInspectionCompleteEmail, sendInspectionAssignedEmail, sendTeamWorkOrderNotification, sendContractorWorkOrderNotification, sendComparisonReportToFinance } from "./resend";
 import {
   validateInspectionAssignee,
@@ -474,6 +494,16 @@ import {
   canTenantReviewInspection,
   isInspectionPerformer,
 } from "./inspectionAssignee";
+import {
+  entryChanges,
+  findForeignPlace,
+  inspectionAccess,
+  inspectionWriteAccess,
+  requireOwnRecord,
+  tenantReviewsInspection,
+} from "./recordAccess";
+import { confirmAiNotes, rememberAiNote } from "./aiNoteReview";
+import { assertCanApprove, assertResponsible, compliancePeople, editOf, ReviewError } from "./complianceReview";
 import { generateInspectionPDF } from "./pdfService";
 import {
   buildInspectionPdfCacheKey,
@@ -564,7 +594,7 @@ import {
   requireAdminPermission,
   setAdminPermissions,
 } from "./billing/adminPermissions";
-import { sendBillingError } from "./billing/billingErrors";
+import { BillingError, sendBillingError } from "./billing/billingErrors";
 import {
   computeDocumentComplianceRate,
   DEFAULT_COMPLIANCE_DOC_TYPES,
@@ -572,6 +602,25 @@ import {
 } from "@shared/complianceDocTypes";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
 import { isHmoInspection } from "@shared/hmo";
+import {
+  AI_LABEL,
+  NO_CHECK_IN_PHOTOS,
+  NOT_DECIDED,
+  decisionOf,
+  lacksCheckInPhotos,
+  liabilityLabel,
+  liabilityTotals,
+} from "@shared/comparisonLiability";
+import { comparisonReports, inspectionEntries, type ComparisonReport, type InspectionEntry } from "@shared/schema";
+import {
+  SharingError,
+  getSharing,
+  reportForTenant,
+  shareReport,
+  stopSharing,
+  tenantCanSee,
+  tenantForReport,
+} from "./comparisonSharing";
 import {
   BILLING_FALLBACK_RATES_FROM_GBP,
   isSupportedBillingCurrency,
@@ -904,6 +953,10 @@ Style: Modern, clean, gradient colors using teal (#3B7A8C) and cyan (#00D5CC) ac
   }
 }
 
+/** An analysed point together with its photos, so a point with new photos is analysed again. */
+const analysedPoint = (entry: { id: string; photos?: string[] | null }) =>
+  `${entry.id}:${createHash("sha1").update((entry.photos ?? []).join("|")).digest("hex").slice(0, 12)}`;
+
 /**
  * Background process to analyze all inspection entries with photos using AI.
  * Updates progress on the inspection record as each entry is processed.
@@ -913,7 +966,8 @@ async function processInspectionAIAnalysis(
   entriesWithPhotos: any[],
   inspection: any,
   organization: any,
-  organizationId: string
+  organizationId: string,
+  donePoints: string[],
 ): Promise<void> {
   console.log(`[FullInspectAI] Starting background analysis for inspection ${inspectionId} with ${entriesWithPhotos.length} entries`);
 
@@ -947,15 +1001,19 @@ async function processInspectionAIAnalysis(
     includeMaintenanceIssues: aiIncludeMaintenanceIssues,
   });
 
-  let processedCount = 0;
+  const left = entriesWithPhotos.filter((entry) => !donePoints.includes(analysedPoint(entry)));
+  let processedCount = entriesWithPhotos.length - left.length;
+  let analysedCount = processedCount;
 
-  for (const entry of entriesWithPhotos) {
+  for (const entry of left) {
+    stopIfRestarting();
     try {
       console.log(`[FullInspectAI] Processing entry ${processedCount + 1}/${entriesWithPhotos.length}: ${entry.fieldKey}`);
 
       // Convert photos to base64 data URLs
       const photoUrls: string[] = [];
-      for (const photo of entry.photos) {
+      for (const storedPhoto of entry.photos) {
+        const photo = objectPathOf(storedPhoto) ?? storedPhoto;
         try {
           if (photo.startsWith("http")) {
             photoUrls.push(photo);
@@ -1095,26 +1153,37 @@ Be thorough but concise, specific, and objective about "${inspectionPointTitle}"
         includeMaintenanceIssues: aiIncludeMaintenanceIssues,
       });
 
-      // Update entry note - append if existing notes
-      const existingNote = entry.note || "";
-      const newNote = existingNote
-        ? `${existingNote}\n\n${analysis}`
-        : `${analysis}`;
-
-      await storage.updateInspectionEntry(entry.id, { note: newNote });
-
       // Credits are deducted only when the inspection is completed
-
+      analysedCount++;
       processedCount++;
 
-      // Update progress
-      await storage.updateInspection(inspectionId, {
-        aiAnalysisProgress: processedCount
-      } as any);
+      // Saved together, so an interrupted analysis never adds the same note twice. The note is added
+      // to what is there now, because people carry on typing while this runs.
+      await db.transaction(async (tx) => {
+        await tx
+          .update(inspectionEntries)
+          .set({
+            note: sql`case when coalesce(${inspectionEntries.note}, '') = '' then ${analysis} else ${inspectionEntries.note} || E'\\n\\n' || ${analysis} end`,
+            aiNoteStatus: "unreviewed",
+            updatedAt: new Date(),
+          })
+          .where(eq(inspectionEntries.id, entry.id));
+        await tx
+          .update(inspections)
+          .set({
+            aiAnalysisProgress: processedCount,
+            aiAnalysisDonePoints: sql`array_append(coalesce(${inspections.aiAnalysisDonePoints}, '{}'), ${analysedPoint(entry)})`,
+            updatedAt: new Date(),
+          })
+          .where(eq(inspections.id, inspectionId));
+      });
 
       console.log(`[FullInspectAI] Completed entry ${processedCount}/${entriesWithPhotos.length}: ${entry.fieldKey}`);
 
     } catch (entryError: any) {
+      if (entryError instanceof AiLimitError) {
+        throw new Error(`Stopped after ${analysedCount} of ${entriesWithPhotos.length} points. ${entryError.message}`);
+      }
       console.error(`[FullInspectAI] Error processing entry ${entry.fieldKey}:`, entryError.message);
       // Continue with next entry rather than failing completely
       processedCount++;
@@ -1122,6 +1191,10 @@ Be thorough but concise, specific, and objective about "${inspectionPointTitle}"
         aiAnalysisProgress: processedCount
       } as any);
     }
+  }
+
+  if (analysedCount === 0) {
+    throw new Error("None of the photos could be analysed, so no credit was used. Please try again.");
   }
 
   // Mark as completed
@@ -1150,6 +1223,194 @@ Be thorough but concise, specific, and objective about "${inspectionPointTitle}"
   }
 
   console.log(`[FullInspectAI] Completed analysis for inspection ${inspectionId}. Processed ${processedCount} entries.`);
+}
+
+/** The items of a comparison report, with photos and notes filled in from the inspections. Never starts AI work. */
+async function loadComparisonItems(report: { id: string; checkInInspectionId: string | null }) {
+  // Get report items
+  const items = await storage.getComparisonReportItems(report.id);
+
+  // Get check-in inspection ID from report to fetch entries for fallback matching
+  const checkInInspectionId = report.checkInInspectionId;
+  let checkInEntries: any[] = [];
+  if (checkInInspectionId) {
+    try {
+      checkInEntries = await storage.getInspectionEntries(checkInInspectionId);
+      console.log(`[ComparisonReport] Loaded ${checkInEntries.length} check-in entries for fallback matching`);
+    } catch (error) {
+      console.error(`[ComparisonReport] Error loading check-in entries:`, error);
+    }
+  }
+
+  // Extract photos from aiComparisonJson and also fetch from entries if needed
+  return Promise.all(items.map(async (item) => {
+    const aiComparison = item.aiComparisonJson || {};
+    let checkInPhotos = aiComparison.checkInPhotos || [];
+    let checkOutPhotos = aiComparison.checkOutPhotos || [];
+
+    // If check-in photos are missing, try to fetch from check-in entry
+    if (!checkInPhotos || checkInPhotos.length === 0) {
+      let checkInEntry = null;
+
+      // First, try using the stored checkInEntryId
+      if (item.checkInEntryId) {
+        try {
+          checkInEntry = await storage.getInspectionEntry(item.checkInEntryId);
+          console.log(`[ComparisonReport] Found check-in entry by ID: ${item.checkInEntryId}`);
+        } catch (error) {
+          console.error(`[ComparisonReport] Error fetching check-in entry ${item.checkInEntryId}:`, error);
+        }
+      }
+
+      // If no entry found by ID, try to find matching entry using field key mapping
+      if (!checkInEntry && checkInEntries.length > 0) {
+        // Get the check-out entry to find its fieldKey
+        try {
+          const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
+          if (checkOutEntry) {
+            // Use the new matching logic to find corresponding check-in entry
+            checkInEntry = checkInEntries.find(
+              (e: any) => sectionRefsMatch(e.sectionRef, checkOutEntry.sectionRef || item.sectionRef) &&
+                fieldKeysMatch(e.fieldKey, checkOutEntry.fieldKey || item.fieldKey)
+            );
+
+            if (checkInEntry) {
+              console.log(`[ComparisonReport] Found matching check-in entry using field key mapping: ${checkInEntry.id} for check-out field ${checkOutEntry.fieldKey}`);
+              // Update the comparison report item with the found checkInEntryId for future use
+              try {
+                await storage.updateComparisonReportItem(item.id, { checkInEntryId: checkInEntry.id });
+                console.log(`[ComparisonReport] Updated comparison report item ${item.id} with checkInEntryId ${checkInEntry.id}`);
+              } catch (updateError) {
+                console.error(`[ComparisonReport] Error updating checkInEntryId:`, updateError);
+              }
+            } else {
+              console.log(`[ComparisonReport] No matching check-in entry found for sectionRef: ${item.sectionRef}, fieldKey: ${item.fieldKey}`);
+            }
+          }
+        } catch (error) {
+          console.error(`[ComparisonReport] Error fetching check-out entry for matching:`, error);
+        }
+      }
+
+      // If we found a check-in entry, extract photos and notes from it
+      if (checkInEntry) {
+        // Get photos from photos column or valueJson
+        if (checkInEntry.photos && Array.isArray(checkInEntry.photos) && checkInEntry.photos.length > 0) {
+          checkInPhotos = checkInEntry.photos;
+        } else if (checkInEntry.valueJson && typeof checkInEntry.valueJson === 'object') {
+          const valueJson = checkInEntry.valueJson as any;
+          if (Array.isArray(valueJson.photos)) {
+            checkInPhotos = valueJson.photos;
+          } else if (typeof valueJson.photo === 'string' && valueJson.photo) {
+            checkInPhotos = [valueJson.photo];
+          }
+        }
+
+        // Update aiComparisonJson with notes if missing
+        if (checkInEntry.note && !aiComparison.checkInNote) {
+          aiComparison.checkInNote = checkInEntry.note;
+          console.log(`[ComparisonReport] Fetched check-in note for item ${item.id}: ${checkInEntry.note.substring(0, 50)}...`);
+        } else if (checkInEntry.note) {
+          console.log(`[ComparisonReport] Check-in note already exists for item ${item.id}`);
+        } else {
+          console.log(`[ComparisonReport] No check-in note found in entry ${checkInEntry.id} for item ${item.id}`);
+        }
+
+        console.log(`[ComparisonReport] Fetched ${checkInPhotos.length} check-in photos for item ${item.id}`);
+      } else {
+        console.log(`[ComparisonReport] No check-in entry found for item ${item.id} (sectionRef: ${item.sectionRef}, fieldKey: ${item.fieldKey})`);
+      }
+    }
+
+    // Also fetch check-out entry notes if missing
+    if (!aiComparison.checkOutNote) {
+      try {
+        const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
+        if (checkOutEntry?.note) {
+          aiComparison.checkOutNote = checkOutEntry.note;
+          console.log(`[ComparisonReport] Fetched check-out note for item ${item.id}: ${checkOutEntry.note.substring(0, 50)}...`);
+        } else {
+          console.log(`[ComparisonReport] No check-out note found for item ${item.id}`);
+        }
+      } catch (error) {
+        console.error(`[ComparisonReport] Error fetching check-out entry notes:`, error);
+      }
+    }
+
+    // If check-out photos are missing from aiComparisonJson, fetch from check-out entry
+    if ((!checkOutPhotos || checkOutPhotos.length === 0) && item.checkOutEntryId) {
+      try {
+        const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
+        if (checkOutEntry) {
+          // Get photos from photos column or valueJson
+          if (checkOutEntry.photos && Array.isArray(checkOutEntry.photos) && checkOutEntry.photos.length > 0) {
+            checkOutPhotos = checkOutEntry.photos;
+          } else if (checkOutEntry.valueJson && typeof checkOutEntry.valueJson === 'object') {
+            const valueJson = checkOutEntry.valueJson as any;
+            if (Array.isArray(valueJson.photos)) {
+              checkOutPhotos = valueJson.photos;
+            } else if (typeof valueJson.photo === 'string' && valueJson.photo) {
+              checkOutPhotos = [valueJson.photo];
+            }
+          }
+        }
+      } catch (error) {
+        console.error(`[ComparisonReport] Error fetching check-out entry ${item.checkOutEntryId}:`, error);
+      }
+    }
+
+    // Ensure aiComparisonJson is a proper object
+    const finalAiComparison = {
+      ...aiComparison,
+      checkInPhotos: aiComparison.checkInPhotos || [],
+      checkOutPhotos: aiComparison.checkOutPhotos || [],
+    };
+
+    return {
+      ...item,
+      checkInPhotos: checkInPhotos,
+      checkOutPhotos: checkOutPhotos,
+      aiComparisonJson: finalAiComparison, // Include updated notes in aiComparisonJson
+    };
+  }));
+}
+
+/** Saves a finished comparison report and charges for it, but only when the AI managed every item. */
+async function finishComparisonReport(
+  report: { id: string; organizationId: string },
+  failedItems: number,
+  totalItems: number,
+  result: { totalEstimatedCost: string; aiAnalysisJson: { summary: string; items: any[] }; status?: any },
+) {
+  if (failedItems > 0) {
+    await storage.updateComparisonReport(report.id, {
+      totalEstimatedCost: result.totalEstimatedCost,
+      aiAnalysisJson: {
+        ...result.aiAnalysisJson,
+        failed: true,
+        summary: `${failedItems} of ${totalItems} items could not be compared, so no credits were used. Press Try again to compare them.`,
+      },
+    });
+    return;
+  }
+  await storage.updateComparisonReport(report.id, result);
+  await chargeComparisonReport(report.organizationId, report.id);
+}
+
+async function abandonComparisonReport(reportId: string, error: unknown) {
+  const reason = error instanceof AiLimitError ? `${error.message} ` : "";
+  await storage
+    .updateComparisonReport(reportId, {
+      aiAnalysisJson: {
+        items: [],
+        failed: true,
+        summary:
+          error instanceof InterruptedError
+            ? INTERRUPTED_COMPARISON
+            : `${reason}This report could not be finished, so no credits were used. Press Try again to carry on from where it stopped.`,
+      },
+    })
+    .catch((updateError) => console.error("[ComparisonReport] Could not mark the report as failed:", updateError));
 }
 
 // Helper function to get the base URL from request, respecting proxy headers
@@ -1252,6 +1513,36 @@ async function isModuleAvailableForInstance(moduleKey: string, organizationId: s
  * Optionally mark a completed check-in/check-out for tenant review and notify the active tenant.
  * Does not fail completion if no tenant is assigned.
  */
+/** Tells tenants, in the app and by SMS, that a report was shared with them. Never fails the request. */
+async function tellTenantsAboutReport(
+  report: ComparisonReport,
+  tenants: Array<{ id: string; firstName?: string | null; lastName?: string | null; phone?: string | null }>,
+): Promise<void> {
+  const property = await storage.getProperty(report.propertyId);
+  for (const tenant of tenants) {
+    try {
+      const { sendNotificationToUser } = await import("./websocket");
+      const notification = await storage.createNotification({
+        userId: tenant.id,
+        organizationId: report.organizationId,
+        type: "comparison_report_created",
+        title: "Comparison Report Ready",
+        message: "Your property manager has shared a check-in and check-out comparison with you. Open it to review and sign.",
+        data: { reportId: report.id, propertyId: report.propertyId, propertyName: property?.name },
+      });
+      sendNotificationToUser(tenant.id, { ...notification, createdAt: notification.createdAt || new Date() } as any);
+    } catch (error) {
+      console.error("[Notification] Error telling a tenant about a comparison report:", error);
+    }
+    await sendComparisonReportSmsSafe({
+      organizationId: report.organizationId,
+      tenant,
+      reportId: report.id,
+      propertyName: property?.name,
+    });
+  }
+}
+
 async function sendComparisonReportSmsSafe(opts: {
   organizationId: string;
   tenant: { id: string; firstName?: string | null; lastName?: string | null; phone?: string | null };
@@ -1275,7 +1566,7 @@ async function sendComparisonReportSmsSafe(opts: {
       tenantUserId: opts.tenant.id,
       phone: opts.tenant.phone,
       eventType: SMS_EVENT_TYPES.COMPARISON_REPORT,
-      eventKey: `comparison_report:${opts.reportId}`,
+      eventKey: `comparison_report:${opts.reportId}:${opts.tenant.id}`,
       templateBody: resolveSmsTemplateBody(templates, SMS_EVENT_TYPES.COMPARISON_REPORT),
       vars: {
         tenant_name: tenantName,
@@ -1521,6 +1812,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
   // Auth middleware
   const authStartTime = Date.now();
   await setupAuth(app);
+  app.use("/api", aiRequestContext);
   console.log(`✅ Auth setup completed (took ${Date.now() - authStartTime}ms)`);
 
   // ==================== ERROR HANDLING MIDDLEWARE ====================
@@ -1558,17 +1850,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
   });
 
   // Configure multer for file uploads (memory storage for local file system)
-  const upload = multer({
+  const upload = keepAiContext(multer({
     storage: multer.memoryStorage(),
     limits: {
       fileSize: 100 * 1024 * 1024, // 100MB limit
     },
-  });
-
-  // ==================== DEV ROUTES (Development Only) ====================
-  if (process.env.NODE_ENV === "development") {
-    app.use("/api/dev", devRouter);
-  }
+  }));
 
   // ==================== AUTH ROUTES ====================
 
@@ -1708,7 +1995,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
       }
 
       const rateKey = `change-password:${userId}`;
-      if (!consumeAuthRateLimit(rateKey, 10, 15 * 60 * 1000)) {
+      if (!(await consumeAuthRateLimit(rateKey, 10, 15 * 60 * 1000))) {
         return res.status(429).json({ message: "Too many password change attempts. Please try again later." });
       }
 
@@ -1853,7 +2140,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.log(`✓ Created sample Property A for organization ${organization.id}`);
 
         // Create sample tenant user "Joe Bloggs" with unique timestamp suffix
-        const tenantPassword = await hashPassword("password123");
+        const tenantPassword = await unknownPasswordHash();
         const joeBloggs = await storage.createUser({
           email: `joe.bloggs+${uniqueSuffix}@inspect360.demo`,
           username: `joe_bloggs_${uniqueSuffix}`,
@@ -1963,7 +2250,13 @@ export async function registerRoutes(app: Express): Promise<Server> {
         rolled: creditBalance.rolled,
         expiresOn: creditBalance.expiresOn,
       };
-      
+
+      // Tenants of an unpaid company keep the repairs part of their portal.
+      if (user.role === "tenant" && organization.maintenanceEnabled === false) {
+        const { getCompanyModulePlanContext, unpaidAccountKeepsRepairs } = await import("./billing/companyModulePlanLocks");
+        if (unpaidAccountKeepsRepairs(await getCompanyModulePlanContext(organizationId))) orgResponse.maintenanceEnabled = true;
+      }
+
       res.json(orgResponse);
     } catch (error) {
       console.error("Error fetching organization:", error);
@@ -2007,7 +2300,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         }
 
         const { consumeAuthRateLimit } = await import("./auth");
-        if (!consumeAuthRateLimit(`brand-extract:${organizationId}`, 3, 15 * 60 * 1000)) {
+        if (!(await consumeAuthRateLimit(`brand-extract:${organizationId}`, 3, 15 * 60 * 1000))) {
           return res.status(429).json({
             message: "Too many extraction requests. Try again in a few minutes.",
           });
@@ -4699,6 +4992,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Access denied" });
       }
 
+      const trademarks = await storage.getOrganizationTrademarks(organizationId);
+      if (!trademarks.some((t) => t.id === trademarkId)) {
+        return res.status(404).json({ message: "Trademark not found" });
+      }
+
       const { imageUrl, altText, displayOrder } = req.body;
 
       const trademark = await storage.updateOrganizationTrademark(trademarkId, {
@@ -4728,6 +5026,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const user = await storage.getUser(userId);
       if (!user?.organizationId || user.organizationId !== organizationId) {
         return res.status(403).json({ message: "Access denied" });
+      }
+
+      const trademarks = await storage.getOrganizationTrademarks(organizationId);
+      if (!trademarks.some((t) => t.id === trademarkId)) {
+        return res.status(404).json({ message: "Trademark not found" });
       }
 
       await storage.deleteOrganizationTrademark(trademarkId);
@@ -5522,6 +5825,10 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ error: "Access denied" });
       }
 
+      const { stockUses } = await import("./stock/catalogue");
+      if (await stockUses("contact", req.params.id)) {
+        return res.status(409).json({ error: "This contact is used in External Inventory, so it can't be deleted.", message: "This contact is used in External Inventory, so it can't be deleted.", code: "STOCK_HISTORY" });
+      }
       await storage.deleteContact(req.params.id);
       res.status(204).send();
     } catch (error) {
@@ -5543,7 +5850,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       try {
         const { assertCanAddProperty } = await import("./billing/planLimits");
-        const limit = await assertCanAddProperty(user.organizationId);
+        const limit = await assertCanAddProperty(user.organizationId, req.body?.blockId);
         if (!limit.ok) {
           return res.status(403).json({
             message: limit.message,
@@ -5554,7 +5861,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           });
         }
       } catch (limitErr) {
-        console.warn("[properties] limit check skipped:", limitErr);
+        console.error("[properties] limit check failed:", limitErr);
+        return res.status(503).json({ message: "We could not check your unit limit. Please try again in a minute." });
       }
 
       // Validate request body
@@ -5643,6 +5951,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
             .from(tenantAssignments)
             .where(and(eq(tenantAssignments.tenantId, userId), eq(tenantAssignments.isActive, true)));
           onlyPropertyIds = assignments.map((assignment) => assignment.propertyId);
+        } else if (user.role === "contractor") {
+          onlyPropertyIds = [...(await contractorScope(user)).propertyIds];
         }
         const result = await storage.listPropertiesPage(user.organizationId, {
           page,
@@ -5723,7 +6033,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         console.warn("Property room category repair skipped:", repairErr);
       }
 
-      res.json(property);
+      const { isBlockArchived } = await import("./billing/managedUnitService");
+      res.json({ ...property, blockArchived: await isBlockArchived(property.blockId) });
     } catch (error) {
       console.error("Error fetching property:", error);
       res.status(500).json({ message: "Failed to fetch property" });
@@ -5806,6 +6117,19 @@ export async function registerRoutes(app: Express): Promise<Server> {
         updateData.floorPlanFileName = updates.floorPlanFileName;
       }
 
+      const { assertHomeNotArchived, assertUnitChange, isBlockArchived } = await import("./billing/managedUnitService");
+      const movingOut =
+        updateData.blockId !== undefined &&
+        updateData.blockId !== existing.blockId &&
+        !(await isBlockArchived(updateData.blockId));
+      if (!movingOut) await assertHomeNotArchived(existing);
+      if (movingOut || updateData.bedrooms !== undefined) {
+        const change: Parameters<typeof assertUnitChange>[1] = { property: { id: existing.id } };
+        if (updateData.blockId !== undefined) change.property.blockId = updateData.blockId;
+        if (updateData.bedrooms !== undefined) change.property.bedrooms = updateData.bedrooms;
+        await assertUnitChange(user.organizationId, change);
+      }
+
       const property = await storage.updateProperty(req.params.id, updateData);
       console.log("[Properties] PATCH saved property:", {
         id: property.id,
@@ -5814,6 +6138,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(property);
     } catch (error: any) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "Failed to update property");
       console.error("Error updating property:", error);
       res.status(500).json({ error: "Failed to update property" });
     }
@@ -6349,6 +6674,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
           documentType: doc.documentType,
           documentUrl: doc.documentUrl,
           validFrom: doc.validFrom ?? doc.createdAt ?? null,
+          uploadedBy: doc.uploadedBy,
+          evidenceReviewStatus: doc.evidenceReviewStatus,
+          reviewedBy: doc.reviewedBy,
+          reviewNotes: doc.reviewNotes,
+          responsibleUserId: doc.responsibleUserId,
           expiryDate: doc.expiryDate,
           status,
           uploadedAt: doc.createdAt,
@@ -7335,6 +7665,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!property || property.organizationId !== currentUser.organizationId) {
           return res.status(404).json({ message: "Property not found or access denied" });
         }
+        const { assertHomeNotArchived } = await import("./billing/managedUnitService");
+        await assertHomeNotArchived(property);
 
         const latestCheckIn =
           type === "check_out"
@@ -7529,6 +7861,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json(inspection);
     } catch (error) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "Failed to create inspection");
       console.error("Error creating inspection:", error);
       console.error("Request body:", req.body);
       console.error("Error details:", error instanceof Error ? error.message : String(error));
@@ -7565,6 +7898,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
         if (!property || property.organizationId !== currentUser.organizationId) {
           return res.status(404).json({ message: "Property not found or access denied" });
         }
+        const { assertHomeNotArchived } = await import("./billing/managedUnitService");
+        await assertHomeNotArchived(property);
       } else if (entityType === 'block') {
         const block = await storage.getBlock(entityId);
         if (!block || block.organizationId !== currentUser.organizationId) {
@@ -7648,6 +7983,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         inspections: createdInspections
       });
     } catch (error) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "Failed to schedule inspections");
       console.error("Error bulk scheduling inspections:", error);
       res.status(500).json({
         message: "Failed to schedule inspections",
@@ -7686,6 +8022,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
       // Verify access
       if (sourceInspection.organizationId !== user.organizationId) {
         return res.status(403).json({ message: "Access denied" });
+      }
+
+      const copiedHome = sourceInspection.propertyId ? await storage.getProperty(sourceInspection.propertyId) : null;
+      if (copiedHome) {
+        const { assertHomeNotArchived } = await import("./billing/managedUnitService");
+        await assertHomeNotArchived(copiedHome);
       }
 
       // Get appropriate template for the new type
@@ -7820,6 +8162,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         message: `Inspection copied successfully as ${type === 'check_in' ? 'Check-In' : 'Check-Out'}`
       });
     } catch (error) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "Failed to copy inspection");
       console.error("Error copying inspection:", error);
       res.status(500).json({
         message: "Failed to copy inspection",
@@ -7844,6 +8187,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
         const { page, pageSize, text } = readListPage(req.query);
         const orgWide = (user.role === "owner" || user.role === "compliance") && user.organizationId;
         const status = text(req.query.status, 40);
+        const group = (["scheduled", "in_progress", "awaiting", "done"] as const).find((g) => g === req.query.group);
         const result = await storage.listInspectionsPage({
           organizationId: orgWide ? user.organizationId! : undefined,
           inspectorId: orgWide ? undefined : userId,
@@ -7856,6 +8200,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
           overdue: req.query.overdue === "true",
           dueSoon: req.query.dueSoon === "true",
           unassigned: req.query.unassigned === "true",
+          group,
+          sort: req.query.sort === "next" ? "next" : undefined,
         });
         return res.json(result);
       }
@@ -9565,10 +9911,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
       const { status } = req.body;
 
       // Get inspection details before updating
-      const inspection = await storage.getInspection(id);
-      if (!inspection) {
-        return res.status(404).json({ message: "Inspection not found" });
+      const access = await inspectionAccess(await storage.getUser(req.user.id), id, "manage");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
       }
+      const { inspection } = access;
 
       // Completed inspections cannot be moved back to an earlier status
       if (inspection.status === "completed" && status && status !== "completed") {
@@ -10018,6 +10365,11 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(400).json({ message: "Inspection ID, category, and item name are required" });
       }
 
+      const access = await inspectionWriteAccess(await storage.getUser(userId), inspectionId);
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
+      }
+
       const item = await storage.createInspectionItem({
         inspectionId,
         category,
@@ -10098,6 +10450,8 @@ export async function registerRoutes(app: Express): Promise<Server> {
       if (ownerOrgId !== user.organizationId) {
         return res.status(403).json({ message: "Access denied: Inspection item does not belong to your organization" });
       }
+
+      await assertInspectionAiCredits(user.organizationId, inspection);
 
       // Convert photo to base64 data URL
       console.log("[Inspection Item Analysis] Converting photo to base64:", item.photoUrl);
@@ -10189,6 +10543,7 @@ export async function registerRoutes(app: Express): Promise<Server> {
 
       res.json({ analysis });
     } catch (error: any) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "AI analysis failed");
       // Safely log error without circular reference issues
       const errorMessage = error?.message || String(error);
       console.error("Error analyzing photo:", {
@@ -10252,9 +10607,12 @@ export async function registerRoutes(app: Express): Promise<Server> {
         return res.status(403).json({ message: "Access denied: Inspection does not belong to your organization" });
       }
 
+      await startPointAnalysis(user.organizationId, inspection, fieldKey);
+
       // Construct image data URLs - download images and convert to base64
       const objectStorageService = new ObjectStorageService();
-      const photoUrls = await Promise.all(photos.map(async (photo) => {
+      const photoUrls = await Promise.all(photos.map(async (storedPhoto) => {
+        const photo = objectPathOf(storedPhoto) ?? storedPhoto;
         // If already a full HTTP URL, use it directly
         if (photo.startsWith("http")) {
           return photo;
@@ -10424,8 +10782,8 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
       console.log("[InspectAI] Sending to OpenAI - Photo URLs:", photoUrls.length, "photos");
       console.log("[InspectAI] Content structure:", JSON.stringify(content.map(c => ({ type: c.type, hasUrl: !!c.image_url })), null, 2));
 
-      // Retry logic for OpenAI API calls with exponential backoff
-      const maxRetries = 3;
+      // The shared AI client already gives a passing fault one more try, so this loop adds none.
+      const maxRetries = 1;
       const baseDelay = 1000; // 1 second base delay
       let lastError: any = null;
       let response: any = null;
@@ -10434,36 +10792,31 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
         try {
           // Call OpenAI Vision API using Responses API
           // Set max_output_tokens to 10000 to allow for very detailed analysis
-          response = await Promise.race([
-            getOpenAI().responses.create({
-              model: getInspectionModel(),
-              input: [
-                {
-                  role: "user",
-                  content: normalizeApiContent(content)
-                }
-              ],
-              max_output_tokens: 10000, // Increased to 10000 to allow very detailed responses
-            }),
-            // Add timeout of 60 seconds
-            new Promise((_, reject) => 
-              setTimeout(() => reject(new Error("Request timeout: OpenAI API did not respond within 60 seconds")), 60000)
-            )
-          ]) as any;
+          // The time limit cancels the request itself, so a slow one stops costing before any retry.
+          response = await getOpenAI().responses.create({
+            model: getInspectionModel(),
+            input: [
+              {
+                role: "user",
+                content: normalizeApiContent(content)
+              }
+            ],
+            max_output_tokens: 10000, // Increased to 10000 to allow very detailed responses
+          }, { timeout: 60_000 }) as any;
           
           // Success - break out of retry loop
           break;
         } catch (error: any) {
           lastError = error;
           const errorMessage = error?.message || String(error);
-          const isConnectionError = 
+          // A request that ran out of time is not tried again: the person is told at once.
+          const isConnectionError = !(error instanceof BillingError) && (
             errorMessage.includes("Connection error") ||
             errorMessage.includes("ECONNREFUSED") ||
             errorMessage.includes("ETIMEDOUT") ||
             errorMessage.includes("ENOTFOUND") ||
-            errorMessage.includes("timeout") ||
             error?.code === "ECONNREFUSED" ||
-            error?.code === "ETIMEDOUT";
+            error?.code === "ETIMEDOUT");
 
           // Only retry on connection errors
           if (isConnectionError && attempt < maxRetries) {
@@ -10589,9 +10942,11 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
       });
 
       // Credits are deducted only when the inspection is completed
+      await rememberAiNote(inspectionId, analysis);
 
       res.json({ analysis });
     } catch (error: any) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "AI analysis failed");
       // Safely log error without circular reference issues
       const errorMessage = error?.message || String(error);
       const errorStack = error?.stack;
@@ -10667,16 +11022,6 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
         return res.status(403).json({ message: "Access denied" });
       }
 
-      // Check if already processing
-      if (inspection.aiAnalysisStatus === "processing") {
-        return res.status(409).json({
-          message: "AI analysis is already in progress for this inspection",
-          status: "processing",
-          progress: inspection.aiAnalysisProgress || 0,
-          totalFields: inspection.aiAnalysisTotalFields || 0
-        });
-      }
-
       // Get all inspection entries with photos
       const entries = await storage.getInspectionEntries(inspectionId);
       const entriesWithPhotos = entries.filter((e: any) => e.photos && e.photos.length > 0);
@@ -10685,33 +11030,26 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
         return res.status(400).json({ message: "No photos found in inspection entries to analyze" });
       }
 
-      // Update inspection status to processing
-      // Credits are deducted only when the inspection is completed
-      await storage.updateInspection(inspectionId, {
-        aiAnalysisStatus: "processing",
-        aiAnalysisProgress: 0,
-        aiAnalysisTotalFields: entriesWithPhotos.length,
-        aiAnalysisError: null
-      } as any);
+      // Credits are checked here and deducted only when the inspection is completed
+      const donePoints = await startInspectionAnalysis(
+        user.organizationId,
+        inspection,
+        entriesWithPhotos.length,
+        req.body?.retryFailed === true,
+      );
 
       // Get organization for background processing
       const organization = await storage.getOrganization(user.organizationId);
 
       // Start background processing (fire and forget)
-      processInspectionAIAnalysis(
-        inspectionId,
-        entriesWithPhotos,
-        inspection,
-        organization,
-        user.organizationId
-      ).catch((error) => {
-        console.error("[FullInspectAI] Background processing failed:", error);
-        // Update status to failed
-        storage.updateInspection(inspectionId, {
-          aiAnalysisStatus: "failed",
-          aiAnalysisError: error.message || "Unknown error occurred"
-        } as any).catch(console.error);
-      });
+      const { organizationId } = user;
+      trackWork("inspection_analysis", inspectionId, () =>
+        processInspectionAIAnalysis(inspectionId, entriesWithPhotos, inspection, organization, organizationId, donePoints).catch((error) => {
+          console.error("[FullInspectAI] Background processing failed:", error);
+          const message = error instanceof InterruptedError ? INTERRUPTED_ANALYSIS : error.message || "Unknown error occurred";
+          return failInspectionAnalysis(inspectionId, message);
+        }),
+      ).catch((error) => console.error("[FullInspectAI] Could not record the result:", error));
 
       // Return immediately with job started message
       res.json({
@@ -10721,8 +11059,7 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
       });
 
     } catch (error: any) {
-      console.error("[FullInspectAI] Error starting analysis:", error);
-      res.status(500).json({ message: error.message || "Failed to start AI analysis" });
+      sendBillingError(res, error, "Failed to start AI analysis");
     }
   });
 
@@ -10736,20 +11073,53 @@ Remember: Only analyse "${inspectionPointTitle}" in the "${category}" - nothing 
         return res.status(400).json({ message: "User must belong to an organization" });
       }
 
-      const inspection = await storage.getInspection(inspectionId);
-      if (!inspection) {
-        return res.status(404).json({ message: "Inspection not found" });
+      const access = await inspectionAccess(user, inspectionId, "view");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
       }
+      const { inspection } = access;
+
+      // Points with photos that the last run could not analyse.
+      const done = inspection.aiAnalysisDonePoints ?? [];
+      const failed =
+        inspection.aiAnalysisStatus === "completed"
+          ? (await storage.getInspectionEntries(inspectionId))
+              .filter((entry) => entry.photos?.length && !done.includes(analysedPoint(entry)))
+              .map((entry) => ({
+                entryId: entry.id,
+                sectionRef: entry.sectionRef,
+                fieldKey: entry.fieldKey,
+                label:
+                  resolveFieldLabelFromTemplateStructure(inspection.templateSnapshotJson as any, entry.fieldKey) ||
+                  entry.fieldKey,
+              }))
+          : [];
 
       res.json({
         status: inspection.aiAnalysisStatus || "idle",
         progress: inspection.aiAnalysisProgress || 0,
         totalFields: inspection.aiAnalysisTotalFields || 0,
-        error: inspection.aiAnalysisError || null
+        error: inspection.aiAnalysisError || null,
+        failed,
       });
     } catch (error: any) {
       console.error("[FullInspectAI] Error getting status:", error);
       res.status(500).json({ message: "Failed to get analysis status" });
+    }
+  });
+
+  // The inspector has read the AI-written notes: all of them, or the ones named.
+  app.post("/api/inspections/:id/ai-notes/confirm", isAuthenticated, async (req: any, res) => {
+    try {
+      const access = await inspectionAccess(await storage.getUser(req.user.id), req.params.id, "perform");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
+      }
+      const entryIds = Array.isArray(req.body?.entryIds) ? req.body.entryIds.map(String) : undefined;
+      res.json({ confirmed: await confirmAiNotes(req.params.id, entryIds) });
+    } catch (error: any) {
+      console.error("[FullInspectAI] Error confirming AI notes:", error);
+      res.status(500).json({ message: "Failed to confirm the AI notes" });
     }
   });
 
@@ -10883,6 +11253,8 @@ Respond with ONLY valid JSON:
         return res.status(400).json({ message: "User must belong to an organization" });
       }
 
+      await assertSomeInspectionCredits(user.organizationId);
+
       // Convert photo to base64 if it's from object storage
       let imageUrl: string;
       if (photoUrl.startsWith("http") || photoUrl.startsWith("data:")) {
@@ -10922,11 +11294,13 @@ Based on the visible condition and cleanliness of the item/area in this photo, p
 
 You MUST respond with ONLY a valid JSON object in this exact format, with no additional text:
 {
-  "condition": "Excellent" | "Good" | "Fair" | "Poor",
-  "cleanliness": "Excellent" | "Good" | "Fair" | "Poor" | "Very Poor",
+  "condition": "Excellent" | "Good" | "Fair" | "Poor" | null,
+  "cleanliness": "Excellent" | "Good" | "Fair" | "Poor" | "Very Poor" | null,
   "confidence": "high" | "medium" | "low",
   "notes": "Brief explanation of your assessment in British English"
 }
+
+Use null for a rating when the photo does not show enough to judge it. Never guess.
 
 Condition guidelines:
 - Excellent: Like new, no visible wear, damage, or defects
@@ -10954,7 +11328,7 @@ Cleanliness guidelines:
       let responseText = response.output_text || (response.output?.[0] as any)?.content?.[0]?.text || "";
 
       // Parse the JSON response
-      let suggestion: { condition?: string; cleanliness?: string; confidence?: string; notes?: string } = {};
+      let suggestion: { condition?: string | null; cleanliness?: string | null; confidence?: string; notes?: string } = {};
       try {
         // Extract JSON from response (handle markdown code blocks)
         const jsonMatch = responseText.match(/\{[\s\S]*\}/);
@@ -10963,12 +11337,6 @@ Cleanliness guidelines:
         }
       } catch (parseError) {
         console.error("[AI Suggest Condition] Failed to parse AI response:", responseText);
-        suggestion = {
-          condition: "Good",
-          cleanliness: "Clean",
-          confidence: "low",
-          notes: "AI analysis inconclusive, please review manually"
-        };
       }
 
       // Validate the response values
@@ -10976,10 +11344,10 @@ Cleanliness guidelines:
       const validCleanliness = ["Excellent", "Good", "Fair", "Poor", "Very Poor"];
 
       if (!validConditions.includes(suggestion.condition || "")) {
-        suggestion.condition = "Good";
+        suggestion.condition = null;
       }
       if (!validCleanliness.includes(suggestion.cleanliness || "")) {
-        suggestion.cleanliness = "Good";
+        suggestion.cleanliness = null;
       }
 
       // Credits are deducted only when the inspection is completed
@@ -10993,6 +11361,7 @@ Cleanliness guidelines:
 
       res.json(suggestion);
     } catch (error: any) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "AI analysis failed");
       console.error("[AI Suggest Condition] Error:", error.message);
       res.status(500).json({ message: "Failed to analyze photo" });
     }
@@ -11103,8 +11472,10 @@ Cleanliness guidelines:
       }
 
       // Check if a comparison report already exists for this property
-      const existingReports = await storage.getComparisonReportsByProperty(propertyId);
-      if (existingReports && existingReports.length > 0) {
+      const existingReports = (await storage.getComparisonReportsByProperty(propertyId)).filter(
+        (existing: any) => !existing.aiAnalysisJson?.failed,
+      );
+      if (existingReports.length > 0) {
         // Return the most recent report
         const latestReport = existingReports.sort((a: any, b: any) =>
           new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
@@ -11138,13 +11509,9 @@ Cleanliness guidelines:
 
       // Get tenant assigned to property (optional - may be null for vacant units)
       const tenantAssignments = await storage.getTenantAssignmentsByProperty(propertyId, user.organizationId);
-      const activeTenant = tenantAssignments.find(ta => ta.assignment?.isActive);
 
       // Check credits (2 credits for comparison report generation)
-      const creditBalance = await storage.getCreditBalance(user.organizationId);
-      if (creditBalance.total < 2) {
-        return res.status(402).json({ message: "Insufficient credits (2 required for comparison report)" });
-      }
+      await assertComparisonCredits(user.organizationId);
 
       // Get inspection entries marked for review from check-out inspection
       const checkOutEntries = await storage.getInspectionEntries(lastCheckOut.id);
@@ -11157,11 +11524,10 @@ Cleanliness guidelines:
       // Get all check-in entries for matching
       const checkInEntries = await storage.getInspectionEntries(lastCheckIn.id);
 
-      const tenantId = activeTenant?.id || null;
+      const tenantId = await tenantForReport(tenantAssignments, lastCheckOut.id);
       console.log(`[Auto-Create Comparison] Creating report for property ${propertyId}`, {
         checkInId: lastCheckIn.id,
         checkOutId: lastCheckOut.id,
-        hasTenant: !!activeTenant,
         tenantId: tenantId
       });
 
@@ -11174,64 +11540,19 @@ Cleanliness guidelines:
         tenantId: tenantId,
         status: "draft",
         totalEstimatedCost: "0",
-        aiAnalysisJson: { summary: "Processing...", items: [] },
+        aiAnalysisJson: { summary: COMPARISON_IN_PROGRESS, items: [] },
         generatedBy: user.id,
       });
 
-      // Create notification for tenant if property has an active tenant
-      if (activeTenant?.id) {
-        try {
-          const { sendNotificationToUser } = await import("./websocket");
-          const notification = await storage.createNotification({
-            userId: activeTenant.id,
-            organizationId: user.organizationId,
-            type: "comparison_report_created",
-            title: "New Comparison Report Available",
-            message: `A new comparison report has been created for your property. Click to view details.`,
-            data: {
-              reportId: report.id,
-              propertyId: propertyId,
-              propertyName: property.name,
-            },
-          });
-
-          // Send real-time notification via WebSocket
-          sendNotificationToUser(activeTenant.id, {
-            id: notification.id,
-            userId: notification.userId,
-            organizationId: notification.organizationId,
-            type: notification.type,
-            title: notification.title,
-            message: notification.message,
-            data: notification.data,
-            isRead: notification.isRead,
-            createdAt: notification.createdAt || new Date(),
-          });
-
-          await sendComparisonReportSmsSafe({
-            organizationId: user.organizationId!,
-            tenant: activeTenant,
-            reportId: report.id,
-            propertyName: property.name,
-          });
-        } catch (notifError) {
-          console.error("[Notification] Error creating notification for tenant:", notifError);
-          // Don't fail the request if notification fails
-        }
-      } else {
-        console.log(`[Notification] No active tenant found for property ${propertyId}. Tenant assignments:`, tenantAssignments.map(ta => ({ id: ta.id, isActive: ta.assignment?.isActive })));
-      }
-
-      // Store organizationId for use in async function (guaranteed to exist due to check above)
-      const organizationId: string = user.organizationId!;
-
       // Process marked entries asynchronously (same logic as the regular endpoint)
-      (async () => {
+      trackWork("comparison_report", report.id, async () => {
         try {
           let totalCost = 0;
+          let failedItems = 0;
           const itemAnalyses: any[] = [];
 
           for (const checkOutEntry of markedEntries) {
+            stopIfRestarting();
             // Use normalized matching to handle variations in sectionRef naming
             // and map field keys between check-in and check-out templates
             const checkInEntry = checkInEntries.find(
@@ -11360,7 +11681,7 @@ LIABILITY: [tenant/landlord/shared]`;
                   damage: damageMatch ? damageMatch[1].trim() : null,
                   severity: severityMatch ? severityMatch[1].toLowerCase() : "medium",
                   action: actionMatch ? actionMatch[1].toLowerCase() : "review",
-                  suggestedLiability: liabilityMatch ? liabilityMatch[1].toLowerCase() : "tenant",
+                  suggestedLiability: liabilityMatch ? liabilityMatch[1].toLowerCase() : null,
                   checkInPhotos,
                   checkOutPhotos,
                   estimatedCost,
@@ -11378,6 +11699,8 @@ LIABILITY: [tenant/landlord/shared]`;
                 }
 
               } catch (visionError) {
+                if (visionError instanceof AiLimitError) throw visionError;
+                failedItems++;
                 console.error("Vision API error:", visionError);
                 aiComparison = { summary: "Error analyzing images", error: true };
               }
@@ -11413,7 +11736,7 @@ LIABILITY: [tenant/landlord/shared]`;
             });
           }
 
-          await storage.updateComparisonReport(report.id, {
+          await finishComparisonReport(report, failedItems, markedEntries.length, {
             totalEstimatedCost: totalCost.toString(),
             aiAnalysisJson: {
               summary: `Comparison complete. ${markedEntries.length} items analyzed. Total estimated cost: £${totalCost}`,
@@ -11421,150 +11744,47 @@ LIABILITY: [tenant/landlord/shared]`;
             }
           });
 
-          // Consume credits using credit batch system
-          const { subscriptionService } = await import("./subscriptionService");
-          // report.id is guaranteed to exist since report was just created above
-          const reportId: string = report.id || `comparison_${Date.now()}`;
-          await subscriptionService.consumeCredits(
-            organizationId, // Use the stored organizationId from outer scope
-            2,
-            "comparison",
-            reportId,
-            `Comparison report generation for property`
-          );
-
         } catch (asyncError) {
           console.error("Error in async comparison processing:", asyncError);
+          await abandonComparisonReport(report.id, asyncError);
         }
-      })();
+      }).catch((error) => console.error("[ComparisonReport] Could not record the result:", error));
 
       res.json({ report, created: true });
     } catch (error) {
-      console.error("Error auto-creating comparison report:", error);
-      res.status(500).json({ message: "Failed to auto-create comparison report" });
+      sendBillingError(res, error, "Failed to auto-create comparison report");
     }
   });
 
-  // Generate comparison report from check-out inspection (comprehensive version with liability assessment)
-  app.post("/api/comparison-reports", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
-    try {
-      // Validate request body
-      const validation = generateComparisonSchema.safeParse(req.body);
-      if (!validation.success) {
-        return res.status(400).json({
-          message: "Invalid request data",
-          errors: validation.error.errors
-        });
-      }
-
-      const { propertyId, checkInInspectionId, checkOutInspectionId } = validation.data;
-
-      // Check user authorization
-      const user = await storage.getUser(req.user.id);
-      if (!user?.organizationId) {
-        return res.status(400).json({ message: "User must belong to an organization" });
-      }
-
-      // Verify property ownership
-      const property = await storage.getProperty(propertyId);
-      if (!property || property.organizationId !== user.organizationId) {
-        return res.status(403).json({ message: "Not authorized to access this property" });
-      }
-
-      // Get tenant assigned to property (optional - may be null for vacant units)
-      const tenantAssignments = await storage.getTenantAssignmentsByProperty(propertyId, user.organizationId);
-      const activeTenant = tenantAssignments.find(ta => ta.assignment?.isActive);
-
-      // Check credits (2 credits for comparison report generation)
-      const creditBalance = await storage.getCreditBalance(user.organizationId);
-      if (creditBalance.total < 2) {
-        return res.status(402).json({ message: "Insufficient credits (2 required for comparison report)" });
-      }
-
-      // Get inspection entries marked for review from check-out inspection
-      const checkOutEntries = await storage.getInspectionEntries(checkOutInspectionId);
-      const markedEntries = checkOutEntries.filter(entry => entry.markedForReview);
-
-      if (markedEntries.length === 0) {
-        return res.status(400).json({ message: "No inspection entries marked for review. Please mark items for review during check-out inspection." });
-      }
-
-      // Get all check-in entries for matching
-      const checkInEntries = await storage.getInspectionEntries(checkInInspectionId);
-
-      const tenantId = activeTenant?.id || null;
-      console.log(`[Manual Create Comparison] Creating report for property ${propertyId}`, {
-        checkInInspectionId,
-        checkOutInspectionId,
-        hasTenant: !!activeTenant,
-        tenantId: tenantId
-      });
-
-      // Create comparison report (tenant may be null for vacant units)
-      const report = await storage.createComparisonReport({
-        organizationId: user.organizationId,
-        propertyId,
-        checkInInspectionId,
-        checkOutInspectionId,
-        tenantId: tenantId,
-        status: "draft",
-        totalEstimatedCost: "0",
-        aiAnalysisJson: { summary: "Processing...", items: [] },
-        generatedBy: user.id,
-      });
-
-      // Create notification for tenant if property has an active tenant
-      if (activeTenant?.id) {
-        try {
-          const { sendNotificationToUser } = await import("./websocket");
-          const notification = await storage.createNotification({
-            userId: activeTenant.id,
-            organizationId: user.organizationId,
-            type: "comparison_report_created",
-            title: "New Comparison Report Available",
-            message: `A new comparison report has been created for your property. Click to view details.`,
-            data: {
-              reportId: report.id,
-              propertyId: propertyId,
-              propertyName: property.name,
-            },
-          });
-
-          // Send real-time notification via WebSocket
-          sendNotificationToUser(activeTenant.id, {
-            id: notification.id,
-            userId: notification.userId,
-            organizationId: notification.organizationId,
-            type: notification.type,
-            title: notification.title,
-            message: notification.message,
-            data: notification.data,
-            isRead: notification.isRead,
-            createdAt: notification.createdAt || new Date(),
-          });
-
-          await sendComparisonReportSmsSafe({
-            organizationId: user.organizationId!,
-            tenant: activeTenant,
-            reportId: report.id,
-            propertyName: property.name,
-          });
-        } catch (notifError) {
-          console.error("[Notification] Error creating notification for tenant:", notifError);
-          // Don't fail the request if notification fails
-        }
-      } else {
-        console.log(`[Notification] No active tenant found for property ${propertyId}. Tenant assignments:`, tenantAssignments.map(ta => ({ id: ta.id, isActive: ta.assignment?.isActive })));
-      }
-
-      // Process each marked entry asynchronously (don't block response)
-      // In production, this would be a background job
-      (async () => {
+  /** Compares the marked items in the background. Items an earlier run finished are kept, with any decisions on them. */
+  const compareItems = (
+    report: ComparisonReport,
+    markedEntries: InspectionEntry[],
+    checkInEntries: InspectionEntry[],
+    finished = new Map<string, any>(),
+  ) =>
+      // Never waited for: the report shows its own progress.
+      trackWork("comparison_report", report.id, async () => {
         try {
           let totalCost = 0;
+          let failedItems = 0;
           const itemAnalyses: any[] = [];
 
           for (const checkOutEntry of markedEntries) {
+            stopIfRestarting();
+            const done = finished.get(checkOutEntry.id);
+            if (done) {
+              totalCost += Number(done.finalCost ?? 0);
+              itemAnalyses.push({
+                sectionRef: done.sectionRef,
+                fieldKey: done.fieldKey,
+                aiComparison: done.aiComparisonJson,
+                estimatedCost: Number(done.estimatedCost ?? 0),
+                depreciation: Number(done.depreciation ?? 0),
+                finalCost: Number(done.finalCost ?? 0),
+              });
+              continue;
+            }
             // Find matching check-in entry using normalized matching
             // This handles variations like "Entry Hallway" vs "Entry / Hallway"
             // and maps field keys between check-in and check-out templates
@@ -11632,7 +11852,8 @@ LIABILITY: [tenant/landlord/shared]`;
                 const checkOutPhotos = checkOutEntry.photos || [];
 
                 // Helper function to convert photo URL to base64 data URL if needed
-                const convertPhotoToDataUrl = async (photo: string): Promise<string | null> => {
+                const convertPhotoToDataUrl = async (storedPhoto: string): Promise<string | null> => {
+                  const photo = objectPathOf(storedPhoto) ?? storedPhoto;
                   try {
                     // If already a full HTTP URL, validate and use it directly
                     if (photo.startsWith("http://") || photo.startsWith("https://")) {
@@ -11941,6 +12162,8 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
                   }
                 }
               } catch (error) {
+                if (error instanceof AiLimitError) throw error;
+                failedItems++;
                 console.error("Error in AI comparison:", error);
                 const checkOutPhotos = checkOutEntry.photos || [];
                 const checkInNote = checkInEntry?.note || "";
@@ -12019,8 +12242,11 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
                       };
                     }
                   } catch (error) {
+                    if (error instanceof AiLimitError) throw error;
+                    failedItems++;
                     console.error("Error in text-based comparison:", error);
                     aiComparison = {
+                      error: "Failed to compare notes",
                       summary: "Check-in photos/notes available but no check-out photos for comparison",
                       checkInPhotos: checkInPhotos,
                       checkOutPhotos: []
@@ -12143,7 +12369,7 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
           }
 
           // Update report with total cost and analysis
-          await storage.updateComparisonReport(report.id, {
+          await finishComparisonReport(report, failedItems, markedEntries.length, {
             totalEstimatedCost: totalCost.toFixed(2),
             aiAnalysisJson: {
               summary: `Analyzed ${markedEntries.length} items. Total estimated cost: $${totalCost.toFixed(2)}`,
@@ -12154,28 +12380,128 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
 
         } catch (error) {
           console.error("Error processing comparison items:", error);
+          await abandonComparisonReport(report.id, error);
         }
-      })();
+      }).catch((error) => console.error("[ComparisonReport] Could not record the result:", error));
 
-      // Consume credits using credit batch system
-      const { subscriptionService } = await import("./subscriptionService");
-      const reportId: string = report.id || `comparison_${Date.now()}`;
-      await subscriptionService.consumeCredits(
-        user.organizationId,
-        2,
-        "comparison",
-        reportId,
-        `Comparison report generation for property`
-      );
+  // Carry on with a report that failed or was interrupted
+  app.post("/api/comparison-reports/:id/retry", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+    try {
+      const user = await storage.getUser(req.user.id);
+      const report = await storage.getComparisonReport(req.params.id);
+      if (!report || !user?.organizationId || report.organizationId !== user.organizationId) {
+        return res.status(404).json({ message: "Comparison report not found" });
+      }
+      await assertComparisonCredits(report.organizationId);
+      const markedEntries = (await storage.getInspectionEntries(report.checkOutInspectionId)).filter((entry) => entry.markedForReview);
+      if (markedEntries.length === 0) {
+        return res.status(400).json({ message: "No items are marked for review on the check-out inspection any more." });
+      }
+      const checkInEntries = await storage.getInspectionEntries(report.checkInInspectionId);
+      const [claimed] = await db
+        .update(comparisonReports)
+        .set({ aiAnalysisJson: { summary: COMPARISON_IN_PROGRESS, items: [] }, updatedAt: new Date() })
+        .where(
+          and(
+            eq(comparisonReports.id, report.id),
+            sql`${comparisonReports.aiAnalysisJson}->>'failed' = 'true'`,
+            inArray(comparisonReports.status, ["draft", "under_review"]),
+          ),
+        )
+        .returning();
+      if (!claimed) {
+        return res.status(409).json({ message: "This report is already being prepared, or it is finished." });
+      }
 
-      res.json(report);
+      const finished = new Map<string, any>();
+      for (const item of await storage.getComparisonReportItems(report.id)) {
+        if (item.checkOutEntryId && !(item.aiComparisonJson as any)?.error) finished.set(item.checkOutEntryId, item);
+        else await db.delete(comparisonReportItems).where(eq(comparisonReportItems.id, item.id));
+      }
+      void compareItems(claimed, markedEntries, checkInEntries, finished);
+      res.json(claimed);
     } catch (error) {
-      console.error("Error generating comparison report:", error);
-      res.status(500).json({ message: "Failed to generate comparison report" });
+      sendBillingError(res, error, "Failed to try the comparison report again");
     }
   });
 
-  app.get("/api/comparisons/:propertyId", isAuthenticated, async (req: any, res) => {
+  // Generate comparison report from check-out inspection (comprehensive version with liability assessment)
+  app.post("/api/comparison-reports", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+    try {
+      // Validate request body
+      const validation = generateComparisonSchema.safeParse(req.body);
+      if (!validation.success) {
+        return res.status(400).json({
+          message: "Invalid request data",
+          errors: validation.error.errors
+        });
+      }
+
+      const { propertyId, checkInInspectionId, checkOutInspectionId } = validation.data;
+
+      // Check user authorization
+      const user = await storage.getUser(req.user.id);
+      if (!user?.organizationId) {
+        return res.status(400).json({ message: "User must belong to an organization" });
+      }
+
+      // Verify property ownership
+      const property = await storage.getProperty(propertyId);
+      if (!property || property.organizationId !== user.organizationId) {
+        return res.status(403).json({ message: "Not authorized to access this property" });
+      }
+
+      const compared = await Promise.all([checkInInspectionId, checkOutInspectionId].map((id) => storage.getInspection(id)));
+      if (compared.some((inspection) => inspection?.propertyId !== propertyId)) {
+        return res.status(404).json({ message: "Inspection not found for this property" });
+      }
+
+      // Get tenant assigned to property (optional - may be null for vacant units)
+      const tenantAssignments = await storage.getTenantAssignmentsByProperty(propertyId, user.organizationId);
+
+      // Check credits (2 credits for comparison report generation)
+      await assertComparisonCredits(user.organizationId);
+
+      // Get inspection entries marked for review from check-out inspection
+      const checkOutEntries = await storage.getInspectionEntries(checkOutInspectionId);
+      const markedEntries = checkOutEntries.filter(entry => entry.markedForReview);
+
+      if (markedEntries.length === 0) {
+        return res.status(400).json({ message: "No inspection entries marked for review. Please mark items for review during check-out inspection." });
+      }
+
+      // Get all check-in entries for matching
+      const checkInEntries = await storage.getInspectionEntries(checkInInspectionId);
+
+      const tenantId = await tenantForReport(tenantAssignments, checkOutInspectionId);
+      console.log(`[Manual Create Comparison] Creating report for property ${propertyId}`, {
+        checkInInspectionId,
+        checkOutInspectionId,
+        tenantId: tenantId
+      });
+
+      // Create comparison report (tenant may be null for vacant units)
+      const report = await storage.createComparisonReport({
+        organizationId: user.organizationId,
+        propertyId,
+        checkInInspectionId,
+        checkOutInspectionId,
+        tenantId: tenantId,
+        status: "draft",
+        totalEstimatedCost: "0",
+        aiAnalysisJson: { summary: COMPARISON_IN_PROGRESS, items: [] },
+        generatedBy: user.id,
+      });
+
+      void compareItems(report, markedEntries, checkInEntries);
+
+      res.json(report);
+    } catch (error) {
+      sendBillingError(res, error, "Failed to generate comparison report");
+    }
+  });
+
+  app.get("/api/comparisons/:propertyId", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
     try {
       const { propertyId } = req.params;
       const user = await storage.getUser(req.user.id);
@@ -12220,7 +12546,7 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
   });
 
   // Get single comparison report with items
-  app.get("/api/comparison-reports/:id", isAuthenticated, async (req: any, res) => {
+  app.get("/api/comparison-reports/:id", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const user = await storage.getUser(req.user.id);
@@ -12238,468 +12564,54 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
         return res.status(403).json({ message: "Access denied" });
       }
 
-      // Get report items
-      const items = await storage.getComparisonReportItems(id);
-
-      // Get check-in inspection ID from report to fetch entries for fallback matching
-      const checkInInspectionId = report.checkInInspectionId;
-      let checkInEntries: any[] = [];
-      if (checkInInspectionId) {
-        try {
-          checkInEntries = await storage.getInspectionEntries(checkInInspectionId);
-          console.log(`[ComparisonReport] Loaded ${checkInEntries.length} check-in entries for fallback matching`);
-        } catch (error) {
-          console.error(`[ComparisonReport] Error loading check-in entries:`, error);
-        }
-      }
-
-      // Extract photos from aiComparisonJson and also fetch from entries if needed
-      const itemsWithPhotos = await Promise.all(items.map(async (item) => {
-        const aiComparison = item.aiComparisonJson || {};
-        let checkInPhotos = aiComparison.checkInPhotos || [];
-        let checkOutPhotos = aiComparison.checkOutPhotos || [];
-
-        // If check-in photos are missing, try to fetch from check-in entry
-        if (!checkInPhotos || checkInPhotos.length === 0) {
-          let checkInEntry = null;
-
-          // First, try using the stored checkInEntryId
-          if (item.checkInEntryId) {
-            try {
-              checkInEntry = await storage.getInspectionEntry(item.checkInEntryId);
-              console.log(`[ComparisonReport] Found check-in entry by ID: ${item.checkInEntryId}`);
-            } catch (error) {
-              console.error(`[ComparisonReport] Error fetching check-in entry ${item.checkInEntryId}:`, error);
-            }
-          }
-
-          // If no entry found by ID, try to find matching entry using field key mapping
-          if (!checkInEntry && checkInEntries.length > 0) {
-            // Get the check-out entry to find its fieldKey
-            try {
-              const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
-              if (checkOutEntry) {
-                // Use the new matching logic to find corresponding check-in entry
-                checkInEntry = checkInEntries.find(
-                  (e: any) => sectionRefsMatch(e.sectionRef, checkOutEntry.sectionRef || item.sectionRef) &&
-                    fieldKeysMatch(e.fieldKey, checkOutEntry.fieldKey || item.fieldKey)
-                );
-
-                if (checkInEntry) {
-                  console.log(`[ComparisonReport] Found matching check-in entry using field key mapping: ${checkInEntry.id} for check-out field ${checkOutEntry.fieldKey}`);
-                  // Update the comparison report item with the found checkInEntryId for future use
-                  try {
-                    await storage.updateComparisonReportItem(item.id, { checkInEntryId: checkInEntry.id });
-                    console.log(`[ComparisonReport] Updated comparison report item ${item.id} with checkInEntryId ${checkInEntry.id}`);
-                  } catch (updateError) {
-                    console.error(`[ComparisonReport] Error updating checkInEntryId:`, updateError);
-                  }
-                } else {
-                  console.log(`[ComparisonReport] No matching check-in entry found for sectionRef: ${item.sectionRef}, fieldKey: ${item.fieldKey}`);
-                }
-              }
-            } catch (error) {
-              console.error(`[ComparisonReport] Error fetching check-out entry for matching:`, error);
-            }
-          }
-
-          // If we found a check-in entry, extract photos and notes from it
-          if (checkInEntry) {
-            // Get photos from photos column or valueJson
-            if (checkInEntry.photos && Array.isArray(checkInEntry.photos) && checkInEntry.photos.length > 0) {
-              checkInPhotos = checkInEntry.photos;
-            } else if (checkInEntry.valueJson && typeof checkInEntry.valueJson === 'object') {
-              const valueJson = checkInEntry.valueJson as any;
-              if (Array.isArray(valueJson.photos)) {
-                checkInPhotos = valueJson.photos;
-              } else if (typeof valueJson.photo === 'string' && valueJson.photo) {
-                checkInPhotos = [valueJson.photo];
-              }
-            }
-
-            // Update aiComparisonJson with notes if missing
-            if (checkInEntry.note && !aiComparison.checkInNote) {
-              aiComparison.checkInNote = checkInEntry.note;
-              console.log(`[ComparisonReport] Fetched check-in note for item ${item.id}: ${checkInEntry.note.substring(0, 50)}...`);
-            } else if (checkInEntry.note) {
-              console.log(`[ComparisonReport] Check-in note already exists for item ${item.id}`);
-            } else {
-              console.log(`[ComparisonReport] No check-in note found in entry ${checkInEntry.id} for item ${item.id}`);
-            }
-
-            console.log(`[ComparisonReport] Fetched ${checkInPhotos.length} check-in photos for item ${item.id}`);
-          } else {
-            console.log(`[ComparisonReport] No check-in entry found for item ${item.id} (sectionRef: ${item.sectionRef}, fieldKey: ${item.fieldKey})`);
-          }
-        }
-
-        // Also fetch check-out entry notes if missing
-        if (!aiComparison.checkOutNote) {
-          try {
-            const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
-            if (checkOutEntry?.note) {
-              aiComparison.checkOutNote = checkOutEntry.note;
-              console.log(`[ComparisonReport] Fetched check-out note for item ${item.id}: ${checkOutEntry.note.substring(0, 50)}...`);
-            } else {
-              console.log(`[ComparisonReport] No check-out note found for item ${item.id}`);
-            }
-          } catch (error) {
-            console.error(`[ComparisonReport] Error fetching check-out entry notes:`, error);
-          }
-        }
-
-        // Debug: Log current state BEFORE generation
-        console.log(`[ComparisonReport] Item ${item.id} - BEFORE generation check:`);
-        console.log(`  - checkInNote exists: ${!!aiComparison.checkInNote}, length: ${aiComparison.checkInNote?.length || 0}`);
-        console.log(`  - checkOutNote exists: ${!!aiComparison.checkOutNote}, length: ${aiComparison.checkOutNote?.length || 0}`);
-        console.log(`  - notes_comparison exists: ${!!aiComparison.notes_comparison}`);
-        if (aiComparison.checkInNote) {
-          console.log(`  - checkInNote preview: "${aiComparison.checkInNote.substring(0, 50)}..."`);
-        }
-        if (aiComparison.checkOutNote) {
-          console.log(`  - checkOutNote preview: "${aiComparison.checkOutNote.substring(0, 50)}..."`);
-        }
-
-        // Generate notes_comparison based on check-in and check-out notes if missing
-        // Check that notes are not just empty strings or whitespace
-        const hasValidCheckInNote = aiComparison.checkInNote && aiComparison.checkInNote.trim().length > 0;
-        const hasValidCheckOutNote = aiComparison.checkOutNote && aiComparison.checkOutNote.trim().length > 0;
-
-        console.log(`[ComparisonReport] Item ${item.id} - Notes check: hasValidCheckInNote=${hasValidCheckInNote}, hasValidCheckOutNote=${hasValidCheckOutNote}, hasNotesComparison=${!!aiComparison.notes_comparison}`);
-
-        if (!aiComparison.notes_comparison && hasValidCheckInNote && hasValidCheckOutNote) {
-          console.log(`[ComparisonReport] 🚀 STARTING notes comparison generation for item ${item.id}`);
-          console.log(`[ComparisonReport] Check-in note (first 100 chars): ${aiComparison.checkInNote.substring(0, 100)}...`);
-          console.log(`[ComparisonReport] Check-out note (first 100 chars): ${aiComparison.checkOutNote.substring(0, 100)}...`);
-
-          let comparisonGenerated = false;
-          try {
-            const notesComparisonPrompt = `You are a professional UK BTR property inspector. Your task is to compare check-in and check-out inspection notes and identify ALL changes, damage, and condition differences.
-
-${UK_ENGLISH_REPORTING_PROMPT}
-
-CHECK-IN NOTES (baseline condition at move-in):
-${aiComparison.checkInNote}
-
-CHECK-OUT NOTES (current condition at move-out):
-${aiComparison.checkOutNote}
-
-REQUIRED ANALYSIS - You must identify and describe:
-1. What was in GOOD condition at check-in but is now DAMAGED, BROKEN, or MISSING at check-out
-2. What NEW damage, issues, or problems appeared at check-out that were NOT present at check-in
-3. What was DAMAGED at check-in but is now REPAIRED or IMPROVED at check-out
-4. CONDITION CHANGES: Compare specific condition descriptions (e.g., "good" became "poor", "clean" became "dirty", "intact" became "cracked")
-5. SPECIFIC DISCREPANCIES: List exact differences between the two inspections
-
-Write a detailed comparison analysis using BULLET POINTS for readability. Clearly explain how the condition changed from check-in to check-out. Focus on actionable differences that determine tenant liability.
-
-CRITICAL: You MUST respond with ONLY valid JSON. Do NOT include markdown, code blocks, or any text outside the JSON. Your response must be in this exact format:
-{"notes_comparison": "• Bullet point 1\n• Bullet point 2\n• Bullet point 3\n..."}
-
-Example of what you should write:
-{"notes_comparison": "The check-in notes indicate the floor was structurally sound with no visible damage. The check-out notes reveal the same floor now shows signs of wear and damage. Specifically, the check-in noted 'no obvious cracks' while check-out mentions visible damage. This indicates deterioration occurred during tenancy. The condition changed from 'structurally sound' to showing 'visible damage', suggesting tenant liability for the deterioration."}
-
-Now provide your comparison analysis:`;
-
-            console.log(`[ComparisonReport] Making AI call for notes comparison with model ${getChatModel()}...`);
-            const notesResponse = await getOpenAI().responses.create({
-              model: getChatModel(),
-              input: [{ role: "user", content: normalizeApiContent([{ type: "text", text: notesComparisonPrompt }]) }],
-              max_output_tokens: 400,
-            });
-
-            console.log(`[ComparisonReport] Raw AI response object:`, JSON.stringify(notesResponse, null, 2));
-
-            let notesAiResponse = notesResponse.output_text || (notesResponse.output?.[0] as any)?.content?.[0]?.text || "";
-            console.log(`[ComparisonReport] Raw AI response for notes comparison (first 500 chars): ${notesAiResponse.substring(0, 500)}`);
-            console.log(`[ComparisonReport] Full response length: ${notesAiResponse.length}`);
-
-            // Clean up the response - remove markdown code blocks, trim whitespace
-            notesAiResponse = notesAiResponse.replace(/```json\n?/g, '').replace(/```\n?/g, '').replace(/\*\*/g, '').trim();
-
-            // If response is empty or just "{}", trigger retry directly instead of throwing
-            if (!notesAiResponse || notesAiResponse === "{}" || notesAiResponse.trim() === "") {
-              console.warn(`[ComparisonReport] ⚠️ AI returned empty or invalid response. Full response: "${notesAiResponse}"`);
-              console.log(`[ComparisonReport] Triggering retry with simpler prompt...`);
-
-              // Retry with a simpler, more direct prompt
-              try {
-                const retryPrompt = `Compare these inspection notes and describe the changes:
-
-CHECK-IN NOTES:
-${aiComparison.checkInNote.substring(0, 800)}
-
-CHECK-OUT NOTES:
-${aiComparison.checkOutNote.substring(0, 800)}
-
-Write a detailed comparison using BULLET POINTS explaining:
-- What was good at check-in but damaged at check-out
-- What new damage appeared
-- How conditions changed (e.g., "good" to "poor")
-- Specific differences between the two inspections
-
-Respond with ONLY this JSON (no other text):
-{"notes_comparison": "• Point 1\n• Point 2\n..."}`;
-
-                const retryResponse = await getOpenAI().responses.create({
-                  model: getChatModel(),
-                  input: [{ role: "user", content: normalizeApiContent([{ type: "text", text: retryPrompt }]) }],
-                  max_output_tokens: 500,
-                });
-
-                let retryAiResponse = retryResponse.output_text || (retryResponse.output?.[0] as any)?.content?.[0]?.text || "";
-                retryAiResponse = retryAiResponse.replace(/```json\n?/g, '').replace(/```\n?/g, '').replace(/\*\*/g, '').trim();
-
-                console.log(`[ComparisonReport] Retry response (first 300 chars): ${retryAiResponse.substring(0, 300)}`);
-                console.log(`[ComparisonReport] Retry response length: ${retryAiResponse.length}`);
-
-                if (retryAiResponse && retryAiResponse !== "{}" && retryAiResponse.trim() !== "") {
-                  const retryComparison = JSON.parse(retryAiResponse);
-                  if (retryComparison.notes_comparison && retryComparison.notes_comparison.trim().length > 0) {
-                    aiComparison.notes_comparison = retryComparison.notes_comparison.trim();
-                    console.log(`[ComparisonReport] ✅ Retry successful - generated notes_comparison (${aiComparison.notes_comparison.length} chars)`);
-                    await storage.updateComparisonReportItem(item.id, {
-                      aiComparisonJson: aiComparison
-                    });
-                    // Success - mark as generated
-                    comparisonGenerated = true;
-                  } else {
-                    console.warn(`[ComparisonReport] Retry response missing notes_comparison field`);
-                  }
-                } else {
-                  console.warn(`[ComparisonReport] Retry returned empty response`);
-                }
-
-                // If retry also failed and we haven't generated, continue to final fallback
-                if (!comparisonGenerated) {
-                  throw new Error("Both initial and retry attempts returned empty or invalid responses");
-                }
-              } catch (retryError) {
-                console.error(`[ComparisonReport] Retry also failed:`, retryError);
-                // Fall through to outer catch block
-                throw retryError;
-              }
-            }
-
-            try {
-              const notesComparison = JSON.parse(notesAiResponse);
-              console.log(`[ComparisonReport] Parsed JSON successfully. Keys: ${Object.keys(notesComparison)}`);
-              if (notesComparison.notes_comparison && notesComparison.notes_comparison.trim().length > 0) {
-                aiComparison.notes_comparison = notesComparison.notes_comparison.trim();
-                console.log(`[ComparisonReport] ✅✅✅ Successfully generated notes_comparison for item ${item.id}`);
-                console.log(`[ComparisonReport] Comparison length: ${notesComparison.notes_comparison.length} chars`);
-                console.log(`[ComparisonReport] Preview: ${notesComparison.notes_comparison.substring(0, 100)}...`);
-                // Update the database
-                try {
-                  await storage.updateComparisonReportItem(item.id, {
-                    aiComparisonJson: aiComparison
-                  });
-                  console.log(`[ComparisonReport] ✅ Database updated with notes_comparison for item ${item.id}`);
-                } catch (updateError) {
-                  console.error(`[ComparisonReport] ❌ Error updating notes_comparison in database:`, updateError);
-                }
-              } else {
-                console.warn(`[ComparisonReport] ⚠️ AI response missing or empty notes_comparison field. Full response:`, JSON.stringify(notesComparison, null, 2));
-                // Retry with a simpler, more direct prompt
-                console.log(`[ComparisonReport] Retrying with simpler, more direct prompt...`);
-                try {
-                  const retryPrompt = `Compare these inspection notes and describe the changes:
-
-CHECK-IN NOTES:
-${aiComparison.checkInNote.substring(0, 800)}
-
-CHECK-OUT NOTES:
-${aiComparison.checkOutNote.substring(0, 800)}
-
-Write a detailed comparison using BULLET POINTS explaining:
-- What was good at check-in but damaged at check-out
-- What new damage appeared
-- How conditions changed (e.g., "good" to "poor")
-- Specific differences between the two inspections
-
-Respond with ONLY this JSON (no other text):
-{"notes_comparison": "• Point 1\n• Point 2\n..."}`;
-
-                  const retryResponse = await getOpenAI().responses.create({
-                    model: getChatModel(),
-                    input: [{ role: "user", content: normalizeApiContent([{ type: "text", text: retryPrompt }]) }],
-                    max_output_tokens: 500,
-                  });
-
-                  let retryAiResponse = retryResponse.output_text || (retryResponse.output?.[0] as any)?.content?.[0]?.text || "";
-                  retryAiResponse = retryAiResponse.replace(/```json\n?/g, '').replace(/```\n?/g, '').replace(/\*\*/g, '').trim();
-
-                  console.log(`[ComparisonReport] Retry response (first 300 chars): ${retryAiResponse.substring(0, 300)}`);
-
-                  if (retryAiResponse && retryAiResponse !== "{}" && retryAiResponse.trim() !== "") {
-                    const retryComparison = JSON.parse(retryAiResponse);
-                    if (retryComparison.notes_comparison && retryComparison.notes_comparison.trim().length > 0) {
-                      aiComparison.notes_comparison = retryComparison.notes_comparison.trim();
-                      console.log(`[ComparisonReport] ✅ Retry successful - generated notes_comparison (${aiComparison.notes_comparison.length} chars)`);
-                      await storage.updateComparisonReportItem(item.id, {
-                        aiComparisonJson: aiComparison
-                      });
-                    } else {
-                      throw new Error("Retry response missing notes_comparison");
-                    }
-                  } else {
-                    throw new Error("Retry returned empty response");
-                  }
-                } catch (retryError) {
-                  console.error(`[ComparisonReport] Retry also failed:`, retryError);
-                  // Don't use fallback - let the user know it needs manual review
-                  aiComparison.notes_comparison = `[AI Comparison Unavailable] Please manually compare the check-in and check-out notes to identify changes, damage, or discrepancies between the two inspections.`;
-                  console.log(`[ComparisonReport] Using placeholder text - AI comparison unavailable`);
-                  try {
-                    await storage.updateComparisonReportItem(item.id, {
-                      aiComparisonJson: aiComparison
-                    });
-                  } catch (updateError) {
-                    console.error(`[ComparisonReport] Error updating with placeholder:`, updateError);
-                  }
-                }
-              }
-            } catch (parseError) {
-              console.error(`[ComparisonReport] ❌ Error parsing notes comparison response:`, parseError);
-              console.error(`[ComparisonReport] Full response that failed to parse: ${notesAiResponse}`);
-
-              // Try to extract JSON from the response if it's wrapped in text
-              try {
-                const jsonMatch = notesAiResponse.match(/\{[\s\S]*\}/);
-                if (jsonMatch) {
-                  const extractedJson = JSON.parse(jsonMatch[0]);
-                  if (extractedJson.notes_comparison && extractedJson.notes_comparison.trim().length > 0) {
-                    aiComparison.notes_comparison = extractedJson.notes_comparison.trim();
-                    console.log(`[ComparisonReport] ✅ Extracted notes_comparison from wrapped response`);
-                    await storage.updateComparisonReportItem(item.id, {
-                      aiComparisonJson: aiComparison
-                    });
-                  } else {
-                    throw new Error("Extracted JSON missing notes_comparison");
-                  }
-                } else {
-                  throw new Error("No JSON found in response");
-                }
-              } catch (extractError) {
-                console.error(`[ComparisonReport] Failed to extract JSON:`, extractError);
-                // Generate a detailed fallback comparison
-                const checkInSummary = aiComparison.checkInNote.length > 300 ? aiComparison.checkInNote.substring(0, 300) + "..." : aiComparison.checkInNote;
-                const checkOutSummary = aiComparison.checkOutNote.length > 300 ? aiComparison.checkOutNote.substring(0, 300) + "..." : aiComparison.checkOutNote;
-                const fallbackComparison = `COMPARISON ANALYSIS:\n\nThe check-in inspection noted: ${checkInSummary}\n\nThe check-out inspection noted: ${checkOutSummary}\n\nANALYSIS: Please compare the specific condition descriptions, damage reports, and observations between these two inspections to identify changes, new damage, or deterioration that occurred during the tenancy period.`;
-                aiComparison.notes_comparison = fallbackComparison;
-                console.log(`[ComparisonReport] Using detailed fallback comparison text after parse error`);
-                try {
-                  await storage.updateComparisonReportItem(item.id, {
-                    aiComparisonJson: aiComparison
-                  });
-                } catch (updateError) {
-                  console.error(`[ComparisonReport] Error updating with fallback:`, updateError);
-                }
-              }
-            }
-          } catch (notesError) {
-            console.error(`[ComparisonReport] Error generating notes comparison:`, notesError);
-            console.error(`[ComparisonReport] Error details:`, notesError instanceof Error ? notesError.message : String(notesError));
-
-            // Final fallback - try one more time with an even simpler prompt
-            if (!aiComparison.notes_comparison) {
-              console.log(`[ComparisonReport] Attempting final fallback with minimal prompt...`);
-              try {
-                const finalPrompt = `Compare these two notes and write a comparison:
-
-CHECK-IN: ${aiComparison.checkInNote.substring(0, 600)}
-CHECK-OUT: ${aiComparison.checkOutNote.substring(0, 600)}
-
-Write how the condition changed. JSON only: {"notes_comparison": "comparison text here"}`;
-
-                const finalResponse = await getOpenAI().responses.create({
-                  model: getChatModel(),
-                  input: [{ role: "user", content: normalizeApiContent([{ type: "text", text: finalPrompt }]) }],
-                  max_output_tokens: 400,
-                });
-
-                let finalAiResponse = finalResponse.output_text || (finalResponse.output?.[0] as any)?.content?.[0]?.text || "";
-                finalAiResponse = finalAiResponse.replace(/```json\n?/g, '').replace(/```\n?/g, '').replace(/\*\*/g, '').trim();
-
-                if (finalAiResponse && finalAiResponse !== "{}" && finalAiResponse.trim() !== "") {
-                  try {
-                    const finalComparison = JSON.parse(finalAiResponse);
-                    if (finalComparison.notes_comparison && finalComparison.notes_comparison.trim().length > 0) {
-                      aiComparison.notes_comparison = finalComparison.notes_comparison.trim();
-                      console.log(`[ComparisonReport] ✅ Final fallback successful - generated notes_comparison`);
-                      await storage.updateComparisonReportItem(item.id, {
-                        aiComparisonJson: aiComparison
-                      });
-                    }
-                  } catch (parseErr) {
-                    console.error(`[ComparisonReport] Failed to parse final fallback response:`, parseErr);
-                  }
-                }
-              } catch (finalError) {
-                console.error(`[ComparisonReport] Final fallback also failed:`, finalError);
-              }
-            }
-          }
-        }
-
-        // If check-out photos are missing from aiComparisonJson, fetch from check-out entry
-        if ((!checkOutPhotos || checkOutPhotos.length === 0) && item.checkOutEntryId) {
-          try {
-            const checkOutEntry = await storage.getInspectionEntry(item.checkOutEntryId);
-            if (checkOutEntry) {
-              // Get photos from photos column or valueJson
-              if (checkOutEntry.photos && Array.isArray(checkOutEntry.photos) && checkOutEntry.photos.length > 0) {
-                checkOutPhotos = checkOutEntry.photos;
-              } else if (checkOutEntry.valueJson && typeof checkOutEntry.valueJson === 'object') {
-                const valueJson = checkOutEntry.valueJson as any;
-                if (Array.isArray(valueJson.photos)) {
-                  checkOutPhotos = valueJson.photos;
-                } else if (typeof valueJson.photo === 'string' && valueJson.photo) {
-                  checkOutPhotos = [valueJson.photo];
-                }
-              }
-            }
-          } catch (error) {
-            console.error(`[ComparisonReport] Error fetching check-out entry ${item.checkOutEntryId}:`, error);
-          }
-        }
-
-        // Log what we're returning for debugging AFTER generation attempt
-        if (aiComparison.notes_comparison) {
-          console.log(`[ComparisonReport] ✅ Item ${item.id} HAS notes_comparison (${aiComparison.notes_comparison.length} chars): ${aiComparison.notes_comparison.substring(0, 50)}...`);
-        } else if (aiComparison.checkInNote && aiComparison.checkOutNote) {
-          console.log(`[ComparisonReport] ⚠️ Item ${item.id} has both notes but NO notes_comparison after generation attempt`);
-          console.log(`[ComparisonReport]   - checkInNote exists: ${!!aiComparison.checkInNote}, length: ${aiComparison.checkInNote?.length || 0}`);
-          console.log(`[ComparisonReport]   - checkOutNote exists: ${!!aiComparison.checkOutNote}, length: ${aiComparison.checkOutNote?.length || 0}`);
-          console.log(`[ComparisonReport]   - This means generation either failed or didn't complete`);
-        } else {
-          console.log(`[ComparisonReport] Item ${item.id} - checkInNote: ${!!aiComparison.checkInNote}, checkOutNote: ${!!aiComparison.checkOutNote}`);
-        }
-
-        // Ensure aiComparisonJson is a proper object
-        const finalAiComparison = {
-          ...aiComparison,
-          checkInPhotos: aiComparison.checkInPhotos || [],
-          checkOutPhotos: aiComparison.checkOutPhotos || [],
-        };
-
-        return {
-          ...item,
-          checkInPhotos: checkInPhotos,
-          checkOutPhotos: checkOutPhotos,
-          aiComparisonJson: finalAiComparison, // Include updated notes in aiComparisonJson
-        };
-      }));
-
-      res.json({ ...report, items: itemsWithPhotos });
+      res.json({ ...report, items: await loadComparisonItems(report) });
     } catch (error) {
       console.error("Error fetching comparison report:", error);
       res.status(500).json({ message: "Failed to fetch comparison report" });
     }
   });
 
+  // Writes the notes comparison for items that do not have one yet. Part of the report, so no extra credits.
+  app.post("/api/comparison-reports/:id/notes", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+    try {
+      const report = await storage.getComparisonReport(req.params.id);
+      if (!report || report.organizationId !== req.user.organizationId) {
+        return res.status(404).json({ message: "Comparison report not found" });
+      }
+      const missing = (await loadComparisonItems(report)).filter(
+        ({ aiComparisonJson: ai }: any) =>
+          isMissingNotesComparison(ai.notes_comparison) && ai.checkInNote?.trim() && ai.checkOutNote?.trim(),
+      );
+      if (missing.length === 0) return res.json({ generated: 0, failed: 0 });
+
+      const day = new Date().toISOString().slice(0, 10);
+      if ((await takeFromAiCounter(`notes:${report.id}`, day, 1, 5)) === null) {
+        return res.status(429).json({ message: "Notes for this report were already requested 5 times today. Please try again tomorrow." });
+      }
+      let generated = 0;
+      for (const item of missing) {
+        try {
+          const ai = item.aiComparisonJson;
+          const notes = await generateNotesComparison(getOpenAI(), ai.checkInNote, ai.checkOutNote);
+          if (!notes) continue;
+          await storage.updateComparisonReportItem(item.id, { aiComparisonJson: { ...ai, notes_comparison: notes } });
+          generated++;
+        } catch (error) {
+          if (error instanceof AiLimitError) throw error;
+          console.error(`[ComparisonReport] Notes comparison failed for item ${item.id}:`, error);
+        }
+      }
+      if (generated === 0) {
+        return res.status(502).json({ message: "The notes could not be generated. Please try again in a few minutes." });
+      }
+      res.json({ generated, failed: missing.length - generated });
+    } catch (error) {
+      sendBillingError(res, error, "Failed to generate the notes");
+    }
+  });
+
   // Update comparison report status
-  app.patch("/api/comparison-reports/:id", isAuthenticated, async (req: any, res) => {
+  app.patch("/api/comparison-reports/:id", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const user = await storage.getUser(req.user.id);
@@ -12724,13 +12636,47 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         return res.status(400).json({ message: "Invalid status value" });
       }
 
-      const updatedReport = await storage.updateComparisonReport(id, req.body);
+      if (!status) {
+        return res.status(400).json({ message: "Choose a status" });
+      }
+      const updatedReport = await storage.updateComparisonReport(id, { status });
       res.json(updatedReport);
     } catch (error) {
       console.error("Error updating comparison report:", error);
       res.status(500).json({ message: "Failed to update comparison report" });
     }
   });
+
+  const sharing = (work: (report: ComparisonReport, req: any) => Promise<unknown>) => async (req: any, res: any) => {
+    try {
+      const report = await storage.getComparisonReport(req.params.id);
+      if (!report || report.organizationId !== req.user.organizationId) {
+        return res.status(404).json({ message: "Comparison report not found" });
+      }
+      res.json(await work(report, req));
+    } catch (error) {
+      if (error instanceof SharingError) return res.status(error.status).json({ message: error.message });
+      console.error("Error sharing comparison report:", error);
+      res.status(500).json({ message: "The report could not be shared. Please try again." });
+    }
+  };
+  app.get("/api/comparison-reports/:id/share", isAuthenticated, requireRole("owner", "clerk"), sharing(getSharing));
+  app.post(
+    "/api/comparison-reports/:id/share",
+    isAuthenticated,
+    requireRole("owner", "clerk"),
+    sharing(async (report, req) => {
+      const shared = await shareReport(report, req.body?.tenantIds, req.user.id);
+      await tellTenantsAboutReport(shared.report, shared.added);
+      return getSharing(shared.report);
+    }),
+  );
+  app.delete(
+    "/api/comparison-reports/:id/share",
+    isAuthenticated,
+    requireRole("owner", "clerk"),
+    sharing(async (report) => getSharing(await stopSharing(report))),
+  );
 
   // Delete comparison report
   app.delete("/api/comparison-reports/:id", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
@@ -12761,7 +12707,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
   });
 
   // Get comparison report comments
-  app.get("/api/comparison-reports/:id/comments", isAuthenticated, async (req: any, res) => {
+  app.get("/api/comparison-reports/:id/comments", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const user = await storage.getUser(req.user.id);
@@ -12837,7 +12783,11 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         }
       }
 
-      // Validate liability decision if provided
+      // An empty decision means that nobody has decided yet.
+      if (updates.liabilityDecision === "") updates.liabilityDecision = null;
+      if (updates.liabilityDecision === null && item.liabilityDecision && report.sharedWithTenantAt) {
+        return res.status(409).json({ message: "The tenant can see this report. Stop sharing it before removing a decision." });
+      }
       if (updates.liabilityDecision) {
         const validLiability = ["tenant", "landlord", "shared", "waived"];
         if (!validLiability.includes(updates.liabilityDecision)) {
@@ -12864,7 +12814,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
   });
 
   // Add comparison report comment (with internal flag support for operators)
-  app.post("/api/comparison-reports/:id/comments", isAuthenticated, async (req: any, res) => {
+  app.post("/api/comparison-reports/:id/comments", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const { content, isInternal } = req.body;
@@ -12888,17 +12838,15 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         return res.status(403).json({ message: "Access denied" });
       }
 
-      const isOperator = user.role === "owner" || user.role === "clerk";
       const authorName = [user.firstName, user.lastName].filter(Boolean).join(" ") || user.email;
 
       const comment = await storage.createComparisonComment({
         comparisonReportId: id,
         userId: user.id,
         authorName,
-        authorRole: isOperator ? "operator" : "tenant",
+        authorRole: "operator",
         content: content.trim(),
-        // Operators can choose internal or public; tenants are always public
-        isInternal: isOperator ? (isInternal === true) : false,
+        isInternal: isInternal === true,
       });
 
       res.json(comment);
@@ -12909,7 +12857,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
   });
 
   // Electronic signature for comparison reports
-  app.post("/api/comparison-reports/:id/sign", isAuthenticated, async (req: any, res) => {
+  app.post("/api/comparison-reports/:id/sign", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
     try {
       const { id } = req.params;
       const { signature } = req.body; // Signature data URL (base64 image) or typed name
@@ -12949,47 +12897,20 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       // Get IP address from request
       const ipAddress = req.ip || req.connection?.remoteAddress || "unknown";
 
-      // Determine who is signing
-      const isOperator = user.role === "owner" || user.role === "clerk";
-      const isTenant = user.role === "tenant";
-
-      if (!isOperator && !isTenant) {
-        return res.status(403).json({ message: "Only operators and tenants can sign comparison reports" });
-      }
-
-      // Check if already signed by this party
-      if (isOperator && report.operatorSignature) {
+      if (report.operatorSignature) {
         return res.status(400).json({ message: "Operator has already signed this report" });
-      }
-      if (isTenant && report.tenantSignature) {
-        return res.status(400).json({ message: "Tenant has already signed this report" });
       }
 
       // Update signature fields
       const updates: any = {};
       const now = new Date();
 
-      if (isOperator) {
-        // Store signature data URL if it's an image, otherwise store typed name
-        const signatureToStore = signature.startsWith('data:image/') ? signature : signatureName;
-        updates.operatorSignature = signatureToStore;
-        updates.operatorSignedAt = now;
-        updates.operatorSignedIp = ipAddress;
-      } else if (isTenant) {
-        // Store signature data URL if it's an image, otherwise store typed name
-        const signatureToStore = signature.startsWith('data:image/') ? signature : signatureName;
-        updates.tenantSignature = signatureToStore;
-        updates.tenantSignedAt = now;
-        updates.tenantSignedIp = ipAddress;
-      }
+      // Store signature data URL if it's an image, otherwise store typed name
+      updates.operatorSignature = signature.startsWith('data:image/') ? signature : signatureName;
+      updates.operatorSignedAt = now;
+      updates.operatorIpAddress = ipAddress;
 
-      // Check if both parties have now signed
-      const bothSigned = (
-        (isOperator || report.operatorSignature) &&
-        (isTenant || report.tenantSignature)
-      );
-
-      if (bothSigned) {
+      if (report.tenantSignature) {
         updates.status = "signed";
       }
 
@@ -13021,23 +12942,12 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify access - for tenants, check property assignment; for others, check organization
-      if (user.role === "tenant") {
-        // For tenants, check if they have assignment to the property
-        const assignments = await db
-          .select({ propertyId: tenantAssignments.propertyId })
-          .from(tenantAssignments)
-          .where(eq(tenantAssignments.tenantId, user.id));
-
-        const tenantPropertyIds = assignments.map(a => a.propertyId);
-        if (!tenantPropertyIds.includes(report.propertyId)) {
-          return res.status(403).json({ message: "Access denied" });
-        }
-      } else {
-        // For non-tenants, verify organization ownership
-        if (report.organizationId !== user.organizationId) {
-          return res.status(403).json({ message: "Access denied" });
-        }
+      const allowed =
+        user.role === "tenant"
+          ? tenantCanSee(report, user.id)
+          : user.role !== "contractor" && report.organizationId === user.organizationId;
+      if (!allowed) {
+        return res.status(403).json({ message: "Access denied" });
       }
 
       // Get report items
@@ -13432,8 +13342,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       const trimmed = url.trim();
       const lower = trimmed.toLowerCase();
       if (trimmed.startsWith('/') && baseUrl) {
-        const absoluteUrl = `${baseUrl}${trimmed}`;
-        return escapeHtml(absoluteUrl);
+        return escapeHtml(signObjectUrl(`${baseUrl}${trimmed}`, REPORT_LINK_MS, baseUrl));
       }
       const safeProtocols = ['https://', 'http://'];
       const isSafeProtocol = safeProtocols.some(protocol => lower.startsWith(protocol));
@@ -13451,7 +13360,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         }
         return '';
       }
-      return escapeHtml(trimmed);
+      return escapeHtml(signObjectUrl(trimmed, REPORT_LINK_MS, baseUrl));
     };
 
     // Calculate stats
@@ -14369,46 +14278,10 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       }
 
       // Calculate totals
-      let totalEstimatedCost = 0;
-      let totalDepreciation = 0;
-      let totalFinalCost = 0;
-      let tenantLiableAmount = 0;
-      let landlordLiableAmount = 0;
-      let sharedLiableAmount = 0;
-      let waivedAmount = 0;
-      let tenantLiableCount = 0;
-      let landlordLiableCount = 0;
-      let sharedCount = 0;
-      let waivedCount = 0;
-
-      items.forEach((item: any) => {
-        const estimatedCost = parseFloat(item.estimatedCost || '0');
-        const depreciationAmount = parseFloat(item.depreciationAmount || '0');
-        const finalCost = parseFloat(item.finalCost || '0');
-
-        totalEstimatedCost += estimatedCost;
-        totalDepreciation += depreciationAmount;
-        totalFinalCost += finalCost;
-
-        switch (item.liability) {
-          case 'tenant':
-            tenantLiableAmount += finalCost;
-            tenantLiableCount++;
-            break;
-          case 'landlord':
-            landlordLiableAmount += finalCost;
-            landlordLiableCount++;
-            break;
-          case 'shared':
-            sharedLiableAmount += finalCost;
-            sharedCount++;
-            break;
-          case 'waived':
-            waivedAmount += finalCost;
-            waivedCount++;
-            break;
-        }
-      });
+      const sum = (key: "estimatedCost" | "depreciation") =>
+        items.reduce((total: number, item: any) => total + (parseFloat(item[key]) || 0), 0);
+      const liability = liabilityTotals(items);
+      const totalFinalCost = Object.values(liability).reduce((total, { amount }) => total + amount, 0);
 
       const senderName = `${user.firstName || ''} ${user.lastName || ''}`.trim() || user.email;
       const companyName = organization.brandingName || organization.name;
@@ -14487,6 +14360,8 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         }
       }
 
+      // A drawn signature is an image, which cannot be shown as text.
+      const typedSignature = (value: string | null) => (value?.startsWith("data:image/") ? "Signed" : value || undefined);
       await sendComparisonReportToFinance(organization.financeEmail, {
         reportId: id,
         propertyName: property?.name || 'Unknown Property',
@@ -14499,23 +14374,16 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         checkOutDate: checkOutInspection?.completedDate
           ? format(new Date(checkOutInspection.completedDate), 'dd MMM yyyy')
           : 'N/A',
-        totalEstimatedCost,
-        totalDepreciation,
+        totalEstimatedCost: sum("estimatedCost"),
+        totalDepreciation: sum("depreciation"),
         totalFinalCost,
-        tenantLiableAmount,
-        landlordLiableAmount,
-        sharedLiableAmount,
-        waivedAmount,
+        liability,
         itemsCount: items.length,
-        tenantLiableCount,
-        landlordLiableCount,
-        sharedCount,
-        waivedCount,
         status: report.status,
         signedByOperator: !!report.operatorSignature,
         signedByTenant: !!report.tenantSignature,
-        operatorSignature: report.operatorSignature || undefined,
-        tenantSignature: report.tenantSignature || undefined,
+        operatorSignature: typedSignature(report.operatorSignature),
+        tenantSignature: typedSignature(report.tenantSignature),
         operatorSignedAt: report.operatorSignedAt
           ? format(new Date(report.operatorSignedAt), 'dd MMM yyyy HH:mm')
           : undefined,
@@ -14573,8 +14441,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
 
       // Handle relative URLs (convert to absolute using baseUrl) - same as inspection report
       if (trimmed.startsWith('/') && baseUrl) {
-        const absoluteUrl = `${baseUrl}${trimmed}`;
-        return escapeHtml(absoluteUrl);
+        return escapeHtml(signObjectUrl(`${baseUrl}${trimmed}`, REPORT_LINK_MS, baseUrl));
       }
 
       // Allow only safe protocols via whitelist
@@ -14601,7 +14468,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       }
 
       // Return escaped URL (escape special chars for HTML attribute safety)
-      return escapeHtml(trimmed);
+      return escapeHtml(signObjectUrl(trimmed, REPORT_LINK_MS, baseUrl));
     };
 
     // Branding for cover page — org logo, or Inspect360 LogoWhite on teal covers
@@ -14639,10 +14506,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
     const totalEstimated = items.reduce((sum, item) => sum + parseFloat(item.estimatedCost || '0'), 0);
     const totalDepreciation = items.reduce((sum, item) => sum + parseFloat(item.depreciation || '0'), 0);
     const totalFinal = items.reduce((sum, item) => sum + parseFloat(item.finalCost || '0'), 0);
-    const tenantLiableCount = items.filter(i => i.liabilityDecision === 'tenant').length;
-    const landlordLiableCount = items.filter(i => i.liabilityDecision === 'landlord').length;
-    const sharedCount = items.filter(i => i.liabilityDecision === 'shared').length;
-    const waivedCount = items.filter(i => i.liabilityDecision === 'waived').length;
+    const decided = liabilityTotals(items);
 
     // Liability badge colors
     const liabilityColors: Record<string, { bg: string; color: string }> = {
@@ -14655,10 +14519,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
     // Generate item rows
     const itemRows = items.map((item, index) => {
       const aiAnalysis = item.aiComparisonJson || {};
-      const liability = liabilityColors[item.liabilityDecision] || liabilityColors.tenant;
-      const liabilityLabel = item.liabilityDecision ?
-        item.liabilityDecision.replace(/_/g, ' ').replace(/\b\w/g, (l: string) => l.toUpperCase()) :
-        'Pending';
+      const liability = liabilityColors[decisionOf(item) ?? ""] ?? { bg: '#e5e7eb', color: '#374151' };
 
       const checkInPhotos = aiAnalysis.checkInPhotos || [];
       const checkOutPhotos = aiAnalysis.checkOutPhotos || [];
@@ -14671,13 +14532,13 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
               <span style="font-weight: 600; font-size: 14px;">${escapeHtml(item.itemRef || item.fieldKey || 'Item')}</span>
             </div>
             <span style="padding: 4px 12px; border-radius: 4px; font-size: 11px; font-weight: 600; background: ${liability.bg}; color: ${liability.color};">
-              ${liabilityLabel}
+              ${liabilityLabel(item)}
             </span>
           </div>
           <div style="padding: 16px; border: 1px solid #e5e7eb; border-radius: 0 0 8px 8px;">
             ${item.aiSummary ? `
               <div style="margin-bottom: 16px;">
-                <div style="font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 4px; font-weight: 600;">AI Analysis</div>
+                <div style="font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 4px; font-weight: 600;">AI analysis (${AI_LABEL})</div>
                 <div style="font-size: 13px; color: #374151; line-height: 1.5;">${escapeHtml(item.aiSummary)}</div>
               </div>
             ` : ''}
@@ -14715,6 +14576,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
               </div>
             </div>
             
+            ${lacksCheckInPhotos({ checkInPhotos, checkOutPhotos }) ? `<div style="font-size: 12px; color: #92400e; margin-bottom: 12px;">${NO_CHECK_IN_PHOTOS}</div>` : ''}
             <div style="display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; padding-top: 12px; border-top: 1px solid #e5e7eb;">
               <div>
                 <div style="font-size: 11px; text-transform: uppercase; color: #666; margin-bottom: 2px;">Estimated Cost</div>
@@ -14732,7 +14594,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
             
             ${aiAnalysis.notes_comparison ? `
               <div style="margin-top: 12px; background: #fef3c7; border-left: 3px solid #f59e0b; padding: 12px; border-radius: 4px;">
-                <div style="font-weight: 500; color: #92400e; margin-bottom: 4px; font-size: 13px;">Notes Comparison:</div>
+                <div style="font-weight: 500; color: #92400e; margin-bottom: 4px; font-size: 13px;">Notes comparison (${AI_LABEL})</div>
                 <div style="color: #78350f; font-size: 14px; white-space: pre-wrap;">${escapeHtml(aiAnalysis.notes_comparison)}</div>
               </div>
             ` : ''}
@@ -14923,29 +14785,27 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         <div class="stat-value" style="color: #f59e0b;">-£${totalDepreciation.toFixed(2)}</div>
       </div>
       <div class="stat-card">
-        <div class="stat-label">Final Amount</div>
+        <div class="stat-label">After Depreciation</div>
         <div class="stat-value">£${totalFinal.toFixed(2)}</div>
       </div>
     </div>
 
     <!-- Liability Breakdown -->
-    <div style="display: grid; grid-template-columns: repeat(4, 1fr); gap: 12px; margin-bottom: 24px;">
-      <div style="padding: 12px; background: #fef2f2; border-radius: 6px; text-align: center;">
-        <div style="font-size: 24px; font-weight: 700; color: #dc2626;">${tenantLiableCount}</div>
-        <div style="font-size: 11px; color: #dc2626; text-transform: uppercase;">Tenant Liable</div>
-      </div>
-      <div style="padding: 12px; background: #eff6ff; border-radius: 6px; text-align: center;">
-        <div style="font-size: 24px; font-weight: 700; color: #2563eb;">${landlordLiableCount}</div>
-        <div style="font-size: 11px; color: #2563eb; text-transform: uppercase;">Landlord</div>
-      </div>
-      <div style="padding: 12px; background: #fefce8; border-radius: 6px; text-align: center;">
-        <div style="font-size: 24px; font-weight: 700; color: #ca8a04;">${sharedCount}</div>
-        <div style="font-size: 11px; color: #ca8a04; text-transform: uppercase;">Shared</div>
-      </div>
-      <div style="padding: 12px; background: #f3f4f6; border-radius: 6px; text-align: center;">
-        <div style="font-size: 24px; font-weight: 700; color: #6b7280;">${waivedCount}</div>
-        <div style="font-size: 11px; color: #6b7280; text-transform: uppercase;">Waived</div>
-      </div>
+    <div style="display: grid; grid-template-columns: repeat(${decided.undecided.count ? 5 : 4}, 1fr); gap: 12px; margin-bottom: 24px;">
+      ${([
+        ["tenant", "Tenant Liable", "#fef2f2", "#dc2626"],
+        ["landlord", "Landlord", "#eff6ff", "#2563eb"],
+        ["shared", "Shared", "#fefce8", "#ca8a04"],
+        ["waived", "Waived", "#f3f4f6", "#6b7280"],
+        ["undecided", NOT_DECIDED, "#f3f4f6", "#374151"],
+      ] as const)
+        .filter(([key]) => key !== "undecided" || decided.undecided.count)
+        .map(([key, label, background, colour]) => `
+      <div style="padding: 12px; background: ${background}; border-radius: 6px; text-align: center; color: ${colour};">
+        <div style="font-size: 24px; font-weight: 700;">£${decided[key].amount.toFixed(2)}</div>
+        <div style="font-size: 11px; text-transform: uppercase;">${label} (${decided[key].count})</div>
+      </div>`)
+        .join("")}
     </div>
 
     <!-- Item-by-Item Comparison -->
@@ -14987,8 +14847,13 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         });
       }
 
-      const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId } = validation.data;
-      const propertyIds = req.body.propertyIds as string[] | undefined;
+      const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId, responsibleUserId } = validation.data;
+      const propertyIds: string[] = Array.isArray(req.body.propertyIds) ? req.body.propertyIds.map(String) : [];
+      for (const place of [{ propertyId, blockId }, ...propertyIds.map((id) => ({ propertyId: id }))]) {
+        const missing = await findForeignPlace(user.organizationId, place);
+        if (missing) return res.status(404).json({ message: missing });
+      }
+      await assertResponsible(user.organizationId, responsibleUserId);
       const issuer =
         req.body?.issuer != null ? String(req.body.issuer).trim() || null : null;
       const evidenceScope =
@@ -14997,14 +14862,6 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         req.body?.evidenceOutcome != null
           ? String(req.body.evidenceOutcome).trim() || null
           : null;
-      const evidenceReviewStatusRaw = String(req.body?.evidenceReviewStatus || "pending")
-        .trim()
-        .toLowerCase();
-      const evidenceReviewStatus = ["none", "pending", "approved", "rejected"].includes(
-        evidenceReviewStatusRaw,
-      )
-        ? evidenceReviewStatusRaw
-        : "pending";
 
       if (expiryDate && isExpiryDateInPast(expiryDate)) {
         return res.status(400).json({ message: "Expiry date cannot be in the past" });
@@ -15029,8 +14886,8 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         issuer,
         evidenceScope,
         evidenceOutcome,
-        evidenceReviewStatus,
-      } as any);
+        responsibleUserId: responsibleUserId || null,
+      });
 
       const clearNotApplicable = async (
         entityType: "property" | "block",
@@ -15054,7 +14911,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       if (blockId) await clearNotApplicable("block", blockId);
 
       // If propertyIds are provided, also create documents for each property
-      if (propertyIds && Array.isArray(propertyIds) && propertyIds.length > 0) {
+      if (propertyIds.length > 0) {
         for (const propId of propertyIds) {
           await storage.createComplianceDocument({
             organizationId: user.organizationId,
@@ -15065,6 +14922,10 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
             validFrom: resolvedValidFrom,
             expiryDate: expiryDate || null,
             uploadedBy: userId,
+            issuer,
+            evidenceScope,
+            evidenceOutcome,
+            responsibleUserId: responsibleUserId || null,
           });
           await clearNotApplicable("property", propId);
         }
@@ -15072,8 +14933,22 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
 
       res.json(doc);
     } catch (error) {
+      if (error instanceof ReviewError) return res.status(error.status).json({ message: error.message });
       console.error("Error creating compliance document:", error);
       res.status(500).json({ message: "Failed to create compliance document" });
+    }
+  });
+
+  /** Who can approve certificates or be responsible for them. */
+  app.get("/api/compliance/people", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res, next) => {
+    try {
+      const people = await compliancePeople(req.user.organizationId);
+      res.json(people.map((person) => ({
+        id: person.id,
+        name: [person.firstName, person.lastName].filter(Boolean).join(" ") || person.email || "Team member",
+      })));
+    } catch (error) {
+      next(error);
     }
   });
 
@@ -15094,7 +14969,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
           pageSize,
           search: text(req.query.search),
           documentType: text(req.query.documentType, 80),
-          status: status === "expired" || status === "current" || status === "expiring" ? status : undefined,
+          status: status && ["expired", "current", "expiring", "no_expiry"].includes(status) ? status : undefined,
           propertyId: text(req.query.propertyId, 80),
           blockId: text(req.query.blockId, 80),
           sortBy: sortBy === "type" || sortBy === "date" || sortBy === "status" || sortBy === "expiry" ? sortBy : "expiry",
@@ -15365,13 +15240,20 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         });
       }
 
-      const updateData: any = { ...validation.data };
+      const updateData = editOf(existingDoc, validation.data, user.id);
+      const missing = await findForeignPlace(user.organizationId, updateData);
+      if (missing) return res.status(404).json({ message: missing });
+      if (updateData.responsibleUserId !== existingDoc.responsibleUserId) {
+        await assertResponsible(user.organizationId, updateData.responsibleUserId);
+      }
       if (updateData.validFrom) {
         updateData.validFrom = new Date(updateData.validFrom);
       }
       if (updateData.expiryDate) {
         updateData.expiryDate = new Date(updateData.expiryDate);
-        if (isExpiryDateInPast(updateData.expiryDate)) {
+        // An expired certificate can still have its other details changed.
+        const sameDay = existingDoc.expiryDate?.toISOString().slice(0, 10) === updateData.expiryDate.toISOString().slice(0, 10);
+        if (!sameDay && isExpiryDateInPast(updateData.expiryDate)) {
           return res.status(400).json({ message: "Expiry date cannot be in the past" });
         }
       }
@@ -15384,6 +15266,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
       const updatedDoc = await storage.updateComplianceDocument(docId, updateData);
       res.json(updatedDoc);
     } catch (error) {
+      if (error instanceof ReviewError) return res.status(error.status).json({ message: error.message });
       console.error("Error updating compliance document:", error);
       res.status(500).json({ message: "Failed to update compliance document" });
     }
@@ -15433,8 +15316,12 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
 
         if (decision === "submit") {
           patch.evidenceReviewStatus = "pending";
+          patch.reviewedAt = null;
+          patch.reviewedBy = null;
           patch.reviewNotes = notes;
+          patch.verifiedAt = null;
         } else if (decision === "approve") {
+          await assertCanApprove(doc, user.id);
           patch.evidenceReviewStatus = "approved";
           patch.reviewedAt = new Date();
           patch.reviewedBy = user.id;
@@ -15451,6 +15338,7 @@ Write how the condition changed. JSON only: {"notes_comparison": "comparison tex
         const updated = await storage.updateComplianceDocument(doc.id, patch as any);
         res.json(updated);
       } catch (error) {
+        if (error instanceof ReviewError) return res.status(error.status).json({ message: error.message });
         console.error("Error reviewing compliance evidence:", error);
         res.status(500).json({ message: "Failed to review compliance evidence" });
       }
@@ -15747,6 +15635,7 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const { propertyId, blockId, title, description, priority, photoUrls, aiSuggestedFixes, aiAnalysisJson, inspectionId, inspectionEntryId, source, dueDate } = validation.data;
+      const category = await repairTypeFor(user.organizationId || "", validation.data.category);
 
       // Must have either propertyId or blockId
       if (!propertyId && !blockId) {
@@ -15782,10 +15671,10 @@ ${optionalNotes || "No details provided."}`;
         reportedBy: userId,
         title,
         description: description || null,
-        priority: priority || "medium",
+        category,
+        priority: user.role === "tenant" ? tenantReportPriority(title, description, priority || "medium") : priority || "medium",
         photoUrls: photoUrls || null,
         aiSuggestedFixes: aiSuggestedFixes || null,
-        category: category || null,
         aiAnalysisJson: aiAnalysisJson || null,
         source: source || (user.role === "tenant" ? "tenant_portal" : "manual"),
         inspectionId: inspectionId || null,
@@ -15793,19 +15682,7 @@ ${optionalNotes || "No details provided."}`;
         dueDate: dueDate ? new Date(dueDate) : null,
       });
 
-      void import("./maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-        notifyMaintenanceAdminsOfNewRequest({
-          organizationId: request.organizationId,
-          requestId: request.id,
-          title: request.title,
-          priority: request.priority,
-          description: request.description,
-          propertyId: request.propertyId,
-          blockId: request.blockId,
-          reportedByUserId: request.reportedBy,
-          source: request.source,
-        }),
-      );
+      void announceNewRepair(request, { fromTenant: user.role === "tenant" });
 
       void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
         scheduleEnsureMaintenanceDiscussion({
@@ -15831,7 +15708,8 @@ ${optionalNotes || "No details provided."}`;
       );
 
       res.json(request);
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.status) return res.status(error.status).json({ message: error.message });
       console.error("Error creating maintenance request:", error);
       res.status(500).json({ message: "Failed to create maintenance request" });
     }
@@ -15902,33 +15780,26 @@ ${optionalNotes || "No details provided."}`;
         }
       }
 
+      const offlineId = offlineRecordId(userId, req.body.offlineId);
+      const alreadySent = offlineId && (await storage.getMaintenanceRequest(offlineId));
+      if (alreadySent) return res.json(alreadySent);
+
       const request = await storage.createMaintenanceRequest({
+        ...(offlineId ? { id: offlineId } : {}),
         organizationId: user.organizationId || "",
         propertyId: propertyId || null,
         blockId: blockId || null,
         reportedBy: userId,
         title,
         description: description || null,
-        priority: priority || "medium",
+        priority: user.role === "tenant" ? tenantReportPriority(title, description, priority || "medium") : priority || "medium",
         photoUrls: photoUrls || null,
         source: source || "inspection",
         inspectionId: inspectionId || null,
         inspectionEntryId: inspectionEntryId || null,
       });
 
-      void import("./maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-        notifyMaintenanceAdminsOfNewRequest({
-          organizationId: request.organizationId,
-          requestId: request.id,
-          title: request.title,
-          priority: request.priority,
-          description: request.description,
-          propertyId: request.propertyId,
-          blockId: request.blockId,
-          reportedByUserId: request.reportedBy,
-          source: request.source,
-        }),
-      );
+      void announceNewRepair(request, { fromTenant: user.role === "tenant" });
 
       void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
         scheduleEnsureMaintenanceDiscussion({
@@ -15968,12 +15839,36 @@ ${optionalNotes || "No details provided."}`;
   // 4. /api/maintenance (least specific - no ID)
   const { registerMaintenancePriceBookRoutes } = await import("./maintenance/priceBookRoutes");
   registerMaintenancePriceBookRoutes(app);
+  const { registerRepairTypeRoutes, repairTypeFor, sendToMatchingTeam } = await import("./maintenance/repairTypes");
+  registerRepairTypeRoutes(app);
   // Literal paths under /api/maintenance/* must register BEFORE /api/maintenance/:id
   const { registerMaintenanceJobFeedbackRoutes } = await import("./maintenance/jobFeedbackRoutes");
   registerMaintenanceJobFeedbackRoutes(app);
 
   // Get single maintenance request by ID - comes AFTER /tags route but BEFORE /maintenance route
   console.log('[Routes] About to register GET /api/maintenance/:id route');
+  // Emergencies reported by tenants. Works with IVY switched off.
+  app.get("/api/maintenance/emergencies", isAuthenticated, requireCompanyModule("maintenance"), requireRole(...EMERGENCY_TEAM), async (req: any, res) => {
+    try {
+      res.json(await listMaintenanceEmergencies(req.user.organizationId));
+    } catch (error) {
+      console.error("Error loading emergency alerts:", error);
+      res.status(500).json({ message: "Failed to load emergency alerts" });
+    }
+  });
+
+  app.post("/api/maintenance/emergencies/:id/acknowledge", isAuthenticated, requireCompanyModule("maintenance"), requireRole(...EMERGENCY_TEAM), async (req: any, res) => {
+    try {
+      const { acknowledgeEmergencyEscalation } = await import("./ivy/emergencyEscalationService");
+      await acknowledgeEmergencyEscalation({ organizationId: req.user.organizationId, escalationId: req.params.id, userId: req.user.id, anyInTeam: true });
+      res.json({ success: true });
+    } catch (error: any) {
+      if (error?.status === 409) return res.status(409).json({ message: "Someone is already dealing with this." });
+      console.error("Error taking an emergency:", error);
+      res.status(500).json({ message: "Could not record that. Please try again." });
+    }
+  });
+
   app.get("/api/maintenance/:id", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
     console.log(`[GET /api/maintenance/:id] Route handler called! URL: ${req.originalUrl}, ID param: ${req.params.id}`);
     
@@ -16050,6 +15945,7 @@ ${optionalNotes || "No details provided."}`;
           propertyId: text(req.query.propertyId, 80),
           blockId: text(req.query.blockId, 80),
           reportedBy: user.role === "tenant" ? user.id : undefined,
+          onlyIds: user.role === "contractor" ? [...(await contractorScope(user)).requestIds] : undefined,
           search: text(req.query.search),
           priority:
             priority === "urgent" || priority === "high" || priority === "medium" || priority === "low"
@@ -16082,6 +15978,10 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Maintenance request not found" });
       }
 
+      const { stockUses } = await import("./stock/catalogue");
+      if (await stockUses("maintenanceRequest", req.params.id)) {
+        return res.status(409).json({ error: "This job has material history, so it can't be deleted.", message: "This job has material history, so it can't be deleted.", code: "STOCK_HISTORY" });
+      }
       await storage.deleteMaintenanceRequest(id);
       res.json({ success: true });
     } catch (error) {
@@ -16149,6 +16049,16 @@ ${optionalNotes || "No details provided."}`;
       // Prevent organizationId from being changed
       const { organizationId: _, ...safeUpdates } = validation.data as any;
 
+      if ("category" in safeUpdates) {
+        if ((safeUpdates.category || null) === (existingRequest.category || null)) {
+          delete safeUpdates.category;
+        } else if (user.role === "contractor") {
+          return res.status(403).json({ message: "Only managers can change the repair type" });
+        } else {
+          safeUpdates.category = await repairTypeFor(user.organizationId, safeUpdates.category);
+        }
+      }
+
       if (
         safeUpdates.status === "completed" ||
         safeUpdates.status === "closed"
@@ -16178,6 +16088,7 @@ ${optionalNotes || "No details provided."}`;
 
       // Use the new updateMaintenanceRequest method for full updates
       const request = await storage.updateMaintenanceRequest(id, safeUpdates);
+      if (safeUpdates.category) await sendToMatchingTeam(request, user.id);
 
       if (
         safeUpdates.assignedTo &&
@@ -16194,7 +16105,8 @@ ${optionalNotes || "No details provided."}`;
       }
 
       res.json(request);
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.status) return res.status(error.status).json({ message: error.message });
       console.error("Error updating maintenance request:", error);
       res.status(500).json({ message: "Failed to update maintenance request" });
     }
@@ -16735,6 +16647,7 @@ ${optionalNotes || "No details provided."}`;
           pageSize,
           search: text(req.query.search),
           tagIds,
+          onlyIds: user.role === "contractor" ? [...(await contractorScope(user)).blockIds] : undefined,
         });
         return res.json(result);
       }
@@ -16892,6 +16805,11 @@ ${optionalNotes || "No details provided."}`;
           documentType: doc.documentType,
           documentUrl: doc.documentUrl,
           validFrom: doc.validFrom ?? doc.createdAt ?? null,
+          uploadedBy: doc.uploadedBy,
+          evidenceReviewStatus: doc.evidenceReviewStatus,
+          reviewedBy: doc.reviewedBy,
+          reviewNotes: doc.reviewNotes,
+          responsibleUserId: doc.responsibleUserId,
           expiryDate: doc.expiryDate,
           status,
           uploadedAt: doc.createdAt,
@@ -17192,9 +17110,16 @@ ${optionalNotes || "No details provided."}`;
         });
       }
 
+      const { status } = parseResult.data;
+      if (existing.status === "archived" && status !== undefined) {
+        const { assertUnitChange } = await import("./billing/managedUnitService");
+        await assertUnitChange(user.organizationId, { block: { id: existing.id, status } });
+      }
+
       const block = await storage.updateBlock(req.params.id, parseResult.data);
       res.json(block);
     } catch (error: any) {
+      if (error instanceof BillingError) return sendBillingError(res, error, "Failed to update block");
       console.error("Error updating block:", error);
       res.status(500).json({ error: "Failed to update block" });
     }
@@ -17244,6 +17169,10 @@ ${optionalNotes || "No details provided."}`;
         });
       }
 
+      const { stockUses } = await import("./stock/catalogue");
+      if (await stockUses("block", req.params.id)) {
+        return res.status(409).json({ error: "This block has External Inventory stores or history, so it can't be deleted.", message: "This block has External Inventory stores or history, so it can't be deleted.", code: "STOCK_HISTORY" });
+      }
       await storage.deleteBlock(req.params.id);
       res.status(204).send();
     } catch (error) {
@@ -18069,6 +17998,7 @@ ${optionalNotes || "No details provided."}`;
         fileUrl: fileUrl, // Return absolute URL in response
       });
     } catch (error) {
+      if (error instanceof ObjectRequestError) return res.status(error.status).json({ error: error.message, message: error.message });
       console.error("Error uploading tenancy attachment:", error);
       res.status(500).json({ error: "Failed to upload attachment" });
     }
@@ -18127,6 +18057,10 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const validatedData = insertAssetInventorySchema.parse(req.body);
+      const foreignPlace = await findForeignPlace(user.organizationId, validatedData);
+      if (foreignPlace) {
+        return res.status(404).json({ error: foreignPlace });
+      }
 
       if (validatedData.assetStatus === "retired" && !String(validatedData.retirementReason || "").trim()) {
         return res.status(400).json({ error: "Retirement requires a reason" });
@@ -18246,7 +18180,12 @@ ${optionalNotes || "No details provided."}`;
         }
       }
 
+      const offlineId = offlineRecordId(userId, req.body.offlineId);
+      const alreadySent = offlineId && (await storage.getAssetInventory(offlineId));
+      if (alreadySent) return res.json(alreadySent);
+
       const asset = await storage.createAssetInventory({
+        ...(offlineId ? { id: offlineId } : {}),
         organizationId: user.organizationId,
         name,
         category: category || null,
@@ -18382,6 +18321,7 @@ ${optionalNotes || "No details provided."}`;
           scopeId: scopeId && scopeId !== "all" ? scopeId : undefined,
           location: location && location !== "all" ? location : undefined,
           focusId: String(req.query.focusId || "").trim().slice(0, 80) || undefined,
+          onlyPlaces: user.role === "contractor" ? await contractorScope(user) : undefined,
         });
         return res.json(result);
       }
@@ -18557,6 +18497,10 @@ ${optionalNotes || "No details provided."}`;
 
       // Validate and coerce dates
       const validatedData = insertAssetInventorySchema.partial().parse(updateData);
+      const foreignPlace = await findForeignPlace(user.organizationId, validatedData);
+      if (foreignPlace) {
+        return res.status(404).json({ error: foreignPlace });
+      }
 
       const nextStatus = validatedData.assetStatus ?? existing.assetStatus;
       if (nextStatus === "retired") {
@@ -18638,6 +18582,10 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ error: "Access denied" });
       }
 
+      const { stockUses } = await import("./stock/catalogue");
+      if (await stockUses("asset", req.params.id)) {
+        return res.status(409).json({ error: "Materials have been used on this asset, so it can't be deleted.", message: "Materials have been used on this asset, so it can't be deleted.", code: "STOCK_HISTORY" });
+      }
       await storage.deleteAssetInventory(req.params.id);
       res.status(204).send();
     } catch (error) {
@@ -18776,6 +18724,10 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const validatedData = insertInventorySchema.parse(req.body);
+      const foreignPlace = await findForeignPlace(user.organizationId, validatedData);
+      if (foreignPlace) {
+        return res.status(404).json({ error: foreignPlace });
+      }
 
       const inventory = await storage.createInventory({
         ...validatedData,
@@ -18899,9 +18851,16 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ error: "No organization found" });
       }
 
-      // Note: This requires fetching the item first to verify access via parent inventory
-      // For efficiency, we could add a getInventoryItem method to storage
-      const validatedData = insertInventoryItemSchema.partial().parse(req.body);
+      const existing = await storage.getInventoryItem(req.params.id);
+      const inventory = existing && (await storage.getInventory(existing.inventoryId));
+      if (!inventory) {
+        return res.status(404).json({ error: "Inventory item not found" });
+      }
+      if (inventory.organizationId !== user.organizationId) {
+        return res.status(403).json({ error: "Access denied" });
+      }
+
+      const { inventoryId: _inventoryId, ...validatedData } = insertInventoryItemSchema.partial().parse(req.body);
 
       const item = await storage.updateInventoryItem(req.params.id, validatedData);
       res.json(item);
@@ -19159,17 +19118,9 @@ ${optionalNotes || "No details provided."}`;
 
       if (assignmentMethod === "auto") {
         try {
-          const { fanOutWorkOrderAcceptOffers } = await import(
-            "./maintenance/workOrderAcceptOffers"
-          );
+          const { offerWorkOrderToTeam } = await import("./maintenance/assignmentOfferService");
           // Non-blocking: failures must not undo WO creation
-          void fanOutWorkOrderAcceptOffers({
-            organizationId: user.organizationId,
-            workOrderId: workOrder.id,
-            teamId: validatedData.teamId!,
-            createdByUserId: userId,
-            req,
-          }).catch((fanErr) => {
+          void offerWorkOrderToTeam({ organizationId: user.organizationId, workOrderId: workOrder.id }).catch((fanErr) => {
             console.error(
               `[wo-accept] fan-out failed for ${workOrder.id}:`,
               fanErr instanceof Error ? fanErr.message : fanErr,
@@ -19425,6 +19376,27 @@ ${optionalNotes || "No details provided."}`;
       }
     },
   );
+
+  // Who has been offered the job, and what they said
+  app.get("/api/work-orders/:id/offers", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "maintenance_admin"), requireOwnRecord("id", (id) => storage.getWorkOrder(id)), async (req: any, res, next) => {
+    try {
+      const { listOffers } = await import("./maintenance/assignmentOfferService");
+      res.json(await listOffers(req.params.id));
+    } catch (error) {
+      next(error);
+    }
+  });
+
+  app.post("/api/work-orders/:id/offers/ask-again", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "maintenance_admin"), requireOwnRecord("id", (id) => storage.getWorkOrder(id)), async (req: any, res, next) => {
+    try {
+      const { askAgain, listOffers } = await import("./maintenance/assignmentOfferService");
+      const problem = await askAgain(req.user.organizationId, req.params.id);
+      if (problem) return res.status(409).json({ message: problem });
+      res.json(await listOffers(req.params.id));
+    } catch (error) {
+      next(error);
+    }
+  });
 
   app.patch("/api/work-orders/:id/status", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
     try {
@@ -19688,6 +19660,10 @@ ${optionalNotes || "No details provided."}`;
         });
       }
 
+      const { stockUses } = await import("./stock/catalogue");
+      if (await stockUses("workOrder", req.params.id)) {
+        return res.status(409).json({ error: "This work order has material history, so it can't be deleted.", message: "This work order has material history, so it can't be deleted.", code: "STOCK_HISTORY" });
+      }
       await storage.deleteWorkOrder(req.params.id);
       res.json({ success: true });
     } catch (error) {
@@ -19784,17 +19760,19 @@ ${optionalNotes || "No details provided."}`;
         });
       }
 
+      // Who does the job, and by when, is for managers. The app sends these back unchanged on every save.
+      const managed = user.role === "contractor" ? {} : req.body;
       const { updateWorkOrderFields } = await import("./workOrderCertificateService");
       const updated = await updateWorkOrderFields({
         organizationId: user.organizationId,
         workOrderId: req.params.id,
         userId: user.id,
         userRole: user.role || "",
-        teamId: req.body.teamId,
-        assignedToId: req.body.assignedToId,
-        contractorId: req.body.contractorId,
+        teamId: managed.teamId,
+        assignedToId: managed.assignedToId,
+        contractorId: managed.contractorId,
         status: statusChanging ? req.body.status : undefined,
-        slaDue: req.body.slaDue,
+        slaDue: managed.slaDue,
         costEstimate: costChanging ? incomingCost : undefined,
       });
       res.json(updated);
@@ -20104,7 +20082,8 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ error: "Access denied" });
       }
 
-      const updated = await storage.updateTag(req.params.id, req.body);
+      const { id: _id, organizationId: _organizationId, ...updates } = req.body;
+      const updated = await storage.updateTag(req.params.id, updates);
       res.json(updated);
     } catch (error) {
       console.error("Error updating tag:", error);
@@ -20158,7 +20137,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from block
-  app.delete("/api/blocks/:blockId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+  app.delete("/api/blocks/:blockId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), requireOwnRecord("blockId", (id) => storage.getBlock(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromBlock(req.params.blockId, req.params.tagId);
       res.json({ success: true });
@@ -20169,7 +20148,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for block
-  app.get("/api/blocks/:blockId/tags", isAuthenticated, async (req: any, res) => {
+  app.get("/api/blocks/:blockId/tags", isAuthenticated, requireOwnRecord("blockId", (id) => storage.getBlock(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForBlock(req.params.blockId);
       res.json(tags);
@@ -20203,7 +20182,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from property
-  app.delete("/api/properties/:propertyId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+  app.delete("/api/properties/:propertyId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), requireOwnRecord("propertyId", (id) => storage.getProperty(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromProperty(req.params.propertyId, req.params.tagId);
       res.json({ success: true });
@@ -20214,7 +20193,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for property
-  app.get("/api/properties/:propertyId/tags", isAuthenticated, async (req: any, res) => {
+  app.get("/api/properties/:propertyId/tags", isAuthenticated, requireOwnRecord("propertyId", (id) => storage.getProperty(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForProperty(req.params.propertyId);
       res.json(tags);
@@ -20248,7 +20227,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from user
-  app.delete("/api/users/:userId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), async (req: any, res) => {
+  app.delete("/api/users/:userId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk"), requireOwnRecord("userId", (id) => storage.getUser(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromUser(req.params.userId, req.params.tagId);
       res.json({ success: true });
@@ -20259,7 +20238,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for user
-  app.get("/api/users/:userId/tags", isAuthenticated, async (req: any, res) => {
+  app.get("/api/users/:userId/tags", isAuthenticated, requireOwnRecord("userId", (id) => storage.getUser(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForUser(req.params.userId);
       res.json(tags);
@@ -20270,7 +20249,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Add tag to compliance document
-  app.post("/api/compliance/:complianceId/tags/:tagId", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res) => {
+  app.post("/api/compliance/:complianceId/tags/:tagId", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), requireOwnRecord("complianceId", (id) => storage.getComplianceDocument(id)), requireOwnRecord("tagId", (id) => storage.getTag(id)), async (req: any, res) => {
     try {
       await storage.addTagToComplianceDocument(req.params.complianceId, req.params.tagId);
       res.json({ success: true });
@@ -20281,7 +20260,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from compliance document
-  app.delete("/api/compliance/:complianceId/tags/:tagId", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res) => {
+  app.delete("/api/compliance/:complianceId/tags/:tagId", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), requireOwnRecord("complianceId", (id) => storage.getComplianceDocument(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromComplianceDocument(req.params.complianceId, req.params.tagId);
       res.json({ success: true });
@@ -20292,7 +20271,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for compliance document
-  app.get("/api/compliance/:complianceId/tags", isAuthenticated, requireCompanyModule("compliance"), async (req: any, res) => {
+  app.get("/api/compliance/:complianceId/tags", isAuthenticated, requireCompanyModule("compliance"), requireOwnRecord("complianceId", (id) => storage.getComplianceDocument(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForComplianceDocument(req.params.complianceId);
       res.json(tags);
@@ -20411,7 +20390,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Add tag to asset inventory
-  app.post("/api/asset-inventory/:assetId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "contractor"), async (req: any, res) => {
+  app.post("/api/asset-inventory/:assetId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "contractor"), requireOwnRecord("assetId", (id) => storage.getAssetInventory(id)), requireOwnRecord("tagId", (id) => storage.getTag(id)), async (req: any, res) => {
     try {
       await storage.addTagToAssetInventory(req.params.assetId, req.params.tagId);
       res.json({ success: true });
@@ -20422,7 +20401,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from asset inventory
-  app.delete("/api/asset-inventory/:assetId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "contractor"), async (req: any, res) => {
+  app.delete("/api/asset-inventory/:assetId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "contractor"), requireOwnRecord("assetId", (id) => storage.getAssetInventory(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromAssetInventory(req.params.assetId, req.params.tagId);
       res.json({ success: true });
@@ -20433,7 +20412,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for asset inventory
-  app.get("/api/asset-inventory/:assetId/tags", isAuthenticated, async (req: any, res) => {
+  app.get("/api/asset-inventory/:assetId/tags", isAuthenticated, requireOwnRecord("assetId", (id) => storage.getAssetInventory(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForAssetInventory(req.params.assetId);
       res.json(tags);
@@ -20444,7 +20423,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Add tag to maintenance request
-  app.post("/api/maintenance/:requestId/tags/:tagId", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "contractor", "maintenance_admin"), async (req: any, res) => {
+  app.post("/api/maintenance/:requestId/tags/:tagId", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "contractor", "maintenance_admin"), requireOwnRecord("requestId", (id) => storage.getMaintenanceRequest(id)), requireOwnRecord("tagId", (id) => storage.getTag(id)), async (req: any, res) => {
     try {
       await storage.addTagToMaintenanceRequest(req.params.requestId, req.params.tagId);
       res.json({ success: true });
@@ -20455,7 +20434,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from maintenance request
-  app.delete("/api/maintenance/:requestId/tags/:tagId", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "contractor"), async (req: any, res) => {
+  app.delete("/api/maintenance/:requestId/tags/:tagId", isAuthenticated, requireCompanyModule("maintenance"), requireRole("owner", "clerk", "contractor"), requireOwnRecord("requestId", (id) => storage.getMaintenanceRequest(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromMaintenanceRequest(req.params.requestId, req.params.tagId);
       res.json({ success: true });
@@ -20466,7 +20445,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for maintenance request
-  app.get("/api/maintenance/:requestId/tags", isAuthenticated, requireCompanyModule("maintenance"), async (req: any, res) => {
+  app.get("/api/maintenance/:requestId/tags", isAuthenticated, requireCompanyModule("maintenance"), requireOwnRecord("requestId", (id) => storage.getMaintenanceRequest(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForMaintenanceRequest(req.params.requestId);
       res.json(tags);
@@ -20477,7 +20456,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Add tag to contact
-  app.post("/api/contacts/:contactId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
+  app.post("/api/contacts/:contactId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "compliance"), requireOwnRecord("contactId", (id) => storage.getContact(id)), requireOwnRecord("tagId", (id) => storage.getTag(id)), async (req: any, res) => {
     try {
       await storage.addTagToContact(req.params.contactId, req.params.tagId);
       res.json({ success: true });
@@ -20488,7 +20467,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Remove tag from contact
-  app.delete("/api/contacts/:contactId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "compliance"), async (req: any, res) => {
+  app.delete("/api/contacts/:contactId/tags/:tagId", isAuthenticated, requireRole("owner", "clerk", "compliance"), requireOwnRecord("contactId", (id) => storage.getContact(id)), async (req: any, res) => {
     try {
       await storage.removeTagFromContact(req.params.contactId, req.params.tagId);
       res.json({ success: true });
@@ -20499,7 +20478,7 @@ ${optionalNotes || "No details provided."}`;
   });
 
   // Get tags for contact
-  app.get("/api/contacts/:contactId/tags", isAuthenticated, async (req: any, res) => {
+  app.get("/api/contacts/:contactId/tags", isAuthenticated, requireOwnRecord("contactId", (id) => storage.getContact(id)), async (req: any, res) => {
     try {
       const tags = await storage.getTagsForContact(req.params.contactId);
       res.json(tags);
@@ -20706,6 +20685,9 @@ ${optionalNotes || "No details provided."}`;
         avgResolutionDays = Math.round(totalDays / completedMaintenance.length * 10) / 10;
       }
 
+      const pendingIvyDecisions = await import("./ivy/decisionService")
+        .then((m) => m.countOpenDecisions(orgId))
+        .catch(() => undefined);
       const unassignedMaintenanceCount = openMaintenance.filter(
         (m) => !(m as any).assignedTo,
       ).length;
@@ -20836,6 +20818,15 @@ ${optionalNotes || "No details provided."}`;
         ? await listOverdueRentPeriodsForOrganization(orgId, overdueRentPropertyIds)
         : [];
 
+      // Only the first few of each list are sent, so put the ones that matter most first.
+      const time = (value: Date | string | null | undefined) => (value ? new Date(value).getTime() : 0);
+      const priorityRank = (p: string | null) => (p === "urgent" ? 0 : p === "high" ? 1 : 2);
+      overdueInspections.sort((a, b) => time(a.scheduledDate) - time(b.scheduledDate));
+      overdueCompliance.sort((a, b) => time(a.expiryDate) - time(b.expiryDate));
+      urgentMaintenance.sort(
+        (a, b) => priorityRank(a.priority) - priorityRank(b.priority) || time(a.createdAt) - time(b.createdAt),
+      );
+
       const statsPayload = {
         // Summary counts
         totals: {
@@ -20914,6 +20905,28 @@ ${optionalNotes || "No details provided."}`;
           inspectionsDueNext30Days: inspectionsDueNext30Days.length,
           complianceExpiringNext30Days: complianceModuleOn ? complianceExpiringNext30Days.length : 0,
           complianceExpiringNext90Days: complianceModuleOn ? complianceExpiringNext90Days.length : 0,
+          nextInspections: [...inspectionsDueNext7Days]
+            .sort((a, b) => time(a.scheduledDate) - time(b.scheduledDate))
+            .slice(0, 3)
+            .map((i) => ({
+              id: i.id,
+              propertyId: i.propertyId,
+              blockId: i.blockId,
+              type: i.type,
+              scheduledDate: i.scheduledDate,
+            })),
+          nextExpiries: complianceModuleOn
+            ? [...complianceExpiringNext30Days]
+                .sort((a, b) => time(a.expiryDate) - time(b.expiryDate))
+                .slice(0, 3)
+                .map((c) => ({
+                  id: c.id,
+                  propertyId: c.propertyId,
+                  blockId: c.blockId,
+                  documentType: c.documentType,
+                  expiryDate: c.expiryDate,
+                }))
+            : [],
         },
 
         // KPIs
@@ -20925,6 +20938,7 @@ ${optionalNotes || "No details provided."}`;
           openMaintenanceCount: openMaintenance.length,
           inProgressMaintenanceCount: inProgressMaintenance.length,
           unassignedMaintenanceCount,
+          pendingIvyDecisions,
         },
 
         // Risk summary
@@ -21187,7 +21201,8 @@ ${optionalNotes || "No details provided."}`;
       if (!existing || existing.organizationId !== user.organizationId) {
         return res.status(404).json({ message: "Category not found" });
       }
-      const category = await storage.updateTemplateCategory(req.params.id, req.body);
+      const { id: _id, organizationId: _organizationId, ...updates } = req.body;
+      const category = await storage.updateTemplateCategory(req.params.id, updates);
       res.json(category);
     } catch (error) {
       console.error("Error updating template category:", error);
@@ -21415,6 +21430,11 @@ ${optionalNotes || "No details provided."}`;
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
       }
+      const link = await storage.getTemplateInventoryLink(req.params.id);
+      const template = link && (await storage.getInspectionTemplate(link.templateId));
+      if (!template || template.organizationId !== user.organizationId) {
+        return res.status(404).json({ message: "Link not found" });
+      }
       await storage.deleteTemplateInventoryLink(req.params.id);
       res.status(204).send();
     } catch (error) {
@@ -21430,24 +21450,9 @@ ${optionalNotes || "No details provided."}`;
       const userId = req.user.id;
       const user = await storage.getUser(userId);
 
-      if (!user) {
-        return res.status(403).json({ message: "Access denied" });
-      }
-
-      // For tenants: performer capture OR review workflow
-      if (user.role === "tenant") {
-        const inspection = await storage.getInspection(inspectionId);
-        if (!inspection) {
-          return res.status(404).json({ message: "Inspection not found" });
-        }
-        if (!isInspectionPerformer(user, inspection)) {
-          const tenancy = await storage.getTenancyByTenantId(userId);
-          if (!canTenantReviewInspection(user, inspection, tenancy?.propertyId)) {
-            return res.status(403).json({ message: "Access denied" });
-          }
-        }
-      } else if (!user?.organizationId) {
-        return res.status(403).json({ message: "User not in organization" });
+      const access = await inspectionAccess(user, inspectionId, "view");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
       }
 
       // Set cache-control headers to prevent caching
@@ -21672,6 +21677,19 @@ ${optionalNotes || "No details provided."}`;
         return res.status(400).json({ message: "entries must be an array" });
       }
       const validatedEntries = entries.map(e => insertInspectionEntrySchema.parse(e));
+      for (const inspectionId of new Set(validatedEntries.map((e) => e.inspectionId))) {
+        const access = await inspectionWriteAccess(user, inspectionId);
+        if (!access.ok) {
+          return res.status(access.status).json({ message: access.message });
+        }
+      }
+      // A retry may only update the entry it created, never one in another inspection.
+      for (const entry of validatedEntries) {
+        const saved = entry.offlineId ? await storage.getEntriesByOfflineId(entry.offlineId) : undefined;
+        if (saved && saved.inspectionId !== entry.inspectionId) {
+          return res.status(403).json({ message: "Access denied" });
+        }
+      }
       const created = await storage.createInspectionEntriesBatch(validatedEntries);
       res.status(201).json(created);
     } catch (error) {
@@ -21686,7 +21704,11 @@ ${optionalNotes || "No details provided."}`;
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
       }
-      const entry = await storage.updateInspectionEntry(req.params.id, req.body);
+      const result = await entryChanges(user, await storage.getInspectionEntry(req.params.id), req.body);
+      if (!result.ok) {
+        return res.status(result.status).json({ message: result.message });
+      }
+      const entry = await storage.updateInspectionEntry(req.params.id, result.changes);
       res.json(entry);
     } catch (error) {
       console.error("Error updating inspection entry:", error);
@@ -21700,7 +21722,11 @@ ${optionalNotes || "No details provided."}`;
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
       }
-      const entry = await storage.updateInspectionEntry(req.params.id, req.body);
+      const result = await entryChanges(user, await storage.getInspectionEntry(req.params.id), req.body);
+      if (!result.ok) {
+        return res.status(result.status).json({ message: result.message });
+      }
+      const entry = await storage.updateInspectionEntry(req.params.id, result.changes);
       res.json(entry);
     } catch (error) {
       console.error("Error updating inspection entry:", error);
@@ -21713,6 +21739,14 @@ ${optionalNotes || "No details provided."}`;
       const user = await storage.getUser(req.user.id);
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
+      }
+      const entry = await storage.getInspectionEntry(req.params.id);
+      if (!entry) {
+        return res.status(404).json({ message: "Entry not found" });
+      }
+      const access = await inspectionWriteAccess(user, entry.inspectionId);
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
       }
       await storage.deleteInspectionEntry(req.params.id);
       res.status(204).send();
@@ -21729,6 +21763,10 @@ ${optionalNotes || "No details provided."}`;
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
       }
+      const access = await inspectionAccess(user, req.params.inspectionId, "view");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
+      }
       const analyses = await storage.getAiImageAnalysesByInspection(req.params.inspectionId);
       res.json(analyses);
     } catch (error) {
@@ -21742,6 +21780,14 @@ ${optionalNotes || "No details provided."}`;
       const user = await storage.getUser(req.user.id);
       if (!user?.organizationId) {
         return res.status(403).json({ message: "User not in organization" });
+      }
+      const entry = await storage.getInspectionEntry(req.params.entryId);
+      if (!entry) {
+        return res.status(404).json({ message: "Entry not found" });
+      }
+      const access = await inspectionAccess(user, entry.inspectionId, "view");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
       }
       const analyses = await storage.getAiImageAnalysesByEntry(req.params.entryId);
       res.json(analyses);
@@ -21761,9 +21807,13 @@ ${optionalNotes || "No details provided."}`;
       const { inspectionId, inspectionEntryId, imageUrl, context } = req.body;
 
       // Verify user has access to this inspection
-      const inspection = await storage.getInspection(inspectionId);
-      if (!inspection) {
-        return res.status(404).json({ message: "Inspection not found" });
+      const access = await inspectionAccess(user, inspectionId, "perform");
+      if (!access.ok) {
+        return res.status(access.status).json({ message: access.message });
+      }
+      const { inspection } = access;
+      if (inspectionEntryId && (await storage.getInspectionEntry(inspectionEntryId))?.inspectionId !== inspectionId) {
+        return res.status(404).json({ message: "Entry not found" });
       }
 
       // Convert image URL to base64 data URL (for internal object storage)
@@ -21918,38 +21968,19 @@ ${optionalNotes || "No details provided."}`;
   // ==================== OBJECT STORAGE ROUTES ====================
 
   async function serveObjectEntity(req: any, res: any, objectPath: string) {
-    const sessionAdmin = (req.session as any)?.adminUser;
-    const userId =
-      req.user?.claims?.sub || req.user?.id || sessionAdmin?.id || undefined;
     const objectStorageService = new ObjectStorageService();
     try {
       const objectFile = await objectStorageService.getObjectEntityFile(objectPath);
-
-      // Community banners are public by default (for tenant portal access)
-      const isCommunityBanner = objectPath.includes("/community-banners/");
-
-      let canAccess = false;
-      if (isCommunityBanner) {
-        const aclPolicy = await getObjectAclPolicy(objectFile);
-        if (!aclPolicy || aclPolicy.visibility === "public") {
-          canAccess = true;
-        } else {
-          canAccess = await objectStorageService.canAccessObjectEntity({
-            objectFile,
-            userId: userId,
-            requestedPermission: ObjectPermission.READ,
-          });
-        }
-      } else {
-        canAccess = await objectStorageService.canAccessObjectEntity({
-          objectFile,
-          userId: userId,
-          requestedPermission: ObjectPermission.READ,
-        });
-      }
-
+      const { canOpenObject } = await import("./objectAccess");
+      const canAccess = await canOpenObject({
+        path: objectPath,
+        policy: await getObjectAclPolicy(objectFile),
+        query: req.query,
+        user: req.user,
+        isAdmin: !!(req.session as any)?.adminUser,
+      });
       if (!canAccess) {
-        return res.sendStatus(401);
+        return res.sendStatus(req.user ? 403 : 401);
       }
       objectStorageService.downloadObject(objectFile, res);
     } catch (error) {
@@ -22015,7 +22046,7 @@ ${optionalNotes || "No details provided."}`;
   // Supports both POST (multer) and PUT (raw body) for compatibility with Uppy AwsS3 plugin
   app.post("/api/objects/upload-direct", isAuthenticated, upload.single('file'), async (req: any, res: any) => {
     try {
-      const objectId = req.query.objectId || randomUUID();
+      const objectId = parseClientObjectId(req.query.objectId);
       const objectStorageService = new ObjectStorageService();
 
       if (!req.file) {
@@ -22023,9 +22054,10 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const normalizedPath = await objectStorageService.saveUploadedFile(
-        objectId as string,
+        objectId,
         req.file.buffer,
-        req.file.mimetype
+        req.file.mimetype,
+        { userId: req.user?.claims?.sub || req.user?.id }
       );
 
       // Generate ETag for S3 compatibility (Uppy AwsS3 plugin requires this)
@@ -22054,6 +22086,7 @@ ${optionalNotes || "No details provided."}`;
         uploadURL: normalizedPath
       });
     } catch (error) {
+      if (error instanceof ObjectRequestError) return res.status(error.status).json({ error: error.message, message: error.message });
       console.error("Error in upload-direct:", error);
       res.status(500).json({ error: "Internal server error" });
     }
@@ -22649,13 +22682,21 @@ ${optionalNotes || "No details provided."}`;
     };
 
     try {
-      const objectId = req.query.objectId || randomUUID();
+      const objectId = parseClientObjectId(req.query.objectId);
       const objectStorageService = new ObjectStorageService();
 
       // For PUT requests, read raw body
       const chunks: Buffer[] = [];
 
+      // Nothing accepted is larger than this, so a longer body is not read into memory.
+      let received = 0;
       req.on('data', (chunk: Buffer) => {
+        received += chunk.length;
+        if (received > UPLOAD_MAX_BYTES.media) {
+          chunks.length = 0;
+          sendError(413, "This file is too large. The limit is 100MB.");
+          return req.destroy();
+        }
         chunks.push(chunk);
       });
 
@@ -22671,9 +22712,10 @@ ${optionalNotes || "No details provided."}`;
           const contentType = req.headers['content-type'] || 'application/octet-stream';
 
           const normalizedPath = await objectStorageService.saveUploadedFile(
-            objectId as string,
+            objectId,
             fileBuffer,
-            contentType
+            contentType,
+            { userId: req.user?.claims?.sub || req.user?.id || (req.session as any)?.adminUser?.id }
           );
 
           // Generate ETag for S3 compatibility (Uppy AwsS3 plugin requires this)
@@ -22704,7 +22746,7 @@ ${optionalNotes || "No details provided."}`;
           }
         } catch (error: any) {
           console.error("Error in upload-direct PUT (end handler):", error);
-          sendError(500, error.message || "Internal server error");
+          sendError(error instanceof ObjectRequestError ? error.status : 500, error.message || "Internal server error");
         }
       });
 
@@ -22721,7 +22763,7 @@ ${optionalNotes || "No details provided."}`;
       });
     } catch (error: any) {
       console.error("Error in upload-direct PUT (outer catch):", error);
-      sendError(500, error.message || "Internal server error");
+      sendError(error instanceof ObjectRequestError ? error.status : 500, error.message || "Internal server error");
     }
   });
 
@@ -22737,7 +22779,7 @@ ${optionalNotes || "No details provided."}`;
 
     try {
       const objectStorageService = new ObjectStorageService();
-      const objectPath = await objectStorageService.trySetObjectEntityAclPolicy(
+      const objectPath = await objectStorageService.claimObjectEntity(
         photoUrl,
         {
           owner: userId,
@@ -22780,9 +22822,11 @@ ${optionalNotes || "No details provided."}`;
       if (buffer.length < 100) {
         return res.status(400).json({ error: "Audio file too small or corrupted" });
       }
-      const objectId = (req.query.objectId as string) || randomUUID();
+      const objectId = parseClientObjectId(req.query.objectId);
       const objectStorageService = new ObjectStorageService();
-      const normalizedPath = await objectStorageService.saveUploadedFile(objectId, buffer, mimeType);
+      const normalizedPath = await objectStorageService.saveUploadedFile(objectId, buffer, mimeType, {
+        userId: req.user?.claims?.sub || req.user?.id,
+      });
       const userId = req.user?.claims?.sub || req.user?.id;
       if (userId) {
         try {
@@ -22797,7 +22841,7 @@ ${optionalNotes || "No details provided."}`;
       res.json({ url: normalizedPath, path: normalizedPath, objectId });
     } catch (error: any) {
       console.error("Error in upload-audio-base64:", error);
-      res.status(500).json({ error: error.message || "Failed to upload audio" });
+      res.status(error instanceof ObjectRequestError ? error.status : 500).json({ error: error.message || "Failed to upload audio" });
     }
   });
 
@@ -22807,7 +22851,7 @@ ${optionalNotes || "No details provided."}`;
     res.set('Content-Type', 'application/json');
 
     try {
-      const objectId = req.query.objectId || randomUUID();
+      const objectId = parseClientObjectId(req.query.objectId);
       const objectStorageService = new ObjectStorageService();
 
       if (!req.file) {
@@ -22815,9 +22859,10 @@ ${optionalNotes || "No details provided."}`;
       }
 
       const normalizedPath = await objectStorageService.saveUploadedFile(
-        objectId as string,
+        objectId,
         req.file.buffer,
-        req.file.mimetype
+        req.file.mimetype,
+        { userId: req.user?.claims?.sub || req.user?.id }
       );
 
       // Set ACL to public by default
@@ -22842,7 +22887,7 @@ ${optionalNotes || "No details provided."}`;
       console.error("Error uploading file:", error);
       // Ensure we always return JSON, even on errors
       res.set('Content-Type', 'application/json');
-      res.status(500).json({ error: error.message || "Failed to upload file" });
+      res.status(error instanceof ObjectRequestError ? error.status : 500).json({ error: error.message || "Failed to upload file" });
     }
   });
 
@@ -22882,6 +22927,7 @@ ${optionalNotes || "No details provided."}`;
         bucket: "local",
       });
     } catch (error) {
+      if (error instanceof ObjectRequestError) return res.status(error.status).json({ error: error.message, message: error.message });
       console.error("Error in S3-compatible upload:", error);
       res.status(500).json({ error: "Failed to upload file" });
     }
@@ -22900,7 +22946,7 @@ ${optionalNotes || "No details provided."}`;
   // Fix existing photos - make them public
   app.post("/api/objects/fix-acls", isAuthenticated, async (req: any, res) => {
     try {
-      const userId = req.user?.claims?.sub;
+      const userId = req.user.id;
       const user = await storage.getUser(req.user.id);
       if (!user?.organizationId) {
         return res.status(403).json({ error: "No organization found" });
@@ -22935,7 +22981,7 @@ ${optionalNotes || "No details provided."}`;
 
       for (const photoPath of photosToFix) {
         try {
-          await objectStorageService.trySetObjectEntityAclPolicy(
+          await objectStorageService.claimObjectEntity(
             photoPath,
             {
               owner: userId,
@@ -23051,6 +23097,8 @@ ${optionalNotes || "No details provided."}`;
   registerCommunicationsRoutes(app);
   const { registerBlockManagementRoutes } = await import("./blockManagement/routes");
   registerBlockManagementRoutes(app);
+  const { registerStockRoutes } = await import("./stock/routes");
+  registerStockRoutes(app);
   const { registerRentRoutes } = await import("./rent/routes");
   registerRentRoutes(app);
 
@@ -23099,7 +23147,10 @@ ${optionalNotes || "No details provided."}`;
       }
 
       // Normalize email to lowercase for case-insensitive matching
-      const normalizedEmail = email.toLowerCase().trim();
+      const normalizedEmail = String(email).toLowerCase().trim();
+
+      const attempt = await beginLogin(req, "admin", normalizedEmail);
+      if (!attempt) return res.status(429).json({ message: TOO_MANY_LOGINS });
 
       const adminUser = await storage.getAdminByEmail(normalizedEmail);
 
@@ -23116,6 +23167,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(401).json({ message: "Invalid password." });
       }
 
+      attempt.passed();
       console.log(`[Admin Login] Successful login for admin: ${normalizedEmail}`);
 
       // Set admin session
@@ -23197,6 +23249,11 @@ ${optionalNotes || "No details provided."}`;
   // ==================== ADMIN INSTANCE MANAGEMENT ====================
 
   // Get all instances (organizations) with owner details
+  /** Which settings are missing or not set up on this server. Names and effects only, never values. */
+  app.get("/api/admin/settings-status", isAdminAuthenticated, (_req, res) => {
+    res.json(checkSettings());
+  });
+
   app.get("/api/admin/instances", isAdminAuthenticated, async (req, res) => {
     try {
       const orgs = await storage.getAllOrganizationsWithOwners();
@@ -23400,7 +23457,13 @@ ${optionalNotes || "No details provided."}`;
         } else if (creditsToAdjust < 0) {
           // For reducing credits, consume them — hard-fail if unable
           const creditsToConsume = Math.abs(creditsToAdjust);
-          await subscriptionService.consumeInspectionCredits(req.params.id, creditsToConsume, "admin_adjustment");
+          await subscriptionService.removeCredits({
+            organizationId: req.params.id,
+            quantity: creditsToConsume,
+            kind: "inspection",
+            reason: notes,
+            adminId,
+          });
           console.log(`[Admin] Consumed ${creditsToConsume} credits from org ${req.params.id} (new total: ${targetCredits})`);
         }
 
@@ -23463,13 +23526,13 @@ ${optionalNotes || "No details provided."}`;
           });
           console.log(`[Admin] Granted ${smsToAdjust} SMS credits to org ${req.params.id} (new total: ${targetSms})`);
         } else if (smsToAdjust < 0) {
-          await creditRules.consumeKindCredits({
+          const { subscriptionService } = await import("./subscriptionService");
+          await subscriptionService.removeCredits({
             organizationId: req.params.id,
-            kind: "sms",
             quantity: Math.abs(smsToAdjust),
-            linkedEntityType: "admin_adjustment",
-            linkedEntityId: adminId,
-            notes,
+            kind: "sms",
+            reason: notes,
+            adminId,
           });
           console.log(`[Admin] Consumed ${Math.abs(smsToAdjust)} SMS credits from org ${req.params.id} (new total: ${targetSms})`);
         }
@@ -23606,7 +23669,14 @@ ${optionalNotes || "No details provided."}`;
       }
       const limit = parseInt(req.query.limit as string) || 50;
       const ledger = await storage.getCreditLedgerByOrganization(req.params.id, limit);
-      res.json(ledger);
+      const admins = new Map((await storage.getAllAdmins()).map((a) => [a.id, `${a.firstName} ${a.lastName}`.trim() || a.email]));
+      const changedBy = (entry: any): string | null => {
+        // Older SMS reductions kept the admin only here.
+        const id = entry.createdBy ?? (entry.linkedEntityType === "admin_adjustment" ? entry.linkedEntityId : null);
+        const user = entry.createdByUser;
+        return admins.get(id) ?? (user ? `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || user.email : null);
+      };
+      res.json(ledger.map((entry) => ({ ...entry, changedBy: changedBy(entry) })));
     } catch (error: any) {
       console.error("Error fetching admin credit ledger:", error);
       res.status(500).json({ message: "Failed to fetch credit ledger" });
@@ -28156,8 +28226,8 @@ ${optionalNotes || "No details provided."}`;
       let expired = 0;
 
       for (const entry of ledger) {
-        if (entry.quantity < 0) {
-          // Negative quantities are consumption
+        // Credits taken away by an admin or a refund were not used
+        if (entry.quantity < 0 && entry.source !== "adjustment") {
           consumed += Math.abs(entry.quantity);
         }
       }
@@ -32493,7 +32563,7 @@ ${optionalNotes || "No details provided."}`;
       }
 
       // Return sanitized user data
-      const { password, ...userWithoutPassword } = targetUser;
+      const { password, resetToken, resetTokenExpiry, ...userWithoutPassword } = targetUser;
       res.json(userWithoutPassword);
     } catch (error: any) {
       console.error("Error fetching user:", error);
@@ -33054,43 +33124,31 @@ ${optionalNotes || "No details provided."}`;
             .where(eq(teams.id, id))
             .returning();
 
-          // 2. Update members - delete all and recreate
-          await tx.delete(teamMembers).where(eq(teamMembers.teamId, id));
-
-          // Add new user members
-          if (userIds && Array.isArray(userIds) && userIds.length > 0) {
-            await tx.insert(teamMembers).values(
-              userIds.map(userId => ({
-                teamId: id,
-                userId,
-                contactId: null,
-                role: 'member' as const,
-              }))
-            );
+          // 2. Add and remove members. People who stay keep their row, because their
+          // working hours, holidays and job offers belong to it.
+          const current = await tx.select().from(teamMembers).where(eq(teamMembers.teamId, id));
+          const leaving = current.filter((m) =>
+            m.userId ? userIds && !userIds.includes(m.userId) : contactIds && !contactIds.includes(m.contactId || ""),
+          );
+          if (leaving.length > 0) {
+            await tx.delete(teamMembers).where(inArray(teamMembers.id, leaving.map((m) => m.id)));
           }
+          const joining = [
+            ...Array.from(new Set(userIds))
+              .filter((userId) => !current.some((m) => m.userId === userId))
+              .map((userId) => ({ teamId: id, userId, contactId: null, role: 'member' as const })),
+            ...Array.from(new Set(contactIds))
+              .filter((contactId) => !current.some((m) => !m.userId && m.contactId === contactId))
+              .map((contactId) => ({ teamId: id, userId: null, contactId, role: 'contractor' as const })),
+          ];
+          if (joining.length > 0) await tx.insert(teamMembers).values(joining);
 
-          // Add new contractor members
-          if (contactIds && Array.isArray(contactIds) && contactIds.length > 0) {
-            await tx.insert(teamMembers).values(
-              contactIds.map(contactId => ({
-                teamId: id,
-                userId: null,
-                contactId,
-                role: 'contractor' as const,
-              }))
-            );
-          }
-
-          // 3. Update categories - delete all and recreate
-          await tx.delete(teamCategories).where(eq(teamCategories.teamId, id));
-
-          if (categories && Array.isArray(categories) && categories.length > 0) {
-            await tx.insert(teamCategories).values(
-              categories.map(category => ({
-                teamId: id,
-                category,
-              }))
-            );
+          // 3. Replace the repair types this team handles
+          if (categories) {
+            await tx.delete(teamCategories).where(eq(teamCategories.teamId, id));
+            if (categories.length > 0) {
+              await tx.insert(teamCategories).values(categories.map((category) => ({ teamId: id, category })));
+            }
           }
 
           // Return updated team with counts
@@ -33219,6 +33277,11 @@ ${optionalNotes || "No details provided."}`;
         return res.status(400).json({ message: "Must provide either userId or contactId, not both" });
       }
 
+      const person = userId ? await storage.getUser(userId) : await storage.getContact(contactId);
+      if (!person || person.organizationId !== user.organizationId) {
+        return res.status(404).json({ message: "Person not found" });
+      }
+
       const member = await storage.addTeamMember({
         teamId,
         userId: userId || null,
@@ -33258,6 +33321,9 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ message: "Access denied" });
       }
 
+      if (!(await storage.getTeamMembers(teamId)).some((m) => m.id === memberId)) {
+        return res.status(404).json({ message: "Team member not found" });
+      }
       await storage.removeTeamMember(memberId);
       res.json({ success: true });
     } catch (error: any) {
@@ -33393,6 +33459,9 @@ ${optionalNotes || "No details provided."}`;
         return res.status(403).json({ message: "Access denied" });
       }
 
+      if (!(await storage.getTeamCategories(teamId)).some((c) => c.id === categoryId)) {
+        return res.status(404).json({ message: "Team category not found" });
+      }
       await storage.removeTeamCategory(categoryId);
       res.json({ success: true });
     } catch (error: any) {
@@ -33601,7 +33670,7 @@ ${optionalNotes || "No details provided."}`;
               },
             );
             const comparisonReports = filterComparisonReportsForTenantProperty(
-              await storage.getComparisonReportsByTenant(user.id),
+              await Promise.all((await storage.getComparisonReportsByTenant(user.id)).map(reportForTenant)),
               { tenantId: user.id, propertyId: tenancy.propertyId },
             );
 
@@ -33786,7 +33855,9 @@ ${optionalNotes || "No details provided."}`;
 
       // Normalize email for case-insensitive lookup
       // This looks up the user in the same 'users' table where they were created
-      const normalizedEmail = email.toLowerCase().trim();
+      const normalizedEmail = String(email).toLowerCase().trim();
+      const attempt = await beginLogin(req, "user", normalizedEmail);
+      if (!attempt) return res.status(429).json({ message: TOO_MANY_LOGINS });
       console.log(`[Tenant Login] Attempting login for email: ${normalizedEmail}`);
 
       const user = await storage.getUserByEmail(normalizedEmail);
@@ -33820,6 +33891,7 @@ ${optionalNotes || "No details provided."}`;
         console.log(`[Tenant Login] Password mismatch for user: ${user.email}`);
         return res.status(401).json({ message: "Invalid password." });
       }
+      attempt.passed();
 
       if (!user.isActive) {
         console.log(`[Tenant Login] User account is inactive: ${user.email}`);
@@ -34054,7 +34126,7 @@ ${optionalNotes || "No details provided."}`;
 
       const title = typeof req.body?.title === "string" ? req.body.title.trim() : "";
       const description = typeof req.body?.description === "string" ? req.body.description.trim() : "";
-      const category = typeof req.body?.category === "string" ? req.body.category.trim() : "";
+      const category = await repairTypeFor(user.organizationId, req.body?.category);
       const priorityRaw = typeof req.body?.priority === "string" ? req.body.priority : "medium";
       const photoUrls = Array.isArray(req.body?.photoUrls)
         ? req.body.photoUrls.filter((url: unknown) => typeof url === "string" && url.length > 0)
@@ -34068,15 +34140,8 @@ ${optionalNotes || "No details provided."}`;
         return res.status(400).json({ message: "Title is required" });
       }
 
-      const allowedPriorities = ["low", "medium", "high"];
-      const priority = allowedPriorities.includes(priorityRaw) ? priorityRaw : "medium";
-      if (category) {
-        const orgCategories = await storage.getInspectionCategories(user.organizationId);
-        const allowed = orgCategories.map((row) => row.name.toLowerCase());
-        if (allowed.length && !allowed.includes(category.toLowerCase())) {
-          return res.status(400).json({ message: "Category is not valid for this organisation" });
-        }
-      }
+      const allowedPriorities = ["low", "medium", "high", "urgent"];
+      const priority = tenantReportPriority(title, description, allowedPriorities.includes(priorityRaw) ? priorityRaw : "medium");
 
       const tenancy = pickPreferredTenancy(await storage.getTenantAssignmentsByTenantId(userId));
       if (!tenancy?.propertyId) {
@@ -34099,7 +34164,7 @@ ${optionalNotes || "No details provided."}`;
       const maintenanceRequest = await storage.createMaintenanceRequest({
         title,
         description: description || null,
-        category: category || null,
+        category,
         priority,
         status: "open",
         propertyId: property.id,
@@ -34110,20 +34175,7 @@ ${optionalNotes || "No details provided."}`;
         aiSuggestedFixes,
         source: "tenant_portal",
       });
-
-      void import("./maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-        notifyMaintenanceAdminsOfNewRequest({
-          organizationId: maintenanceRequest.organizationId,
-          requestId: maintenanceRequest.id,
-          title: maintenanceRequest.title,
-          priority: maintenanceRequest.priority,
-          description: maintenanceRequest.description,
-          propertyId: maintenanceRequest.propertyId,
-          blockId: maintenanceRequest.blockId,
-          reportedByUserId: maintenanceRequest.reportedBy,
-          source: maintenanceRequest.source,
-        }),
-      );
+      void announceNewRepair(maintenanceRequest, { fromTenant: true });
 
       void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
         scheduleEnsureMaintenanceDiscussion({
@@ -34176,7 +34228,8 @@ ${optionalNotes || "No details provided."}`;
       );
 
       res.status(201).json(maintenanceRequest);
-    } catch (error) {
+    } catch (error: any) {
+      if (error?.status) return res.status(error.status).json({ message: error.message });
       console.error("Error creating tenant maintenance request:", error);
       res.status(500).json({ message: "Failed to create maintenance request" });
     }
@@ -34201,7 +34254,7 @@ ${optionalNotes || "No details provided."}`;
         reports.map(async (report) => {
           const property = await storage.getProperty(report.propertyId);
           return {
-            ...report,
+            ...(await reportForTenant(report)),
             property: property ? { id: property.id, name: property.name, address: property.address } : null,
           };
         })
@@ -34230,17 +34283,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify tenant has access to this report - check if tenant has assignment to the property
-      // Get tenant assignments for this tenant
-      const assignments = await db
-        .select({ propertyId: tenantAssignments.propertyId })
-        .from(tenantAssignments)
-        .where(eq(tenantAssignments.tenantId, userId));
-
-      const tenantPropertyIds = assignments.map(a => a.propertyId);
-      const tenantHasAccess = tenantPropertyIds.includes(report.propertyId);
-
-      if (!tenantHasAccess) {
+      if (!tenantCanSee(report, userId)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -34309,7 +34352,7 @@ ${optionalNotes || "No details provided."}`;
       const property = await storage.getProperty(report.propertyId);
 
       res.json({
-        ...report,
+        ...(await reportForTenant(report)),
         items: itemsWithPhotos,
         property: property ? { id: property.id, name: property.name, address: property.address } : null,
       });
@@ -34335,16 +34378,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify tenant has access to this report - check if tenant has assignment to the property
-      const assignments = await db
-        .select({ propertyId: tenantAssignments.propertyId })
-        .from(tenantAssignments)
-        .where(eq(tenantAssignments.tenantId, userId));
-
-      const tenantPropertyIds = assignments.map(a => a.propertyId);
-      const tenantHasAccess = tenantPropertyIds.includes(report.propertyId);
-
-      if (!tenantHasAccess) {
+      if (!tenantCanSee(report, userId)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -34383,16 +34417,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify tenant has access to this report - check if tenant has assignment to the property
-      const assignments = await db
-        .select({ propertyId: tenantAssignments.propertyId })
-        .from(tenantAssignments)
-        .where(eq(tenantAssignments.tenantId, userId));
-
-      const tenantPropertyIds = assignments.map(a => a.propertyId);
-      const tenantHasAccess = tenantPropertyIds.includes(report.propertyId);
-
-      if (!tenantHasAccess) {
+      if (!tenantCanSee(report, userId)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -34440,16 +34465,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify tenant has access to this report - check if tenant has assignment to the property
-      const assignments = await db
-        .select({ propertyId: tenantAssignments.propertyId })
-        .from(tenantAssignments)
-        .where(eq(tenantAssignments.tenantId, userId));
-
-      const tenantPropertyIds = assignments.map(a => a.propertyId);
-      const tenantHasAccess = tenantPropertyIds.includes(report.propertyId);
-
-      if (!tenantHasAccess) {
+      if (!tenantCanSee(report, userId)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -34530,8 +34546,9 @@ ${optionalNotes || "No details provided."}`;
           i.status === "completed" &&
           i.tenantApprovalStatus === "pending"
       );
+      const theirs = await Promise.all(pendingInspections.map((i) => tenantReviewsInspection(user, i)));
 
-      res.json(pendingInspections);
+      res.json(pendingInspections.filter((_, index) => theirs[index]));
     } catch (error: any) {
       console.error("Error fetching tenant check-ins:", error);
       res.status(500).json({ message: "Failed to fetch check-in inspections" });
@@ -34728,16 +34745,7 @@ ${optionalNotes || "No details provided."}`;
         return res.status(404).json({ message: "Comparison report not found" });
       }
 
-      // Verify tenant has access to this report
-      const assignments = await db
-        .select({ propertyId: tenantAssignments.propertyId })
-        .from(tenantAssignments)
-        .where(eq(tenantAssignments.tenantId, userId));
-
-      const tenantPropertyIds = assignments.map(a => a.propertyId);
-      const tenantHasAccess = tenantPropertyIds.includes(report.propertyId);
-
-      if (!tenantHasAccess) {
+      if (!tenantCanSee(report, userId)) {
         return res.status(403).json({ message: "Access denied" });
       }
 
@@ -38184,396 +38192,7 @@ Recommendation: Obtain quotes from local contractors for ${itemDescription}.`;
     }
   });
 
-  // ==================== EXCEL IMPORT ROUTES ====================
-
-  // Download Excel template for entity type
-  app.get("/api/imports/templates/:entity", isAuthenticated, async (req: any, res) => {
-    try {
-      const { entity } = req.params;
-      const XLSX = await import("xlsx");
-
-      let headers: string[] = [];
-      let exampleRow: any[] = [];
-      let filename = "";
-
-      switch (entity) {
-        case "tenants":
-          headers = ["firstName*", "lastName*", "email*", "phone", "propertyName", "leaseStartDate", "leaseEndDate", "notes"];
-          exampleRow = ["John", "Doe", "john.doe@example.com", "+44 7123 456789", "Flat 1A, Oak House", "2024-01-01", "2025-01-01", "Example tenant notes"];
-          filename = "tenants_import_template.xlsx";
-          break;
-        case "properties":
-          headers = ["name*", "address*", "blockName", "propertyType", "sqft", "notes"];
-          exampleRow = ["Flat 1A", "123 High Street, London, SW1A 1AA", "Oak House", "apartment", "850", "Ground floor unit"];
-          filename = "properties_import_template.xlsx";
-          break;
-        case "blocks":
-          headers = ["name*", "address*", "totalUnits", "notes"];
-          exampleRow = ["Oak House", "100 High Street, London, SW1A 1AA", "24", "Main residential block"];
-          filename = "blocks_import_template.xlsx";
-          break;
-        case "assets":
-          headers = ["propertyName*", "name*", "category", "location", "condition*", "cleanliness", "serialNumber", "modelNumber", "supplier", "purchasePrice", "notes"];
-          exampleRow = ["Flat 1A, Oak House", "Samsung Refrigerator", "Appliances", "Kitchen", "5", "5", "RF123456", "RS27T5200SR", "Currys", "799.99", "Under warranty"];
-          filename = "assets_import_template.xlsx";
-          break;
-        default:
-          return res.status(400).json({ message: "Invalid entity type. Valid types: tenants, properties, blocks, assets" });
-      }
-
-      const ws = XLSX.utils.aoa_to_sheet([headers, exampleRow]);
-      const wb = XLSX.utils.book_new();
-      XLSX.utils.book_append_sheet(wb, ws, "Import Data");
-
-      // Add instructions sheet
-      const instructions = [
-        ["Import Instructions"],
-        [""],
-        ["1. Fields marked with * are required"],
-        ["2. Delete the example row before importing your data"],
-        ["3. Dates should be in YYYY-MM-DD format"],
-        ["4. Condition and cleanliness ratings: 1=Very Poor, 2=Poor, 3=Fair, 4=Good, 5=Excellent"],
-        ["5. Property and block names must match existing records exactly (for reference fields)"],
-        ["6. Email addresses must be unique for tenant imports"],
-      ];
-      const wsInstructions = XLSX.utils.aoa_to_sheet(instructions);
-      XLSX.utils.book_append_sheet(wb, wsInstructions, "Instructions");
-
-      const buffer = XLSX.write(wb, { type: "buffer", bookType: "xlsx" });
-
-      res.setHeader("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet");
-      res.setHeader("Content-Disposition", `attachment; filename="${filename}"`);
-      res.send(buffer);
-    } catch (error: any) {
-      console.error("Error generating template:", error);
-      res.status(500).json({ message: "Failed to generate template" });
-    }
-  });
-
-  // Validate and preview Excel import
-  app.post("/api/imports/:entity/validate", isAuthenticated, upload.single("file"), async (req: any, res) => {
-    try {
-      const { entity } = req.params;
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
-      if (!user?.organizationId) {
-        return res.status(403).json({ message: "User not in organization" });
-      }
-
-      if (!req.file) {
-        return res.status(400).json({ message: "No file uploaded" });
-      }
-
-      const XLSX = await import("xlsx");
-      const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
-      const sheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[sheetName];
-      const data: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-
-      if (data.length < 2) {
-        return res.status(400).json({ message: "File must have at least a header row and one data row" });
-      }
-
-      const headers = data[0].map((h: string) => String(h).replace("*", "").trim().toLowerCase());
-      const rows = data.slice(1).filter((row: any[]) => row.some(cell => cell !== undefined && cell !== ""));
-
-      const validRows: any[] = [];
-      const errors: { row: number; column: string; message: string }[] = [];
-
-      // Get existing data for reference validation
-      const existingProperties = await storage.getPropertiesByOrganization(user.organizationId);
-      const existingBlocks = await storage.getBlocksByOrganization(user.organizationId);
-
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const rowNum = i + 2; // Account for 0-index and header row
-        const rowData: any = {};
-
-        // Map row values to headers
-        headers.forEach((header: string, idx: number) => {
-          rowData[header] = row[idx];
-        });
-
-        let hasError = false;
-
-        switch (entity) {
-          case "tenants":
-            if (!rowData.firstname) {
-              errors.push({ row: rowNum, column: "firstName", message: "First name is required" });
-              hasError = true;
-            }
-            if (!rowData.lastname) {
-              errors.push({ row: rowNum, column: "lastName", message: "Last name is required" });
-              hasError = true;
-            }
-            if (!rowData.email) {
-              errors.push({ row: rowNum, column: "email", message: "Email is required" });
-              hasError = true;
-            } else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rowData.email)) {
-              errors.push({ row: rowNum, column: "email", message: "Invalid email format" });
-              hasError = true;
-            }
-            if (rowData.propertyname) {
-              const prop = existingProperties.find((p: any) =>
-                p.name.toLowerCase() === rowData.propertyname.toLowerCase()
-              );
-              if (!prop) {
-                errors.push({ row: rowNum, column: "propertyName", message: `Property "${rowData.propertyname}" not found` });
-                hasError = true;
-              } else {
-                rowData.propertyId = prop.id;
-              }
-            }
-            break;
-
-          case "properties":
-            if (!rowData.name) {
-              errors.push({ row: rowNum, column: "name", message: "Property name is required" });
-              hasError = true;
-            }
-            if (!rowData.address) {
-              errors.push({ row: rowNum, column: "address", message: "Address is required" });
-              hasError = true;
-            }
-            if (rowData.blockname) {
-              const block = existingBlocks.find((b: any) =>
-                b.name.toLowerCase() === rowData.blockname.toLowerCase()
-              );
-              if (!block) {
-                errors.push({ row: rowNum, column: "blockName", message: `Block "${rowData.blockname}" not found` });
-                hasError = true;
-              } else {
-                rowData.blockId = block.id;
-              }
-            }
-            break;
-
-          case "blocks":
-            if (!rowData.name) {
-              errors.push({ row: rowNum, column: "name", message: "Block name is required" });
-              hasError = true;
-            }
-            if (!rowData.address) {
-              errors.push({ row: rowNum, column: "address", message: "Address is required" });
-              hasError = true;
-            }
-            break;
-
-          case "assets":
-            if (!rowData.propertyname) {
-              errors.push({ row: rowNum, column: "propertyName", message: "Property name is required" });
-              hasError = true;
-            } else {
-              const prop = existingProperties.find((p: any) =>
-                p.name.toLowerCase() === rowData.propertyname.toLowerCase()
-              );
-              if (!prop) {
-                errors.push({ row: rowNum, column: "propertyName", message: `Property "${rowData.propertyname}" not found` });
-                hasError = true;
-              } else {
-                rowData.propertyId = prop.id;
-              }
-            }
-            if (!rowData.name) {
-              errors.push({ row: rowNum, column: "name", message: "Asset name is required" });
-              hasError = true;
-            }
-            if (!rowData.condition || !["1", "2", "3", "4", "5"].includes(String(rowData.condition))) {
-              errors.push({ row: rowNum, column: "condition", message: "Condition must be 1-5" });
-              hasError = true;
-            }
-            break;
-        }
-
-        if (!hasError) {
-          validRows.push({ rowNum, data: rowData });
-        }
-      }
-
-      res.json({
-        totalRows: rows.length,
-        validRows: validRows.length,
-        errorCount: errors.length,
-        errors: errors.slice(0, 100), // Limit to first 100 errors
-        preview: validRows.slice(0, 10), // Preview first 10 valid rows
-      });
-    } catch (error: any) {
-      console.error("Error validating import:", error);
-      res.status(500).json({ message: "Failed to validate import file" });
-    }
-  });
-
-  // Commit Excel import
-  app.post("/api/imports/:entity/commit", isAuthenticated, upload.single("file"), async (req: any, res) => {
-    try {
-      const { entity } = req.params;
-      const userId = req.user.id;
-      const user = await storage.getUser(userId);
-
-      if (!user?.organizationId) {
-        return res.status(403).json({ message: "User not in organization" });
-      }
-
-      if (!req.file) {
-        return res.status(400).json({ message: "No file uploaded" });
-      }
-
-      const XLSX = await import("xlsx");
-      const workbook = XLSX.read(req.file.buffer, { type: "buffer" });
-      const sheetName = workbook.SheetNames[0];
-      const worksheet = workbook.Sheets[sheetName];
-      const data: any[][] = XLSX.utils.sheet_to_json(worksheet, { header: 1 });
-
-      const headers = data[0].map((h: string) => String(h).replace("*", "").trim().toLowerCase());
-      const rows = data.slice(1).filter((row: any[]) => row.some(cell => cell !== undefined && cell !== ""));
-
-      const existingProperties = await storage.getPropertiesByOrganization(user.organizationId);
-      const existingBlocks = await storage.getBlocksByOrganization(user.organizationId);
-
-      let successCount = 0;
-      let errorCount = 0;
-      const errors: { row: number; message: string }[] = [];
-
-      for (let i = 0; i < rows.length; i++) {
-        const row = rows[i];
-        const rowNum = i + 2;
-        const rowData: any = {};
-
-        headers.forEach((header: string, idx: number) => {
-          rowData[header] = row[idx];
-        });
-
-        try {
-          switch (entity) {
-            case "tenants":
-              if (!rowData.firstname || !rowData.lastname || !rowData.email) {
-                throw new Error("Missing required fields");
-              }
-
-              // Create tenant user
-              const bcrypt = await import("bcryptjs");
-              const tempPassword = await bcrypt.hash("TempPassword123!", 10);
-              const tenantUser = await storage.createUser({
-                username: rowData.email,
-                email: rowData.email,
-                password: tempPassword,
-                firstName: rowData.firstname,
-                lastName: rowData.lastname,
-                phone: rowData.phone || null,
-                role: "tenant",
-                organizationId: user.organizationId,
-                isActive: true,
-                onboardingCompleted: false,
-              });
-
-              // Create tenant assignment if property specified
-              if (rowData.propertyid) {
-                await storage.createTenantAssignment({
-                  organizationId: user.organizationId,
-                  tenantId: tenantUser.id,
-                  propertyId: rowData.propertyid,
-                  leaseStartDate: rowData.leasestartdate ? new Date(rowData.leasestartdate) : null,
-                  leaseEndDate: rowData.leaseenddate ? new Date(rowData.leaseenddate) : null,
-                  notes: rowData.notes || null,
-                  isActive: true,
-                });
-              }
-              successCount++;
-              break;
-
-            case "properties":
-              if (!rowData.name || !rowData.address) {
-                throw new Error("Missing required fields");
-              }
-
-              let blockId = null;
-              if (rowData.blockname) {
-                const block = existingBlocks.find((b: any) =>
-                  b.name.toLowerCase() === rowData.blockname.toLowerCase()
-                );
-                if (block) blockId = block.id;
-              }
-
-              await storage.createProperty({
-                organizationId: user.organizationId,
-                name: rowData.name,
-                address: rowData.address,
-                blockId,
-                propertyType: rowData.propertytype || null,
-                sqft: rowData.sqft ? parseInt(rowData.sqft) : null,
-              });
-              successCount++;
-              break;
-
-            case "blocks":
-              if (!rowData.name || !rowData.address) {
-                throw new Error("Missing required fields");
-              }
-
-              await storage.createBlock({
-                organizationId: user.organizationId,
-                name: rowData.name,
-                address: rowData.address,
-                notes: rowData.notes || null,
-              });
-              successCount++;
-              break;
-
-            case "assets":
-              if (!rowData.name || !rowData.condition) {
-                throw new Error("Missing required fields");
-              }
-
-              let assetPropertyId = null;
-              if (rowData.propertyname) {
-                const prop = existingProperties.find((p: any) =>
-                  p.name.toLowerCase() === rowData.propertyname.toLowerCase()
-                );
-                if (prop) assetPropertyId = prop.id;
-              }
-
-              const conditionMap: { [key: string]: string } = {
-                "1": "very_poor", "2": "poor", "3": "fair", "4": "good", "5": "excellent"
-              };
-              const cleanlinessMap: { [key: string]: string } = {
-                "1": "very_dirty", "2": "dirty", "3": "acceptable", "4": "clean", "5": "spotless"
-              };
-
-              await storage.createAssetInventory({
-                organizationId: user.organizationId,
-                propertyId: assetPropertyId,
-                name: rowData.name,
-                category: rowData.category || null,
-                location: rowData.location || null,
-                condition: (conditionMap[String(rowData.condition)] as any) || ("fair" as const),
-                cleanliness: rowData.cleanliness ? (cleanlinessMap[String(rowData.cleanliness)] as any) : null,
-                serialNumber: rowData.serialnumber || null,
-                modelNumber: rowData.modelnumber || null,
-                supplier: rowData.supplier || null,
-                purchasePrice: rowData.purchaseprice ? String(rowData.purchaseprice) : null,
-                description: rowData.notes || null,
-              });
-              successCount++;
-              break;
-          }
-        } catch (err: any) {
-          errorCount++;
-          errors.push({ row: rowNum, message: err.message });
-        }
-      }
-
-      res.json({
-        success: true,
-        imported: successCount,
-        failed: errorCount,
-        errors: errors.slice(0, 50),
-      });
-    } catch (error: any) {
-      console.error("Error committing import:", error);
-      res.status(500).json({ message: "Failed to import data" });
-    }
-  });
+  registerImportRoutes(app);
 
   // ==================== COMMUNITY DISCUSSION ROUTES ====================
 
@@ -39276,6 +38895,11 @@ Recommendation: Obtain quotes from local contractors for ${itemDescription}.`;
     try {
       const user = req.user as User;
       const { action, notes } = req.body;
+
+      const flags = await storage.getCommunityFlags(user.organizationId!, false);
+      if (!flags.some((f) => f.id === req.params.id)) {
+        return res.status(404).json({ message: "Flag not found" });
+      }
 
       const flag = await storage.resolveCommunityFlag(req.params.id, user.id, notes || '');
 

@@ -122,7 +122,7 @@ export default function ComparisonFormPage() {
                     ) : (
                       checkInInspections.map((inspection) => (
                         <SelectItem key={inspection.id} value={inspection.id}>
-                          {format(new Date(inspection.scheduledDate), "MMM d, yyyy")}
+                          {format(new Date(inspection.scheduledDate), "d MMM yyyy")}
                         </SelectItem>
                       ))
                     )}
@@ -143,7 +143,7 @@ export default function ComparisonFormPage() {
                     ) : (
                       checkOutInspections.map((inspection) => (
                         <SelectItem key={inspection.id} value={inspection.id}>
-                          {format(new Date(inspection.scheduledDate), "MMM d, yyyy")}
+                          {format(new Date(inspection.scheduledDate), "d MMM yyyy")}
                         </SelectItem>
                       ))
                     )}

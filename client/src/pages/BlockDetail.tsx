@@ -1,3 +1,5 @@
+import { PageHeader } from "@/components/PageHeader";
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { PreviewableImage } from "@/components/ImagePreview";
 import { useEffect, useState } from "react";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
@@ -18,6 +20,7 @@ import { ObjectUploader } from "@/components/ObjectUploader";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
+import { BlockStock } from "@/pages/block-management/inventory/StockEmbeds";
 import { SiteMaintenanceFinancePanel } from "@/components/maintenance-quotes/SiteMaintenanceFinancePanel";
 import { MapPreview } from "@/components/MapPreview";
 import { type Tag } from "@shared/schema";
@@ -25,7 +28,7 @@ import {
   ArrowLeft, Building2, MapPin, Users, CheckCircle2, Calendar as CalendarIcon, 
   AlertTriangle, FileCheck, ClipboardCheck, Upload,
   Wrench, Package, FileText, Activity, ExternalLink, LayoutDashboard,
-  Layers, Landmark, User, Calendar
+  Layers, Landmark, User, Calendar, Warehouse
 } from "lucide-react";
 import {
   computeDocumentComplianceRate,
@@ -127,6 +130,11 @@ interface ComplianceDoc {
   propertyId?: string | null;
   blockId?: string | null;
   sourceWorkOrderId?: string | null;
+  uploadedBy?: string | null;
+  evidenceReviewStatus?: string | null;
+  reviewedBy?: string | null;
+  reviewNotes?: string | null;
+  responsibleUserId?: string | null;
 }
 
 export default function BlockDetail() {
@@ -137,8 +145,9 @@ export default function BlockDetail() {
   const [propertyPage, setPropertyPage] = useState(1);
   const [selectedComplianceDoc, setSelectedComplianceDoc] = useState<string | null>(null);
   const { toast } = useToast();
-  const { complianceEnabled, maintenanceEnabled, tenanciesEnabled, blockManagementEnabled } =
+  const { complianceEnabled, maintenanceEnabled, tenanciesEnabled, blockManagementEnabled, organization } =
     useCompanyModules();
+  const stockEnabled = organization?.bmInventoryEnabled === true;
   const blocksListHref = blockManagementEnabled
     ? "/block-management/overview"
     : "/blocks";
@@ -151,6 +160,7 @@ export default function BlockDetail() {
       if (urlTab === "locations") return "locations";
       if (urlTab === "people" && tenanciesEnabled) return "people";
       if (urlTab === "assets") return "assets";
+      if (urlTab === "stock" && stockEnabled) return "stock";
       if (urlTab === "inspections" || urlTab === "inspection-schedule") return "inspections";
       if (urlTab === "compliance" || urlTab === "compliance-schedule") {
         return complianceEnabled ? "compliance" : "overview";
@@ -446,18 +456,17 @@ export default function BlockDetail() {
       </div>
 
       <div className="space-y-4">
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className={cn("space-y-2 flex-1", textBreak)}>
-            <h1 className="text-xl md:text-2xl lg:text-3xl font-bold flex items-center gap-2 md:gap-3" data-testid="heading-block-name">
-              <Building2 className="h-5 w-5 md:h-6 md:w-6 lg:h-8 lg:w-8 text-primary shrink-0" />
-              <span className="truncate">{block.name}</span>
-            </h1>
-            <div className="flex items-center gap-2 text-xs md:text-sm text-muted-foreground">
-              <MapPin className="h-3 w-3 md:h-4 md:w-4 shrink-0" />
-              <span className="truncate" data-testid="text-block-address">{block.address}</span>
-            </div>
-          </div>
-        </div>
+        <PageHeader
+          icon={Building2}
+          title={block.name}
+          titleTestId="heading-block-name"
+          description={
+            <span className="flex items-center gap-2">
+              <MapPin className="h-4 w-4 shrink-0" />
+              <span className="min-w-0 break-words" data-testid="text-block-address">{block.address}</span>
+            </span>
+          }
+        />
 
         {/* Block Image and Map Section — opens media picker directly */}
         <div className={formGrid2}>
@@ -611,6 +620,12 @@ export default function BlockDetail() {
                 <Package className="h-4 w-4 shrink-0" />
                 <span>Assets</span>
               </TabsTrigger>
+              {stockEnabled && (
+                <TabsTrigger value="stock" data-testid="tab-stock" className="shrink-0 gap-1.5">
+                  <Warehouse className="h-4 w-4 shrink-0" />
+                  <span>Inventory</span>
+                </TabsTrigger>
+              )}
               <TabsTrigger value="inspections" data-testid="tab-inspections" className="shrink-0 gap-1.5">
                 <ClipboardCheck className="h-4 w-4 shrink-0" />
                 <span>Inspections</span>
@@ -675,7 +690,7 @@ export default function BlockDetail() {
             <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
               <Card>
                 <CardHeader className="pb-2">
-                  <CardTitle className="text-sm font-medium">Block metadata</CardTitle>
+                  <CardTitle className="text-sm font-medium">Block details</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-2 text-sm">
                   <div className="flex justify-between gap-2">
@@ -706,10 +721,10 @@ export default function BlockDetail() {
                     <span className="text-muted-foreground">Management</span>
                     <span className="text-right">
                       {block.managementStart
-                        ? new Date(block.managementStart).toLocaleDateString("en-GB")
+                        ? new Date(block.managementStart).toLocaleDateString("en-GB", SHORT_DATE)
                         : "—"}
                       {block.managementEnd
-                        ? ` → ${new Date(block.managementEnd).toLocaleDateString("en-GB")}`
+                        ? ` → ${new Date(block.managementEnd).toLocaleDateString("en-GB", SHORT_DATE)}`
                         : ""}
                     </span>
                   </div>
@@ -853,7 +868,7 @@ export default function BlockDetail() {
                     fromLabel={block.name}
                     trail={blockTrail}
                   >
-                    <Button variant="outline">Hub cases</Button>
+                    <Button variant="outline">Inbox cases</Button>
                   </ContextualLink>
                 </div>
               </CardContent>
@@ -869,7 +884,7 @@ export default function BlockDetail() {
                 <div>
                   <h3 className="font-semibold">Assets &amp; plant</h3>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Asset Inventory filtered to this block — locations bind plant to floors and common areas.
+                    Internal Inventory filtered to this block — locations bind plant to floors and common areas.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -879,7 +894,7 @@ export default function BlockDetail() {
                     trail={blockTrail}
                   >
                     <Button data-testid="button-open-block-assets">
-                      Open asset inventory
+                      Open Internal Inventory
                       <ExternalLink className="ml-2 h-4 w-4" />
                     </Button>
                   </ContextualLink>
@@ -889,6 +904,12 @@ export default function BlockDetail() {
                 </div>
               </CardContent>
             </Card>
+          </TabsContent>
+        )}
+
+        {blockManagementEnabled && stockEnabled && (
+          <TabsContent value="stock">
+            <BlockStock blockId={blockId!} blockName={block.name} />
           </TabsContent>
         )}
 
@@ -944,7 +965,7 @@ export default function BlockDetail() {
                               <Calendar className="h-3 w-3" />
                               <span>
                                 {inspection.scheduledDate
-                                  ? new Date(inspection.scheduledDate).toLocaleDateString()
+                                  ? new Date(inspection.scheduledDate).toLocaleDateString("en-GB", SHORT_DATE)
                                   : "—"}
                               </span>
                             </div>
@@ -1094,7 +1115,7 @@ export default function BlockDetail() {
                 <div>
                   <h3 className="font-semibold">Service charge &amp; site finance</h3>
                   <p className="text-sm text-muted-foreground mt-1">
-                    Imported SC budgets/balances and maintenance quotes for this block — no duplicate ledger.
+                    Service charge budgets, balances and maintenance quotes for this block.
                   </p>
                 </div>
                 <div className="flex flex-wrap gap-2">
@@ -1199,7 +1220,7 @@ export default function BlockDetail() {
                           </span>
                           <span className="text-xs text-muted-foreground shrink-0">
                             {ev.createdAt
-                              ? new Date(ev.createdAt).toLocaleString("en-GB")
+                              ? new Date(ev.createdAt).toLocaleString("en-GB", DATE_TIME)
                               : ""}
                           </span>
                         </div>
@@ -1378,6 +1399,11 @@ export default function BlockDetail() {
                     propertyId: doc.propertyId,
                     blockId: doc.blockId ?? blockId,
                     sourceWorkOrderId: doc.sourceWorkOrderId,
+                    uploadedBy: doc.uploadedBy,
+                    evidenceReviewStatus: doc.evidenceReviewStatus,
+                    reviewedBy: doc.reviewedBy,
+                    reviewNotes: doc.reviewNotes,
+                    responsibleUserId: doc.responsibleUserId,
                     createdAt: doc.createdAt || doc.uploadedAt,
                   }}
                   hideEntityChips

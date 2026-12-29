@@ -380,12 +380,7 @@ export default function Contacts() {
   if (isLoading) {
     return (
       <div className={cn("container mx-auto min-w-0", pagePad)}>
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl md:text-2xl lg:text-3xl font-bold">Contacts</h1>
-            <p className="text-sm md:text-base text-muted-foreground">Loading contacts...</p>
-          </div>
-        </div>
+        <PageHeader icon={Users} title="Contacts" description="Loading contacts..." />
       </div>
     );
   }
@@ -662,11 +657,13 @@ export default function Contacts() {
                     </div>
 
                     <div className="flex gap-1 shrink-0">
-                      <Link href={`/contacts/${contact.id}/edit`}>
+                      <Link href={`/contacts/${contact.id}/edit`} aria-label={`Edit ${contact.firstName} ${contact.lastName}`}>
                       <Button
                         size="icon"
                         variant="ghost"
                         className="h-8 w-8 md:h-10 md:w-10"
+                        aria-label={`Edit ${contact.firstName} ${contact.lastName}`}
+                        title="Edit"
                         data-testid={`button-edit-${contact.id}`}
                       >
                         <Edit className="w-3 h-3 md:w-4 md:h-4" />
@@ -677,6 +674,8 @@ export default function Contacts() {
                         variant="ghost"
                         className="h-8 w-8 md:h-10 md:w-10"
                         onClick={() => setContactToDelete(contact)}
+                        aria-label={`Delete ${contact.firstName} ${contact.lastName}`}
+                        title="Delete"
                         data-testid={`button-delete-${contact.id}`}
                       >
                         <Trash2 className="w-3 h-3 md:w-4 md:h-4 text-destructive" />

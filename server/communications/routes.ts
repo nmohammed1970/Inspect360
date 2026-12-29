@@ -1,3 +1,4 @@
+import { announceNewRepair, tenantReportPriority } from "../maintenance/safetyAlerts";
 import type { Express, Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
 import {
@@ -52,6 +53,7 @@ import {
 } from "./channels";
 import { pauseSlaTimer, resumeSlaTimer } from "./sla";
 import { writeCommunicationAudit } from "./audit";
+import { isTenantPlace } from "../tenantAccess";
 
 function orgId(req: any): string {
   return req.user?.organizationId || "";
@@ -248,6 +250,7 @@ export function registerCommunicationsRoutes(app: Express) {
         cursor: req.query.cursor as string | undefined,
         limit: req.query.limit ? Number(req.query.limit) : 50,
         includeClosed: req.query.includeClosed === "1",
+        overdueOnly: req.query.overdue === "1",
         ownerUserId: user.id,
       });
       res.json(result);
@@ -1246,6 +1249,9 @@ export function registerCommunicationsRoutes(app: Express) {
         if (!subject || !body) {
           return res.status(400).json({ message: "Subject and description required" });
         }
+        if (!(await isTenantPlace(user.id, req.body))) {
+          return res.status(403).json({ message: "You can only send requests about your own home" });
+        }
 
         const shortcut = String(req.body?.shortcut || req.body?.categoryKey || "general");
 
@@ -1258,17 +1264,25 @@ export function registerCommunicationsRoutes(app: Express) {
               .status(400)
               .json({ message: "Property or block required for repair requests" });
           }
+          const { repairTypeFor } = await import("../maintenance/repairTypes");
+          const category = await repairTypeFor(user.organizationId!, req.body?.repairType);
           const request = await storage.createMaintenanceRequest({
             organizationId: user.organizationId!,
+            category,
             propertyId,
             blockId,
             reportedBy: user.id,
             title: subject,
             description: body,
-            priority: req.body?.priority || "medium",
+            priority: tenantReportPriority(
+              subject,
+              body,
+              ["low", "medium", "high", "urgent"].includes(req.body?.priority) ? req.body.priority : "medium",
+            ),
             photoUrls: req.body?.photoUrls || null,
             source: "tenant_portal",
           } as any);
+          void announceNewRepair(request, { fromTenant: true });
 
           // Await the bridge so the tenant gets exactly one case reference.
           const bridged = await (
@@ -1285,6 +1299,16 @@ export function registerCommunicationsRoutes(app: Express) {
             tenantId: user.id,
             source: "tenant_portal",
           });
+
+          // A team handles this type of repair, so open the job with that team on it.
+          if (category && (await storage.getTeamByCategory(user.organizationId!, category))) {
+            const { scheduleMaintenancePipelineAfterConfirm } = await import("../maintenance/autopilotPipeline");
+            await scheduleMaintenancePipelineAfterConfirm({
+              organizationId: user.organizationId!,
+              maintenanceRequestId: request.id,
+              reportedByUserId: user.id,
+            }).catch((error) => console.error("[maintenance-pipeline] failed to open the job", error));
+          }
 
           return res.status(201).json({
             maintenanceRequest: request,

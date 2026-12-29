@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRoute, Link } from "wouter";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -184,25 +185,19 @@ export default function BlockTenants() {
   return (
     <div className="container mx-auto p-6 space-y-6">
       {/* Header */}
-      <div>
-        <Link href={`/blocks/${block.id}`}>
-          <Button variant="ghost" className="mb-4" data-testid="button-back-to-block">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to {block.name}
+      <PageHeader
+        icon={Users}
+        leading={
+          <Button asChild variant="ghost" size="sm" data-testid="button-back-to-block">
+            <Link href={`/blocks/${block.id}`}>
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to {block.name}
+            </Link>
           </Button>
-        </Link>
-        
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-3xl font-bold flex items-center gap-2">
-              <Users className="h-8 w-8 text-primary" />
-              {block.name} - Tenants
-            </h1>
-            <p className="text-muted-foreground mt-2">
-              Tenant occupancy and property assignments for {block.name}
-            </p>
-          </div>
-          
+        }
+        title={`${block.name} - Tenants`}
+        description={`Tenant occupancy and property assignments for ${block.name}`}
+        actions={
           <Button
             onClick={() => setBroadcastDialogOpen(true)}
             disabled={stats.occupiedUnits === 0}
@@ -211,8 +206,8 @@ export default function BlockTenants() {
             <MessageSquare className="h-4 w-4 mr-2" />
             Broadcast Message
           </Button>
-        </div>
-      </div>
+        }
+      />
 
       {/* Stats Cards */}
       <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-4">
@@ -327,7 +322,7 @@ export default function BlockTenants() {
             </CardContent>
           </Card>
         ) : (
-          <div className="grid gap-4">
+          <div className="grid grid-cols-1 gap-4">
             {filteredTenants.map((tenant, index) => {
               const fullName = [tenant.user.firstName, tenant.user.lastName].filter(Boolean).join(' ') || 'Unnamed Tenant';
               const initials = fullName
@@ -342,7 +337,7 @@ export default function BlockTenants() {
                   <CardContent className="p-6">
                     <div className="flex flex-col md:flex-row gap-6">
                       {/* Tenant Info */}
-                      <div className="flex items-start gap-4 flex-1">
+                      <div className="flex min-w-0 items-start gap-4 flex-1">
                         <Avatar className="h-12 w-12">
                           <AvatarImage src={tenant.user.profileImageUrl} alt={fullName} />
                           <AvatarFallback>{initials}</AvatarFallback>
@@ -388,9 +383,9 @@ export default function BlockTenants() {
                             <div className="flex items-center gap-2 text-sm text-muted-foreground">
                               <Calendar className="h-4 w-4 shrink-0" />
                               <span>
-                                Lease: {format(new Date(tenant.assignment.leaseStartDate), 'MMM d, yyyy')}
+                                Lease: {format(new Date(tenant.assignment.leaseStartDate), 'd MMM yyyy')}
                                 {tenant.assignment.leaseEndDate && (
-                                  <> - {format(new Date(tenant.assignment.leaseEndDate), 'MMM d, yyyy')}</>
+                                  <> - {format(new Date(tenant.assignment.leaseEndDate), 'd MMM yyyy')}</>
                                 )}
                               </span>
                             </div>

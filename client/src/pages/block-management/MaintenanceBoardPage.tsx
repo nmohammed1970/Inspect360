@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -97,7 +98,7 @@ function formatShort(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -117,7 +118,7 @@ export default function MaintenanceBoardPage() {
   const [assetId, setAssetId] = useState("");
   const [priority, setPriority] = useState("");
   const [assignee, setAssignee] = useState("");
-  const [sla, setSla] = useState("");
+  const [sla, setSla] = useState(urlParams.get("sla") || "");
   const [status, setStatus] = useState("");
   const [source, setSource] = useState(urlSource);
 
@@ -202,8 +203,8 @@ export default function MaintenanceBoardPage() {
   return (
     <BmSection
       icon={Wrench}
-      title="Maintenance & PPM jobs"
-      description="Projection of canonical Maintenance requests for managed blocks. Job detail, quotes, and completion stay in Maintenance."
+      title="Maintenance jobs"
+      description="Repairs and planned maintenance jobs for your blocks. Open a job to see its details and quotes in Maintenance."
       testId="page-bm-maintenance"
       actions={
         <div className="flex flex-wrap gap-2">
@@ -252,13 +253,13 @@ export default function MaintenanceBoardPage() {
             key={kpi.label}
             className="surface-glass-row px-4 py-3"
           >
-            <div className="text-xs uppercase tracking-wide text-muted-foreground">{kpi.label}</div>
+            <div className="text-xs text-muted-foreground">{kpi.label}</div>
             <div className="mt-1 text-2xl font-semibold tabular-nums">{kpi.value}</div>
           </div>
         ))}
       </div>
 
-      <BmPanel title="Filters" description="Block, area, asset, priority, assignee, SLA, status, and source.">
+      <BmPanel title="Filters">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
           <BmBlockSelect
             value={blockId}
@@ -326,7 +327,7 @@ export default function MaintenanceBoardPage() {
           </div>
           <BmUserSelect value={assignee} onValueChange={setAssignee} label="Assignee" optional />
           <div className="space-y-2">
-            <Label>SLA</Label>
+            <Label>Deadline</Label>
             <Select value={sla || "__all"} onValueChange={(v) => setSla(v === "__all" ? "" : v)}>
               <SelectTrigger>
                 <SelectValue placeholder="All" />
@@ -336,7 +337,7 @@ export default function MaintenanceBoardPage() {
                 <SelectItem value="overdue">Overdue</SelectItem>
                 <SelectItem value="due_soon">Due soon</SelectItem>
                 <SelectItem value="ok">On track</SelectItem>
-                <SelectItem value="none">No SLA</SelectItem>
+                <SelectItem value="none">No deadline</SelectItem>
               </SelectContent>
             </Select>
           </div>
@@ -380,12 +381,12 @@ export default function MaintenanceBoardPage() {
         <BmEmptyState
           icon={ClipboardList}
           title="No jobs match"
-          description="Adjust filters or create a new Maintenance job. PPM plans emit into this board when due."
+          description="Change the filters or create a job. Planned maintenance jobs appear here when they’re due."
         />
       ) : view === "calendar" ? (
         <div className="space-y-4">
           {calendarGroups.map(([day, jobs]) => (
-            <BmListSection key={day} title={day === "Unscheduled" ? day : new Date(day).toLocaleDateString()} count={jobs.length}>
+            <BmListSection key={day} title={day === "Unscheduled" ? day : new Date(day).toLocaleDateString("en-GB", SHORT_DATE)} count={jobs.length}>
               {jobs.map((job) => (
                 <JobCard
                   key={job.id}
@@ -456,7 +457,7 @@ function JobCard({
           {job.slaState && job.slaState !== "none" ? (
             <BmMetaChip>
               <AlertTriangle className="mr-1 h-3 w-3" />
-              SLA {job.slaState.replace("_", " ")}
+              Deadline: {job.slaState === "ok" ? "on track" : job.slaState.replace("_", " ")}
             </BmMetaChip>
           ) : null}
         </>

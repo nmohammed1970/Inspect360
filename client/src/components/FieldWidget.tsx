@@ -97,6 +97,9 @@ interface FieldWidgetProps {
   validationError?: boolean;
   /** Optional message under the field when validationError is set. */
   validationMessage?: string;
+  /** The saved note holds AI-written text that nobody has edited or confirmed yet. */
+  aiNoteUnreviewed?: boolean;
+  onConfirmAiNote?: () => void;
 }
 
 export function FieldWidget({
@@ -120,7 +123,12 @@ export function FieldWidget({
   showMaintenanceIssues = false,
   validationError = false,
   validationMessage,
+  aiNoteUnreviewed = false,
+  onConfirmAiNote,
 }: FieldWidgetProps) {
+  // What happened to the note on this screen since it loaded; null means go by the saved record.
+  const [aiTagHere, setAiTagHere] = useState<boolean | null>(null);
+  const showAiTag = aiTagHere ?? aiNoteUnreviewed;
   const isOnline = useOnlineStatus();
   const locale = useLocale();
   const allowsAttachedPhotos = fieldAllowsMultiplePhotos(field);
@@ -198,8 +206,8 @@ export function FieldWidget({
   const [analyzingField, setAnalyzingField] = useState(false);
   const [analyzingCondition, setAnalyzingCondition] = useState(false);
   const [aiConditionSuggestion, setAiConditionSuggestion] = useState<{
-    condition?: string;
-    cleanliness?: string;
+    condition?: string | null;
+    cleanliness?: string | null;
     confidence?: string;
     notes?: string;
   } | null>(null);
@@ -524,6 +532,7 @@ export function FieldWidget({
     if (!newNote.trim()) allowEmptyNotePropRef.current = true;
     else allowEmptyNotePropRef.current = false;
     setLocalNote(newNote);
+    setAiTagHere(false); // editing the note counts as reviewing it
 
     // Clear existing timeout
     if (noteDebounceTimeoutRef.current) {
@@ -610,9 +619,16 @@ export function FieldWidget({
       setAiConditionSuggestion(suggestion);
 
       // Auto-apply the AI suggestions if confidence is high or medium
-      if (suggestion.confidence !== "low") {
-        const newCondition = field.includeCondition ? suggestion.condition : localCondition;
-        const newCleanliness = field.includeCleanliness ? suggestion.cleanliness : localCleanliness;
+      const missing = [
+        field.includeCondition && !suggestion.condition ? "condition" : null,
+        field.includeCleanliness && !suggestion.cleanliness ? "cleanliness" : null,
+      ].filter(Boolean);
+      const rated = (field.includeCondition && suggestion.condition) || (field.includeCleanliness && suggestion.cleanliness);
+      if (!rated) {
+        toast({ title: "Please choose the rating yourself", description: `The AI could not judge the ${missing.join(" or ")} from this photo.` });
+      } else if (suggestion.confidence !== "low") {
+        const newCondition = (field.includeCondition && suggestion.condition) || localCondition;
+        const newCleanliness = (field.includeCleanliness && suggestion.cleanliness) || localCleanliness;
 
         // Update local state immediately
         if (field.includeCondition && suggestion.condition) {
@@ -628,7 +644,9 @@ export function FieldWidget({
 
         toast({
           title: "AI Suggestion Applied",
-          description: `Condition: ${suggestion.condition || "N/A"}, Cleanliness: ${suggestion.cleanliness || "N/A"}`,
+          description: missing.length
+            ? `Check it before you continue. Please choose the ${missing.join(" and ")} yourself.`
+            : "Check the ratings before you continue.",
         });
       } else {
         toast({
@@ -641,7 +659,10 @@ export function FieldWidget({
       console.error("Error getting AI condition suggestion:", error);
       toast({
         title: "AI Analysis Failed",
-        description: "Could not analyze photo. Please set condition/cleanliness manually.",
+        description:
+          error?.status === 402 || error?.status === 429
+            ? error.message
+            : "Could not analyze photo. Please set condition/cleanliness manually.",
         variant: "destructive",
       });
     } finally {
@@ -834,6 +855,7 @@ export function FieldWidget({
         ? `${analysis}\n\n${existingNote}`
         : analysis;
       commitNoteImmediately(newNote);
+      setAiTagHere(true);
 
       // Invalidate organization query to update credit balance on dashboard and billing pages
       if (user?.organizationId) {
@@ -1175,8 +1197,8 @@ export function FieldWidget({
             });
 
             toast({
-              title: navigator.onLine ? "Upload Successful" : "Saved Offline",
-              description: navigator.onLine
+              title: result.url.startsWith("offline://") ? "Saved Offline" : "Upload Successful",
+              description: !result.url.startsWith("offline://")
                 ? "Photo uploaded successfully"
                 : "Photo will upload when connection is restored",
             });
@@ -1234,6 +1256,8 @@ export function FieldWidget({
               } catch (e) {
                 // If parsing fails, use as is
               }
+            } else if (photoUrl.startsWith('blob:')) {
+              photoUrl = result.url; // The queue can only send the offline:// one
             }
 
             // Add photo with the URL (will be offline:// URL for offline files)
@@ -1246,8 +1270,8 @@ export function FieldWidget({
             });
 
             toast({
-              title: navigator.onLine ? "Upload Successful" : "Saved Offline",
-              description: navigator.onLine
+              title: result.url.startsWith("offline://") ? "Saved Offline" : "Upload Successful",
+              description: !result.url.startsWith("offline://")
                 ? "Photo uploaded successfully"
                 : "Photo will upload when connection is restored",
             });
@@ -2413,7 +2437,7 @@ export function FieldWidget({
       className={
         validationError
           ? "min-w-0 overflow-hidden rounded-xl border-2 border-destructive bg-card shadow-md ring-2 ring-destructive/30"
-          : "min-w-0 overflow-hidden rounded-xl border-2 border-border bg-card shadow-md"
+          : "min-w-0 overflow-hidden rounded-xl border border-input bg-white/70"
       }
       data-testid={`field-widget-${field.id}`}
       data-validation-error={validationError ? "true" : undefined}
@@ -2452,10 +2476,10 @@ export function FieldWidget({
       )}
 
       {/* AI Suggestion Badge */}
-      {aiConditionSuggestion && !analyzingCondition && (field.includeCondition || field.includeCleanliness) && (
+      {(aiConditionSuggestion?.condition || aiConditionSuggestion?.cleanliness) && !analyzingCondition && (field.includeCondition || field.includeCleanliness) && (
         <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground min-w-0">
           <Sparkles className="h-3 w-3 text-primary shrink-0" />
-          <span className="break-words min-w-0">AI suggested: {aiConditionSuggestion.condition && `Condition: ${aiConditionSuggestion.condition}`}{aiConditionSuggestion.condition && aiConditionSuggestion.cleanliness && ", "}{aiConditionSuggestion.cleanliness && `Cleanliness: ${aiConditionSuggestion.cleanliness}`}</span>
+          <span className="break-words min-w-0">AI suggestion, check before use: {aiConditionSuggestion.condition && `Condition: ${aiConditionSuggestion.condition}`}{aiConditionSuggestion.condition && aiConditionSuggestion.cleanliness && ", "}{aiConditionSuggestion.cleanliness && `Cleanliness: ${aiConditionSuggestion.cleanliness}`}</span>
           {aiConditionSuggestion.confidence && (
             <Badge variant={aiConditionSuggestion.confidence === "high" ? "default" : aiConditionSuggestion.confidence === "medium" ? "secondary" : "outline"} className="text-xs shrink-0">
               {aiConditionSuggestion.confidence} confidence
@@ -2850,9 +2874,34 @@ export function FieldWidget({
       {/* Optional notes - photo fields and attached-photo evidence */}
       {showsPhotoExtras && (
         <div className="pt-2">
-          <Label htmlFor={`note-${field.id}`} className="text-sm font-bold text-muted-foreground">
-            Notes (optional)
-          </Label>
+          <div className="flex flex-wrap items-center gap-2">
+            <Label htmlFor={`note-${field.id}`} className="text-sm font-bold text-muted-foreground">
+              Notes (optional)
+            </Label>
+            {showAiTag && (
+              <>
+                <Badge variant="secondary" className="gap-1" data-testid={`badge-ai-note-${field.id}`}>
+                  <Sparkles className="h-3 w-3" aria-hidden />
+                  AI-generated
+                </Badge>
+                {onConfirmAiNote && !disabled && (
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    className="h-6 px-2 text-xs"
+                    data-testid={`button-confirm-ai-note-${field.id}`}
+                    onClick={() => {
+                      setAiTagHere(false);
+                      onConfirmAiNote();
+                    }}
+                  >
+                    Confirm
+                  </Button>
+                )}
+              </>
+            )}
+          </div>
           {isLabeledInspectionNote(localNote) ? (
             <>
               <Label

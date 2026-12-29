@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { WorkOrderFinanceLinks } from "@/components/maintenance-quotes/WorkOrderFinanceLinks";
+import { EmergencyAlerts } from "@/components/maintenance/EmergencyAlerts";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
@@ -181,7 +182,7 @@ const createMaintenanceSchema = insertMaintenanceRequestSchema
     title: z.string().min(1, "Title is required"),
     propertyId: z.string().optional(), // Optional - can log maintenance against block only
     blockId: z.string().optional(),
-    priority: z.enum(["low", "medium", "high"]),
+    priority: z.enum(["low", "medium", "high", "urgent"]),
     dueDate: z.string().optional().or(z.date().optional()),
   }).refine((data) => data.propertyId || data.blockId, {
     message: "Either a property or a block must be selected",
@@ -1113,7 +1114,7 @@ export default function Maintenance() {
       description: request.description || "",
       propertyId: request.propertyId || undefined,
       blockId: request.blockId || undefined,
-      priority: request.priority as "low" | "medium" | "high",
+      priority: request.priority as "low" | "medium" | "high" | "urgent",
       reportedBy: request.reportedBy || "",
       dueDate: request.dueDate ? (() => {
         // Convert dueDate to ISO string format for the form
@@ -1162,7 +1163,7 @@ export default function Maintenance() {
   };
 
   const statusSelectClass = (status: string) =>
-    toneClass(maintenanceRequestStatusTone(status));
+    cn(toneClass(maintenanceRequestStatusTone(status)), "border-0");
 
   const reporterInitials = (req: MaintenanceRequestWithDetails) => {
     const f = req.reportedByUser?.firstName?.[0] ?? "";
@@ -1617,6 +1618,7 @@ export default function Maintenance() {
                             <SelectItem value="low">Low</SelectItem>
                             <SelectItem value="medium">Medium</SelectItem>
                             <SelectItem value="high">High</SelectItem>
+                            <SelectItem value="urgent">Urgent</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -1841,6 +1843,8 @@ export default function Maintenance() {
         }
       />
 
+      {isMaintenanceEnabled && ["owner", "compliance", "maintenance_admin"].includes(user?.role || "") ? <EmergencyAlerts /> : null}
+
       {maintenanceId ? (
         <LinkedCasesPanel entityType="maintenance_request" entityId={maintenanceId} />
       ) : null}
@@ -1882,6 +1886,7 @@ export default function Maintenance() {
                 testIdPrefix="button-filter"
               />
               <FilterToolbar
+                filterCount={[filterBlock, filterProperty, filterPriority, filterAssigned].filter((v) => v !== "all").length}
                 end={
                   (filterBlock !== "all" ||
                     filterProperty !== "all" ||
@@ -1951,6 +1956,7 @@ export default function Maintenance() {
                     <SelectItem value="all">All priorities</SelectItem>
                     <SelectItem value="urgent">Urgent</SelectItem>
                     <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
                     <SelectItem value="medium">Medium</SelectItem>
                     <SelectItem value="low">Low</SelectItem>
                   </SelectContent>
@@ -2041,6 +2047,9 @@ export default function Maintenance() {
                             <p className="truncate text-sm font-medium text-foreground">
                               {request.title}
                             </p>
+                            {request.category ? (
+                              <p className="truncate text-xs font-medium text-[color:var(--brand-slate)]">{request.category}</p>
+                            ) : null}
                             {request.reportedByUser ? (
                               <p className="truncate text-xs text-muted-foreground">
                                 {request.reportedByUser.firstName}{" "}
@@ -2086,7 +2095,7 @@ export default function Maintenance() {
                           )}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5">
-                          <span className="line-clamp-1 max-w-[10rem] text-sm">
+                          <span className="line-clamp-2 min-w-[7rem] max-w-[12rem] text-sm">
                             {request.property?.name || "Unknown"}
                           </span>
                         </PortfolioTableCell>
@@ -2099,7 +2108,7 @@ export default function Maintenance() {
                             : "—"}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5">
-                          <div className="flex items-center justify-end gap-0.5">
+                          <div className="flex flex-wrap items-center justify-end gap-y-1 gap-x-0.5">
                             {(isMaintenanceManager || user?.role === "tenant") && (
                               <Button
                                 variant="ghost"
@@ -2120,7 +2129,6 @@ export default function Maintenance() {
                                         {discussionUnreadByRequestId.get(request.id)}
                                       </Badge>
                                     )}
-                                    <ArrowRight className="ml-1 h-3.5 w-3.5" />
                                   </>
                                 )}
                               </Button>
@@ -2140,7 +2148,6 @@ export default function Maintenance() {
                                 data-testid={`button-view-work-order-${request.id}`}
                               >
                                 Open WO
-                                <ArrowRight className="ml-1 h-3.5 w-3.5" />
                               </Button>
                             ) : null}
                             {canCreateWorkOrder ? (
@@ -2315,6 +2322,12 @@ export default function Maintenance() {
                           {request.property?.address ? `, ${request.property.address}` : ""}
                         </span>
                       </span>
+                      {request.category ? (
+                        <span className="inline-flex items-center gap-1.5" data-testid={`text-repair-type-${request.id}`}>
+                          <Wrench className="h-3.5 w-3.5 shrink-0 text-[color:var(--brand-slate)]" />
+                          {request.category}
+                        </span>
+                      ) : null}
                       <span className="inline-flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5 shrink-0 text-[color:var(--brand-slate)]" />
                         {daysOpenLabel(request.createdAt)}
@@ -2556,6 +2569,7 @@ export default function Maintenance() {
                   testIdPrefix="button-work-order-filter"
                 />
               <FilterToolbar
+                filterCount={[filterBlock, filterProperty].filter((v) => v !== "all").length}
                 end={
                   workOrderSearch.trim() ||
                   filterBlock !== "all" ||
@@ -2777,7 +2791,7 @@ export default function Maintenance() {
                                 <div>
                                   <p className="font-medium">Scheduled visit</p>
                                   <p className="text-muted-foreground">
-                                    {new Date(workOrder.scheduledAt).toLocaleString(undefined, {
+                                    {new Date(workOrder.scheduledAt).toLocaleString("en-GB", {
                                       dateStyle: "medium",
                                       timeStyle: "short",
                                     })}
@@ -2792,7 +2806,7 @@ export default function Maintenance() {
                                 <div>
                                   <p className="font-medium">Arrived on site</p>
                                   <p className="text-muted-foreground">
-                                    {new Date(workOrder.arrivedAt).toLocaleString(undefined, {
+                                    {new Date(workOrder.arrivedAt).toLocaleString("en-GB", {
                                       dateStyle: "medium",
                                       timeStyle: "short",
                                     })}
@@ -2901,7 +2915,7 @@ export default function Maintenance() {
                                       >
                                         <SelectTrigger
                                           className={cn(
-                                            "w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8 rounded-full text-[11px] font-medium",
+                                            "w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8 rounded-full border-0 text-[11px] font-medium",
                                             toneClass(workOrderStatusTone(workOrder.status)),
                                           )}
                                           data-testid={`select-work-order-status-${workOrder.id}`}
@@ -3369,7 +3383,8 @@ function WorkOrderForm({
                   <Info className="h-4 w-4" />
                   <AlertDescription>
                     Team members will receive an email and SMS invitation, subject to available SMS
-                    credits. The work order will remain pending until someone accepts.
+                    credits. They have 1 hour to reply to an urgent job and 24 hours for the rest. If
+                    nobody accepts, your maintenance admins are told.
                   </AlertDescription>
                 </Alert>
               ) : (

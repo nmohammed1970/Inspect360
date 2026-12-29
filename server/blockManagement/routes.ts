@@ -2223,7 +2223,7 @@ export function registerBlockManagementRoutes(app: Express) {
         return res.status(403).json({ error: "Enable Block Management first" });
       }
       const patch: Record<string, boolean> = {};
-      for (const key of ["bmPpmEnabled", "bmS20Enabled", "bmFinanceImportEnabled", "bmPortalsEnabled"] as const) {
+      for (const key of ["bmPpmEnabled", "bmS20Enabled", "bmFinanceImportEnabled", "bmPortalsEnabled", "bmInventoryEnabled"] as const) {
         if (typeof req.body?.[key] === "boolean") patch[key] = req.body[key];
       }
       const updated = await storage.updateOrganization(user.organizationId!, patch as any);

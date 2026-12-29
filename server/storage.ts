@@ -272,10 +272,16 @@ import {
   type InsertMaintenanceJobFeedback,
 } from "@shared/schema";
 import { normalizePhoneForStorage } from "@shared/phoneCountryCodes";
+import { computeDocumentComplianceRate, filterApplicableComplianceTypes } from "@shared/complianceDocTypes";
 import { db } from "./db";
+import { aiNoteStatusOnSave } from "./aiNoteReview";
+import { onWorkOrderStatus } from "./stock/jobs";
+import { stockRequirements } from "@shared/stockSchema";
 import { resolveFocusedPage } from "./listFocus";
-import { eq, and, desc, asc, sql, gte, lte, ne, isNull, or, inArray, ilike, type SQL } from "drizzle-orm";
+import { eq, and, arrayContains, desc, asc, sql, gte, lte, ne, isNotNull, isNull, or, inArray, ilike, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
+
+export type InspectionListGroup = "all" | "scheduled" | "in_progress" | "awaiting" | "done";
 
 export interface IStorage {
   // User operations
@@ -353,7 +359,11 @@ export interface IStorage {
     overdue?: boolean;
     dueSoon?: boolean;
     unassigned?: boolean;
-  }): Promise<{ items: any[]; total: number; page: number; pageSize: number }>;
+    /** One of the page's tiles. `counts` covers every tile, whichever is chosen. */
+    group?: InspectionListGroup;
+    /** "next": the order to work in, most overdue first. Default: newest first. */
+    sort?: "next";
+  }): Promise<{ items: any[]; total: number; page: number; pageSize: number; counts: Record<InspectionListGroup, number> }>;
   getInspection(id: string): Promise<Inspection | undefined>;
   updateInspectionStatus(id: string, status: string, completedDate?: Date): Promise<Inspection>;
   updateInspection(id: string, updates: Partial<InsertInspection>): Promise<Inspection>;
@@ -457,6 +467,7 @@ export interface IStorage {
     priority?: string;
     assigned?: string;
     focusId?: string;
+    onlyIds?: string[];
   }): Promise<{
     items: any[];
     total: number;
@@ -566,6 +577,7 @@ export interface IStorage {
     pageSize: number;
     search?: string;
     tagIds?: string[];
+    onlyIds?: string[];
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }>;
   getBlock(id: string): Promise<Block | undefined>;
   getBlockWithStats(id: string): Promise<any | undefined>;
@@ -606,6 +618,7 @@ export interface IStorage {
   // Inventory Item operations
   createInventoryItem(item: InsertInventoryItem): Promise<InventoryItem>;
   getInventoryItems(inventoryId: string): Promise<InventoryItem[]>;
+  getInventoryItem(id: string): Promise<InventoryItem | undefined>;
   updateInventoryItem(id: string, updates: Partial<InsertInventoryItem>): Promise<InventoryItem>;
 
   // Work Order operations
@@ -677,12 +690,15 @@ export interface IStorage {
     scopeId?: string;
     location?: string;
     focusId?: string;
+    onlyPlaces?: { propertyIds: Set<string>; blockIds: Set<string> };
   }): Promise<{
     items: AssetInventory[];
     total: number;
     page: number;
     pageSize: number;
     locations: string[];
+    conditionCounts: Record<string, number>;
+    placeCounts: Record<string, number>;
   }>;
   getAssetInventoryByProperty(propertyId: string): Promise<AssetInventory[]>;
   getAssetInventoryByBlock(blockId: string): Promise<AssetInventory[]>;
@@ -732,6 +748,7 @@ export interface IStorage {
   // Template Inventory Link operations
   createTemplateInventoryLink(link: InsertTemplateInventoryLink): Promise<TemplateInventoryLink>;
   getTemplateInventoryLinks(templateId: string): Promise<TemplateInventoryLink[]>;
+  getTemplateInventoryLink(id: string): Promise<TemplateInventoryLink | undefined>;
   deleteTemplateInventoryLink(id: string): Promise<void>;
 
   // Inspection Entry operations (New JSON-based system)
@@ -1428,7 +1445,31 @@ export class DatabaseStorage implements IStorage {
     const ids = rows.map((row) => row.id);
     const tenantCounts = new Map<string, number>();
     const inspectionCounts = new Map<string, number>();
+    const complianceRates = new Map<string, number>();
     if (ids.length > 0) {
+      const [docs, notApplicable] = await Promise.all([
+        db
+          .select({
+            propertyId: complianceDocuments.propertyId,
+            documentType: complianceDocuments.documentType,
+            validFrom: complianceDocuments.validFrom,
+            expiryDate: complianceDocuments.expiryDate,
+          })
+          .from(complianceDocuments)
+          .where(and(
+            eq(complianceDocuments.organizationId, organizationId),
+            inArray(complianceDocuments.propertyId, ids),
+          )),
+        this.getComplianceNotApplicableMap(organizationId, "property", ids),
+      ]);
+      const now = new Date();
+      for (const id of ids) {
+        complianceRates.set(id, computeDocumentComplianceRate(
+          docs.filter((doc) => doc.propertyId === id),
+          now,
+          filterApplicableComplianceTypes(undefined, notApplicable.get(id)),
+        ));
+      }
       const tenantRows = await db
         .select({
           propertyId: tenantAssignments.propertyId,
@@ -1461,6 +1502,7 @@ export class DatabaseStorage implements IStorage {
         ...row,
         activeTenantCount: tenantCounts.get(row.id) ?? 0,
         pendingInspectionCount: inspectionCounts.get(row.id) ?? 0,
+        complianceRate: complianceRates.get(row.id) ?? null,
       })),
       total: Number(total) || 0,
       page: options.page,
@@ -1774,9 +1816,25 @@ export class DatabaseStorage implements IStorage {
     overdue?: boolean;
     dueSoon?: boolean;
     unassigned?: boolean;
-  }): Promise<{ items: any[]; total: number; page: number; pageSize: number }> {
-    const empty = { items: [], total: 0, page: options.page, pageSize: options.pageSize };
-    if (!options.organizationId && !options.inspectorId) return empty;
+    /** One of the page's tiles. `counts` covers every tile, whichever is chosen. */
+    group?: InspectionListGroup;
+    /** "next": the order to work in, most overdue first. Default: newest first. */
+    sort?: "next";
+  }): Promise<{ items: any[]; total: number; page: number; pageSize: number; counts: Record<InspectionListGroup, number> }> {
+    const noCounts = { all: 0, scheduled: 0, in_progress: 0, awaiting: 0, done: 0 };
+    if (!options.organizationId && !options.inspectorId) {
+      return { items: [], total: 0, page: options.page, pageSize: options.pageSize, counts: noCounts };
+    }
+    const unfinished = sql`${inspections.status} not in ('completed', 'reviewed')`;
+    const isOverdue = sql`(${unfinished} and ${inspections.scheduledDate}::date < current_date)`;
+    const isDueSoon = sql`(${unfinished} and ${inspections.scheduledDate}::date between current_date and current_date + 7)`;
+    const groups: Record<InspectionListGroup, SQL> = {
+      all: sql`true`,
+      scheduled: eq(inspections.status, "scheduled"),
+      in_progress: eq(inspections.status, "in_progress"),
+      awaiting: and(eq(inspections.type, "check_in"), eq(inspections.tenantApprovalStatus, "pending"))!,
+      done: sql`not ${unfinished}`,
+    };
     const filters: SQL[] = [];
     if (options.organizationId) {
       filters.push(or(
@@ -1794,30 +1852,29 @@ export class DatabaseStorage implements IStorage {
     }
     if (options.status) filters.push(eq(inspections.status, options.status as any));
     if (options.tenantId) filters.push(eq(inspections.tenantId, options.tenantId));
-    if (options.overdue) {
-      filters.push(sql`${inspections.status} is distinct from 'completed'`);
-      filters.push(sql`${inspections.scheduledDate}::date < current_date`);
-    }
-    if (options.dueSoon) {
-      filters.push(sql`${inspections.status} is distinct from 'completed'`);
-      filters.push(sql`${inspections.scheduledDate}::date >= current_date`);
-      filters.push(sql`${inspections.scheduledDate}::date <= current_date + 7`);
-    }
+    if (options.overdue) filters.push(isOverdue);
+    if (options.dueSoon) filters.push(isDueSoon);
     if (options.unassigned) {
-      filters.push(sql`${inspections.status} is distinct from 'completed'`);
-      filters.push(sql`${inspections.status} is distinct from 'reviewed'`);
+      filters.push(unfinished);
       filters.push(or(
         isNull(inspections.inspectorId),
         eq(inspections.inspectorId, ""),
       )!);
     }
-    const where = and(...filters);
-    const [{ total }] = await db
-      .select({ total: sql<number>`count(*)::int` })
+    const count = (group: InspectionListGroup) => sql<number>`count(*) filter (where ${groups[group]})::int`;
+    const [counts = noCounts] = await db
+      .select({
+        all: count("all"),
+        scheduled: count("scheduled"),
+        in_progress: count("in_progress"),
+        awaiting: count("awaiting"),
+        done: count("done"),
+      })
       .from(inspections)
       .leftJoin(properties, eq(inspections.propertyId, properties.id))
       .leftJoin(blocks, eq(inspections.blockId, blocks.id))
-      .where(where);
+      .where(and(...filters));
+    const group = options.group ?? "all";
     const rows = await db
       .select({
         inspection: inspections,
@@ -1827,14 +1884,22 @@ export class DatabaseStorage implements IStorage {
         clerkLastName: users.lastName,
         clerkEmail: users.email,
         templateName: inspectionTemplates.name,
+        overdue: sql<boolean>`coalesce(${isOverdue}, false)`,
+        dueSoon: sql<boolean>`coalesce(${isDueSoon}, false)`,
       })
       .from(inspections)
       .leftJoin(properties, eq(inspections.propertyId, properties.id))
       .leftJoin(blocks, eq(inspections.blockId, blocks.id))
       .leftJoin(users, eq(inspections.inspectorId, users.id))
       .leftJoin(inspectionTemplates, eq(inspections.templateId, inspectionTemplates.id))
-      .where(where)
-      .orderBy(desc(inspections.scheduledDate))
+      .where(and(...filters, groups[group]))
+      // The id keeps inspections with the same date in one order from page to page.
+      .orderBy(
+        ...(options.sort === "next"
+          ? [sql`${inspections.scheduledDate} asc nulls last`, sql`${inspections.startedAt} asc nulls last`]
+          : [desc(inspections.scheduledDate)]),
+        inspections.id,
+      )
       .limit(options.pageSize)
       .offset((options.page - 1) * options.pageSize);
     return {
@@ -1846,10 +1911,13 @@ export class DatabaseStorage implements IStorage {
           ? { firstName: row.clerkFirstName, lastName: row.clerkLastName, email: row.clerkEmail }
           : null,
         templateName: row.templateName ?? null,
+        overdue: row.overdue,
+        dueSoon: row.dueSoon,
       })),
-      total: Number(total) || 0,
+      total: counts[group],
       page: options.page,
       pageSize: options.pageSize,
+      counts,
     };
   }
 
@@ -1933,7 +2001,11 @@ export class DatabaseStorage implements IStorage {
 
   // Compliance operations
   async createComplianceDocument(docData: InsertComplianceDocument): Promise<ComplianceDocument> {
-    const [doc] = await db.insert(complianceDocuments).values(docData).returning();
+    // Nobody has checked a new certificate yet, wherever it came from.
+    const [doc] = await db
+      .insert(complianceDocuments)
+      .values({ ...docData, evidenceReviewStatus: "pending", reviewedAt: null, reviewedBy: null, verifiedAt: null })
+      .returning();
     return doc;
   }
 
@@ -1979,7 +2051,9 @@ export class DatabaseStorage implements IStorage {
     if (options.status === "expired") {
       filters.push(sql`${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} < now()`);
     } else if (options.status === "current") {
-      filters.push(sql`${complianceDocuments.expiryDate} is null or ${complianceDocuments.expiryDate} >= now()`);
+      filters.push(sql`(${complianceDocuments.expiryDate} is null or ${complianceDocuments.expiryDate} >= now())`);
+    } else if (options.status === "no_expiry") {
+      filters.push(isNull(complianceDocuments.expiryDate));
     } else if (options.status === "expiring") {
       filters.push(sql`${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} >= now() and ${complianceDocuments.expiryDate} <= now() + interval '90 days'`);
     }
@@ -1990,7 +2064,8 @@ export class DatabaseStorage implements IStorage {
         expired: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} < now())::int`,
         dueSoon: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} >= now() and ${complianceDocuments.expiryDate} <= now() + interval '30 days')::int`,
         expiring: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} is not null and ${complianceDocuments.expiryDate} >= now() and ${complianceDocuments.expiryDate} <= now() + interval '90 days')::int`,
-        valid: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} is null or ${complianceDocuments.expiryDate} > now() + interval '30 days')::int`,
+        valid: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} > now() + interval '30 days')::int`,
+        noExpiry: sql<number>`count(*) filter (where ${complianceDocuments.expiryDate} is null)::int`,
       })
       .from(complianceDocuments)
       .where(where);
@@ -2044,6 +2119,7 @@ export class DatabaseStorage implements IStorage {
         dueSoon: Number(counts?.dueSoon) || 0,
         valid: Number(counts?.valid) || 0,
         expiring: Number(counts?.expiring) || 0,
+        noExpiry: Number(counts?.noExpiry) || 0,
       },
       documentTypes: typeRows.map((row) => row.documentType).filter(Boolean),
       calendar,
@@ -2304,6 +2380,7 @@ export class DatabaseStorage implements IStorage {
         description: maintenanceRequests.description,
         status: maintenanceRequests.status,
         priority: maintenanceRequests.priority,
+        category: maintenanceRequests.category,
         photoUrls: maintenanceRequests.photoUrls,
         aiSuggestedFixes: maintenanceRequests.aiSuggestedFixes,
         aiAnalysisJson: maintenanceRequests.aiAnalysisJson,
@@ -2370,10 +2447,12 @@ export class DatabaseStorage implements IStorage {
     priority?: string;
     assigned?: string;
     focusId?: string;
+    onlyIds?: string[];
   }) {
     const filters: SQL[] = [eq(maintenanceRequests.organizationId, organizationId)];
     if (options.propertyId) filters.push(eq(maintenanceRequests.propertyId, options.propertyId));
     if (options.reportedBy) filters.push(eq(maintenanceRequests.reportedBy, options.reportedBy));
+    if (options.onlyIds) filters.push(inArray(maintenanceRequests.id, options.onlyIds));
     if (options.priority === "urgent") {
       filters.push(inArray(maintenanceRequests.priority, ["urgent", "emergency"]));
       if (!options.status) {
@@ -2601,27 +2680,13 @@ export class DatabaseStorage implements IStorage {
       .orderBy(desc(comparisonReports.createdAt));
   }
 
+  /** Reports staff have shared with this tenant. */
   async getComparisonReportsByTenant(tenantId: string): Promise<ComparisonReport[]> {
-    // First, get all properties assigned to this tenant
-    const assignments = await db
-      .select({ propertyId: tenantAssignments.propertyId })
-      .from(tenantAssignments)
-      .where(eq(tenantAssignments.tenantId, tenantId));
-
-    const propertyIds = assignments.map(a => a.propertyId);
-
-    // If tenant has no property assignments, return empty array
-    if (propertyIds.length === 0) {
-      return [];
-    }
-
-    // Get all comparison reports for properties assigned to this tenant
-    // Use sql template for IN clause since we have a dynamic array
-    return await db
+    return db
       .select()
       .from(comparisonReports)
       .where(
-        sql`${comparisonReports.propertyId} IN (${sql.join(propertyIds.map(id => sql`${id}`), sql`, `)})`
+        and(isNotNull(comparisonReports.sharedWithTenantAt), arrayContains(comparisonReports.sharedTenantIds, [tenantId])),
       )
       .orderBy(desc(comparisonReports.createdAt));
   }
@@ -2762,8 +2827,10 @@ export class DatabaseStorage implements IStorage {
     pageSize: number;
     search?: string;
     tagIds?: string[];
+    onlyIds?: string[];
   }): Promise<{ items: any[]; total: number; page: number; pageSize: number }> {
     const filters: SQL[] = [eq(blocks.organizationId, organizationId)];
+    if (options.onlyIds) filters.push(inArray(blocks.id, options.onlyIds));
     const search = options.search?.trim();
     if (search) {
       const pattern = `%${search.replace(/[%_\\]/g, "")}%`;
@@ -3528,6 +3595,11 @@ export class DatabaseStorage implements IStorage {
       .orderBy(inventoryItems.path);
   }
 
+  async getInventoryItem(id: string): Promise<InventoryItem | undefined> {
+    const [item] = await db.select().from(inventoryItems).where(eq(inventoryItems.id, id));
+    return item;
+  }
+
   async updateInventoryItem(id: string, updates: Partial<InsertInventoryItem>): Promise<InventoryItem> {
     const [item] = await db
       .update(inventoryItems)
@@ -3690,6 +3762,7 @@ export class DatabaseStorage implements IStorage {
       .set(updateData)
       .where(eq(workOrders.id, id))
       .returning();
+    await onWorkOrderStatus(workOrder);
     return workOrder;
   }
 
@@ -3699,6 +3772,7 @@ export class DatabaseStorage implements IStorage {
       .set({ ...updates, updatedAt: new Date() } as any)
       .where(eq(workOrders.id, id))
       .returning();
+    if (updates.status) await onWorkOrderStatus(workOrder);
     return workOrder;
   }
 
@@ -3841,6 +3915,8 @@ export class DatabaseStorage implements IStorage {
       .update(complianceDocuments)
       .set({ sourceWorkOrderId: null, updatedAt: new Date() })
       .where(eq(complianceDocuments.sourceWorkOrderId, id));
+    // Materials still wanted go back to the maintenance request for the next work order.
+    await db.update(stockRequirements).set({ workOrderId: null }).where(eq(stockRequirements.workOrderId, id));
     await db.delete(workOrders).where(eq(workOrders.id, id));
   }
 
@@ -3986,9 +4062,10 @@ export class DatabaseStorage implements IStorage {
       .innerJoin(teamCategories, eq(teams.id, teamCategories.teamId))
       .where(and(
         eq(teams.organizationId, organizationId),
-        eq(teamCategories.category, category),
+        sql`lower(${teamCategories.category}) = lower(${category})`,
         eq(teams.isActive, true)
       ))
+      .orderBy(teams.createdAt, teams.id)
       .limit(1);
     return result;
   }
@@ -4055,16 +4132,27 @@ export class DatabaseStorage implements IStorage {
     scopeId?: string;
     location?: string;
     focusId?: string;
+    onlyPlaces?: { propertyIds: Set<string>; blockIds: Set<string> };
   }): Promise<{
     items: AssetInventory[];
     total: number;
     page: number;
     pageSize: number;
     locations: string[];
+    /** How many match every filter except condition, by condition. */
+    conditionCounts: Record<string, number>;
+    /** How many match, by property or block id. Assets with neither are under "". */
+    placeCounts: Record<string, number>;
   }> {
-    const filters = [eq(assetInventory.organizationId, organizationId)];
+    const visible = and(
+      eq(assetInventory.organizationId, organizationId),
+      options.onlyPlaces && or(
+        inArray(assetInventory.propertyId, [...options.onlyPlaces.propertyIds]),
+        inArray(assetInventory.blockId, [...options.onlyPlaces.blockIds]),
+      ),
+    )!;
+    const filters = [visible];
     if (options.category) filters.push(eq(assetInventory.category, options.category));
-    if (options.condition) filters.push(eq(assetInventory.condition, options.condition as AssetInventory["condition"]));
     if (options.location) filters.push(eq(assetInventory.location, options.location));
     if (options.scopeId) {
       filters.push(or(
@@ -4094,40 +4182,58 @@ export class DatabaseStorage implements IStorage {
         )`,
       )!);
     }
-    const where = and(...filters);
-    const [{ total }] = await db
-      .select({ total: sql<number>`count(*)::int` })
+    const place = sql<string>`coalesce(${assetInventory.propertyId}, ${assetInventory.blockId}, '')`;
+    const countRows = await db
+      .select({ place, condition: assetInventory.condition, count: sql<number>`count(*)::int` })
       .from(assetInventory)
-      .where(where);
+      .where(and(...filters))
+      .groupBy(sql`1`, assetInventory.condition);
+    const conditionCounts: Record<string, number> = {};
+    const placeCounts: Record<string, number> = {};
+    let total = 0;
+    for (const row of countRows) {
+      conditionCounts[row.condition] = (conditionCounts[row.condition] ?? 0) + row.count;
+      if (options.condition && row.condition !== options.condition) continue;
+      placeCounts[row.place] = (placeCounts[row.place] ?? 0) + row.count;
+      total += row.count;
+    }
+
+    if (options.condition) filters.push(eq(assetInventory.condition, options.condition as AssetInventory["condition"]));
+    const where = and(...filters);
+    // Everything at one property or block stays together, with the newest assets first.
+    const placeName = sql`coalesce(
+      (select lower(p.name) from properties p where p.id = ${assetInventory.propertyId}),
+      (select lower(b.name) from blocks b where b.id = ${assetInventory.blockId})
+    )`;
+    const order = [sql`${placeName} asc nulls last`, place, desc(assetInventory.createdAt), assetInventory.id];
     const page = await resolveFocusedPage(options.focusId, options.page, options.pageSize, async () => {
       const idRows = await db
         .select({ id: assetInventory.id })
         .from(assetInventory)
         .where(where)
-        .orderBy(desc(assetInventory.createdAt));
+        .orderBy(...order);
       return idRows.map((row) => row.id);
     });
     const items = await db
       .select()
       .from(assetInventory)
       .where(where)
-      .orderBy(desc(assetInventory.createdAt))
+      .orderBy(...order)
       .limit(options.pageSize)
       .offset((page - 1) * options.pageSize);
     const locationRows = await db
       .selectDistinct({ location: assetInventory.location })
       .from(assetInventory)
-      .where(and(
-        eq(assetInventory.organizationId, organizationId),
-        sql`nullif(btrim(${assetInventory.location}), '') is not null`,
-      ))
+      .where(and(visible, sql`nullif(btrim(${assetInventory.location}), '') is not null`))
       .orderBy(asc(assetInventory.location));
     return {
       items,
-      total: Number(total) || 0,
+      total,
       page,
       pageSize: options.pageSize,
       locations: locationRows.map((row) => row.location).filter((value): value is string => Boolean(value)),
+      conditionCounts,
+      placeCounts,
     };
   }
 
@@ -4746,6 +4852,11 @@ export class DatabaseStorage implements IStorage {
       .where(eq(templateInventoryLinks.templateId, templateId));
   }
 
+  async getTemplateInventoryLink(id: string): Promise<TemplateInventoryLink | undefined> {
+    const [link] = await db.select().from(templateInventoryLinks).where(eq(templateInventoryLinks.id, id));
+    return link;
+  }
+
   async deleteTemplateInventoryLink(id: string): Promise<void> {
     await db.delete(templateInventoryLinks).where(eq(templateInventoryLinks.id, id));
   }
@@ -4753,8 +4864,9 @@ export class DatabaseStorage implements IStorage {
   // Inspection Entry operations (New JSON-based system)
   async createInspectionEntry(entryData: InsertInspectionEntry): Promise<InspectionEntry> {
     // Sync photos from valueJson to photos column for consistency
-    const dataToInsert = this.syncPhotosFromValueJson(entryData);
-    const [entry] = await db.insert(inspectionEntries).values(dataToInsert).returning();
+    const dataToInsert = this.syncPhotosFromValueJson(entryData) as InsertInspectionEntry;
+    const aiNoteStatus = await aiNoteStatusOnSave(entryData.inspectionId, undefined, entryData.note);
+    const [entry] = await db.insert(inspectionEntries).values({ ...dataToInsert, aiNoteStatus }).returning();
     return entry;
   }
 
@@ -4794,7 +4906,13 @@ export class DatabaseStorage implements IStorage {
   async createInspectionEntriesBatch(entriesData: InsertInspectionEntry[]): Promise<InspectionEntry[]> {
     if (entriesData.length === 0) return [];
     // Sync photos from valueJson to photos column for each entry
-    const syncedData = entriesData.map(entry => this.syncPhotosFromValueJson(entry) as InsertInspectionEntry);
+    const syncedData = [];
+    for (const entry of entriesData) {
+      const saved = entry.offlineId ? await this.getEntriesByOfflineId(entry.offlineId) : undefined;
+      const aiNoteStatus =
+        (await aiNoteStatusOnSave(entry.inspectionId, saved, entry.note ?? null)) ?? saved?.aiNoteStatus ?? null;
+      syncedData.push({ ...(this.syncPhotosFromValueJson(entry) as InsertInspectionEntry), aiNoteStatus });
+    }
     // Use onConflictDoUpdate to handle offline sync retries idempotently
     // If offlineId exists, update the entry; otherwise insert new
     const entries = await db
@@ -4809,6 +4927,7 @@ export class DatabaseStorage implements IStorage {
           fieldType: sql`EXCLUDED.field_type`,
           valueJson: sql`EXCLUDED.value_json`,
           note: sql`EXCLUDED.note`,
+          aiNoteStatus: sql`EXCLUDED.ai_note_status`,
           photos: sql`EXCLUDED.photos`,
           videos: sql`EXCLUDED.videos`,
           maintenanceFlag: sql`EXCLUDED.maintenance_flag`,
@@ -4842,8 +4961,14 @@ export class DatabaseStorage implements IStorage {
       id: _ignoreId,
       createdAt: _ignoreCreatedAt,
       updatedAt: _ignoreUpdatedAt,
+      aiNoteStatus: _ignoreAiNoteStatus,
       ...safeUpdates
     } = syncedUpdates as Record<string, unknown>;
+    if ("note" in safeUpdates) {
+      const [saved] = await db.select().from(inspectionEntries).where(eq(inspectionEntries.id, id));
+      const aiNoteStatus = saved && (await aiNoteStatusOnSave(saved.inspectionId, saved, safeUpdates.note as string | null));
+      if (aiNoteStatus) safeUpdates.aiNoteStatus = aiNoteStatus;
+    }
     const [updated] = await db
       .update(inspectionEntries)
       .set({ ...safeUpdates, updatedAt: new Date() } as Partial<InsertInspectionEntry> & { updatedAt: Date })

@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation, useSearch } from "wouter";
@@ -13,6 +14,7 @@ import { Sparkles, Send, Loader2, ListTodo, Eye, Activity, Zap } from "lucide-re
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { ChatMarkdown } from "@/components/ChatMarkdown";
+import { tidyIvyReply } from "@/lib/ivyReply";
 import { IvyCharacter, type IvyCharacterState } from "@/components/ivy/IvyCharacter";
 import { LiveFlow } from "@/components/ivy/LiveFlow";
 import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
@@ -156,12 +158,12 @@ export default function IvyWorkspace() {
       const dryRun = !!status?.policy?.dryRun;
       toast({
         title: dryRun
-          ? "Saved for dry-run review"
+          ? "Saved for review"
           : data.requiresApproval
             ? "Sent to Decision Centre"
             : "IVY is doing it",
         description: dryRun
-          ? "No provider effect will execute while dry-run is enabled."
+          ? "Practice mode is on, so nothing has been changed."
           : data.requiresApproval
             ? "High-risk action awaits approval"
           : "Low-risk action queued for execution",
@@ -201,9 +203,9 @@ export default function IvyWorkspace() {
     <div className={cn("container mx-auto space-y-5", pagePad)} data-testid="ivy-workspace">
       <div className={cn(ivyShellCard)}>
         <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-3.5")}>
-          <div className="flex items-start gap-3 min-w-0">
+          <div className="flex min-w-0 items-start gap-3 lg:min-w-[380px] lg:flex-1">
             <IvyCharacter state={charState} size="lg" />
-            <div className="min-w-0 space-y-1.5">
+            <div className="min-w-0 flex-1 space-y-1.5">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">
                 Digital Employee
               </p>
@@ -213,7 +215,7 @@ export default function IvyWorkspace() {
                 description={headerDesc}
               />
               <div
-                className="inline-flex rounded-full border border-border/70 bg-muted/50 p-0.5"
+                className="inline-flex rounded-xl bg-[rgba(224,232,240,0.7)] p-[3px]"
                 role="tablist"
                 aria-label="IVY view"
               >
@@ -222,9 +224,9 @@ export default function IvyWorkspace() {
                   role="tab"
                   aria-selected={view === "workspace"}
                   className={cn(
-                    "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                    "rounded-[9px] px-3 py-1 text-xs font-semibold transition-colors",
                     view === "workspace"
-                      ? "bg-primary text-primary-foreground shadow-sm"
+                      ? "bg-white text-foreground ring-1 ring-[#DCE4EC]"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setView("workspace")}
@@ -237,9 +239,9 @@ export default function IvyWorkspace() {
                   role="tab"
                   aria-selected={view === "watch"}
                   className={cn(
-                    "rounded-full px-3 py-1 text-xs font-semibold transition-colors",
+                    "rounded-[9px] px-3 py-1 text-xs font-semibold transition-colors",
                     view === "watch"
-                      ? "bg-primary text-primary-foreground shadow-sm"
+                      ? "bg-white text-foreground ring-1 ring-[#DCE4EC]"
                       : "text-muted-foreground hover:text-foreground",
                   )}
                   onClick={() => setView("watch")}
@@ -253,12 +255,12 @@ export default function IvyWorkspace() {
           <div className="flex flex-wrap items-center gap-2">
             <Button
               variant="outline"
-              className="rounded-full border-primary/30 bg-primary/5 text-primary hover:bg-primary/10"
+              className="border-teal-400 bg-teal-50 text-teal-700 hover:bg-teal-100"
               asChild
             >
               <Link href="/ivy/decisions">Decision Centre</Link>
             </Button>
-            <Button variant="outline" className="rounded-full" asChild>
+            <Button variant="outline" asChild>
               <Link href="/settings?tab=ivy">Manage IVY</Link>
             </Button>
           </div>
@@ -270,20 +272,20 @@ export default function IvyWorkspace() {
       ) : (
       <div className="space-y-4 min-w-0">
           <Tabs value={mode} onValueChange={setMode}>
-            <TabsList className="grid w-full grid-cols-4 rounded-full bg-muted/60 p-1 h-auto">
-              <TabsTrigger value="ask" className="rounded-full gap-1">
+            <TabsList className="grid h-auto w-full grid-cols-4">
+              <TabsTrigger value="ask" className="gap-1">
                 <Eye className="h-4 w-4" />
                 Ask
               </TabsTrigger>
-              <TabsTrigger value="instruct" className="rounded-full gap-1">
+              <TabsTrigger value="instruct" className="gap-1">
                 <Zap className="h-4 w-4" />
                 Instruct
               </TabsTrigger>
-              <TabsTrigger value="monitor" className="rounded-full gap-1">
+              <TabsTrigger value="monitor" className="gap-1">
                 <Activity className="h-4 w-4" />
                 Monitor
               </TabsTrigger>
-              <TabsTrigger value="act" className="rounded-full gap-1">
+              <TabsTrigger value="act" className="gap-1">
                 <ListTodo className="h-4 w-4" />
                 Act
               </TabsTrigger>
@@ -328,7 +330,7 @@ export default function IvyWorkspace() {
                               )}
                             >
                               {m.role === "assistant" ? (
-                                <ChatMarkdown content={m.content} />
+                                <ChatMarkdown content={tidyIvyReply(m.content)} />
                               ) : (
                                 String(m.content || "").replace(/\s*Record:\s*\/\S+\.?$/i, "").trim() || m.content
                               )}
@@ -336,7 +338,7 @@ export default function IvyWorkspace() {
                             {m.role === "assistant" && (m.snapshotAt || m.gaps?.length) ? (
                               <div className="mt-1 text-left text-[11px] text-muted-foreground space-y-0.5">
                                 {m.snapshotAt ? (
-                                  <p>Snapshot · {new Date(m.snapshotAt).toLocaleString("en-GB")}</p>
+                                  <p>Snapshot · {new Date(m.snapshotAt).toLocaleString("en-GB", DATE_TIME)}</p>
                                 ) : null}
                                 {m.gaps?.length ? (
                                   <p className="text-amber-700 dark:text-amber-400">
@@ -379,13 +381,13 @@ export default function IvyWorkspace() {
                           ? "Type the property name…"
                           : "Ask IVY anything in plain English…"
                       }
-                      className="rounded-full"
                       data-testid="input-ivy-ask"
                     />
                     <Button
                       type="submit"
                       disabled={askMut.isPending || !askInput.trim()}
-                      className="rounded-full"
+                      aria-label="Send"
+                      title="Send"
                     >
                       {askMut.isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Send className="h-4 w-4" />}
                     </Button>
@@ -401,7 +403,7 @@ export default function IvyWorkspace() {
                   <CardDescription>
                     Tell IVY the outcome you need, review its impact, then confirm.
                     {status?.policy?.dryRun
-                      ? " Dry-run is on, so nothing will execute."
+                      ? " Practice mode is on, so nothing will be changed."
                       : " Money, legal, and safety actions go to Decision Centre."}
                   </CardDescription>
                 </CardHeader>
@@ -441,11 +443,11 @@ export default function IvyWorkspace() {
                   {preview ? (
                     <div className="rounded border p-3 text-sm space-y-3 bg-muted/30">
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Preview</p>
+                        <p className="text-xs font-semibold text-muted-foreground">Preview</p>
                         <p className="mt-1 font-medium">{preview.proposal?.actionType || preview.actionType}</p>
                       </div>
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Impact</p>
+                        <p className="text-xs font-semibold text-muted-foreground">Impact</p>
                         <ul className="mt-1 list-disc space-y-0.5 pl-5">
                           <li>
                             Affected records:{" "}
@@ -463,7 +465,7 @@ export default function IvyWorkspace() {
                         </ul>
                       </div>
                       <div>
-                        <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Policy</p>
+                        <p className="text-xs font-semibold text-muted-foreground">Policy</p>
                         <ul className="mt-1 list-disc space-y-0.5 pl-5">
                           <li>
                             Autonomy:{" "}
@@ -476,7 +478,7 @@ export default function IvyWorkspace() {
                       </div>
                       {preview.proposal?.rationale ? (
                         <div>
-                          <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Rationale</p>
+                          <p className="text-xs font-semibold text-muted-foreground">Rationale</p>
                           <p className="mt-1 text-muted-foreground">{preview.proposal.rationale}</p>
                         </div>
                       ) : null}
@@ -533,7 +535,7 @@ export default function IvyWorkspace() {
                 <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Act</CardTitle>
                   <CardDescription>
-                    LiveFlow cases and executions. Employee low-risk actions run after one confirm; gated actions wait on Decision Centre.
+                    What IVY is working on. Low-risk actions run once you confirm; bigger ones wait for approval in the Decision Centre.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
@@ -541,7 +543,7 @@ export default function IvyWorkspace() {
                     <CaseFlowRow key={c.id} caseId={c.id} title={c.title} />
                   ))}
                   {cases.length === 0 ? (
-                    <p className="text-sm text-muted-foreground">No operational cases yet. Instruct or triage will create them.</p>
+                    <p className="text-sm text-muted-foreground">No cases yet. They appear when you ask IVY to do something.</p>
                   ) : null}
                 </CardContent>
               </Card>

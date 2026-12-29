@@ -24,8 +24,14 @@ export type AskRetrievalPlan = {
 
 const INTENT_PATTERNS: Array<{ intent: AskIntent; re: RegExp; slices: string[]; label: string }> = [
   {
+    intent: "what_changed",
+    re: /\b(what(?:'s| has| have)? changed|what(?:'s| is) new|any changes|what(?:'s| has)? happened (?:today|yesterday|this|last|since|over)|since (yesterday|last|this morning)|new (alerts?|issues?)|delta|digest)\b/i,
+    slices: ["recentChanges", "summary"],
+    label: "What changed",
+  },
+  {
     intent: "overview",
-    re: /\b(overview|summary|how (is|are) (we|things)|portfolio status|dashboard)\b/i,
+    re: /\b(overview|summary|how (is|are) (we|things|everything)|portfolio status|dashboard)\b/i,
     slices: ["summary", "priorities"],
     label: "Organisation overview",
   },
@@ -71,13 +77,26 @@ const INTENT_PATTERNS: Array<{ intent: AskIntent; re: RegExp; slices: string[]; 
     slices: ["communications", "awaitingResponse"],
     label: "Communications",
   },
-  {
-    intent: "what_changed",
-    re: /\b(what changed|since (yesterday|last|this morning)|new (alerts?|issues?)|delta|digest)\b/i,
-    slices: ["changeDigest", "summary"],
-    label: "What changed",
-  },
 ];
+
+/** Lists a question mentions by name, whatever its main intent is. */
+const TOPIC_SLICES: Array<{ re: RegExp; slices: string[] }> = [
+  { re: /\binspect/i, slices: ["overdueInspections", "unassignedInspections"] },
+  { re: /\b(compliance|certificates?|expir\w*|epc|eicr|gas safe|insurance)\b/i, slices: ["expiredCompliance", "expiringCompliance"] },
+  { re: /\b(maintenance|repairs?|jobs?|leaks?|faults?|defects?|urgent)\b/i, slices: ["urgentMaintenance", "unassignedMaintenance", "delayedMaintenance"] },
+  { re: /\bwork[\s-]?orders?\b/i, slices: ["openWorkOrders"] },
+  { re: /\b(tenants?|tenanc\w+|leases?|occup\w+)\b/i, slices: ["tenants"] },
+  { re: /\b(rent|arrears|owe[sd]?|owing|payments?)\b/i, slices: ["financeArrears"] },
+  { re: /\b(propert\w+|units?|flats?|houses?|blocks?|buildings?|vacan\w+|empty)\b/i, slices: ["properties"] },
+  { re: /\b(inbox|messages?|complaints?|cases?)\b/i, slices: ["communications", "awaitingResponse"] },
+  { re: /\b(quotes?|approvals?|decisions?)\b/i, slices: ["quotesAwaiting", "tasks"] },
+  { re: /\b(team|staff|workload|users?)\b/i, slices: ["organisation"] },
+  { re: /\b(documents?|files?)\b/i, slices: ["documents"] },
+];
+
+export function topicSlices(message: string): string[] {
+  return TOPIC_SLICES.filter((row) => row.re.test(message)).flatMap((row) => row.slices);
+}
 
 export function planAskRetrieval(message: string): AskRetrievalPlan {
   const text = String(message || "").trim();

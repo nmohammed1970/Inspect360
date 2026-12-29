@@ -43,6 +43,7 @@ export type TenantIvyMaintenanceLike = {
 export type TenantIvyComparisonLike = {
   id?: string;
   tenantId?: string | null;
+  sharedTenantIds?: string[] | null;
   propertyId?: string | null;
   propertyName?: string | null;
   status?: string | null;
@@ -128,7 +129,8 @@ export function filterComparisonReportsForTenantProperty<T extends TenantIvyComp
   scope: { tenantId: string; propertyId: string },
 ): T[] {
   return reports.filter((report) => {
-    return report.propertyId === scope.propertyId && report.tenantId === scope.tenantId;
+    if (report.propertyId !== scope.propertyId) return false;
+    return report.tenantId === scope.tenantId || Boolean(report.sharedTenantIds?.includes(scope.tenantId));
   });
 }
 

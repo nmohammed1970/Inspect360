@@ -115,7 +115,7 @@ export default function ResetPassword({ portal }: ResetPasswordProps) {
   return (
     <div className="flex min-h-dvh lg:h-dvh">
       {/* Left Column - Form */}
-      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 bg-background">
+      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 app-canvas">
         <div className="w-full max-w-md py-4 sm:py-8">
           <Card>
             <CardHeader className="space-y-1">

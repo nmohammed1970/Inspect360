@@ -14,6 +14,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Plus, Edit2, Trash2, Users, Mail, X, Clock } from "lucide-react";
+import { StatusBadge } from "@/components/StatusBadge";
 import { TeamMemberAvailabilityDialog } from "@/components/TeamMemberAvailabilityDialog";
 import {
   MaintenanceTeamMemberSheets,
@@ -114,7 +115,7 @@ export default function SettingsTeamsPanel() {
       team: { id: string };
       members: Array<{
         member: TeamMember;
-        availability: unknown[];
+        availability: { isAvailable?: boolean | null }[];
       }>;
     }>
   >({
@@ -152,9 +153,9 @@ export default function SettingsTeamsPanel() {
     });
   };
 
-  // Fetch inspection categories
-  const { data: inspectionCategories = [] } = useQuery<InspectionCategory[]>({
-    queryKey: ['/api/inspection-categories'],
+  // Repair types a team can handle (Settings → Repair Types)
+  const { data: repairTypes = [] } = useQuery<InspectionCategory[]>({
+    queryKey: ['/api/repair-types'],
   });
 
   // Create team mutation - uses single atomic endpoint
@@ -165,6 +166,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team created successfully",
@@ -189,6 +191,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team updated successfully",
@@ -212,6 +215,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team deleted successfully",
@@ -381,7 +385,14 @@ export default function SettingsTeamsPanel() {
                             data-testid={`row-maintenance-member-${row.member.id}`}
                             onClick={() => openMemberDetail(row.member)}
                           >
-                            <span>{name}</span>
+                            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="break-words">{name}</span>
+                              {!row.availability?.some((day) => day.isAvailable) ? (
+                                <StatusBadge tone="warning" title="Set their hours under Availability, or they will not be offered jobs one at a time.">
+                                  No working hours set
+                                </StatusBadge>
+                              ) : null}
+                            </span>
                             <Button
                               type="button"
                               variant="ghost"
@@ -565,12 +576,17 @@ export default function SettingsTeamsPanel() {
                 name="categories"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Maintenance Categories</FormLabel>
+                    <FormLabel>Repair types</FormLabel>
                     <FormDescription>
-                      Assign categories to auto-route work orders to this team
+                      Repairs of these types go to this team
                     </FormDescription>
                     <div className="space-y-2">
-                      {inspectionCategories.map((category) => (
+                      {repairTypes.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          There are no repair types yet. Add them in Settings under Repair Types.
+                        </p>
+                      ) : null}
+                      {repairTypes.map((category) => (
                         <div key={category.id} className="flex items-center space-x-2">
                           <Checkbox
                             checked={field.value?.includes(category.name)}
@@ -763,12 +779,17 @@ export default function SettingsTeamsPanel() {
                 name="categories"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Maintenance Categories</FormLabel>
+                    <FormLabel>Repair types</FormLabel>
                     <FormDescription>
-                      Assign categories to auto-route work orders to this team
+                      Repairs of these types go to this team
                     </FormDescription>
                     <div className="space-y-2 max-h-40 overflow-y-auto">
-                      {inspectionCategories.map((category) => (
+                      {repairTypes.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          There are no repair types yet. Add them in Settings under Repair Types.
+                        </p>
+                      ) : null}
+                      {repairTypes.map((category) => (
                         <div key={category.id} className="flex items-center space-x-2">
                           <Checkbox
                             checked={field.value?.includes(category.name)}

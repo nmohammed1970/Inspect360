@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
@@ -91,6 +92,7 @@ export function TeamMemberAvailabilityDialog({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey });
+      queryClient.invalidateQueries({ queryKey: ["/api/team-availability"] });
       toast({ title: "Availability saved" });
     },
     onError: (error: Error) => {
@@ -206,7 +208,7 @@ export function TeamMemberAvailabilityDialog({
             {(data?.unavailability || []).map((row) => (
               <div key={row.id} className="flex items-center justify-between text-xs">
                 <span>
-                  {new Date(row.startsAt).toLocaleString()} – {new Date(row.endsAt).toLocaleString()}
+                  {new Date(row.startsAt).toLocaleString("en-GB", DATE_TIME)} – {new Date(row.endsAt).toLocaleString("en-GB", DATE_TIME)}
                   {row.reason ? ` · ${row.reason}` : ""}
                 </span>
                 <Button type="button" variant="ghost" size="sm" onClick={() => deleteLeave.mutate(row.id)}>

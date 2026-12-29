@@ -1,13 +1,21 @@
+import type { ReapitJob } from "@shared/schema";
 import { finishJob, claimNextJob } from "./repository";
 import { ReapitApiError } from "./client";
 import { handleWebhookTopic, runFullSync } from "./sync";
 import { markWebhookEvent } from "./repository";
+import { isStopping, trackWork } from "../backgroundWork";
 
-const MAX_ATTEMPTS = 8;
+export const MAX_ATTEMPTS = 8;
 
 export async function processOneReapitJob(): Promise<boolean> {
+  if (isStopping()) return false;
   const job = await claimNextJob();
   if (!job) return false;
+  await trackWork("reapit_job", job.id, () => runJob(job));
+  return true;
+}
+
+async function runJob(job: ReapitJob) {
   try {
     const payload = (job.payloadJson || {}) as Record<string, any>;
     if (job.kind === "full_sync") {
@@ -32,7 +40,6 @@ export async function processOneReapitJob(): Promise<boolean> {
     }
     console.error("[Reapit] Job failed:", job.kind, error.message);
   }
-  return true;
 }
 
 export function startReapitWorker() {

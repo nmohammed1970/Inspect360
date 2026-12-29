@@ -11,6 +11,7 @@ import {
 import { useAuth } from "@/hooks/useAuth";
 
 export type BmBlockOption = {
+  imageUrl?: string | null;
   id: string;
   name: string;
   address?: string | null;

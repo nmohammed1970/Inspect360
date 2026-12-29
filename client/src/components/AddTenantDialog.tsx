@@ -487,6 +487,10 @@ export default function AddTenantDialog({ propertyId, children, onSuccess, pageM
 
   const isSubmitting = createUserMutation.isPending || assignTenantMutation.isPending;
 
+  // The full page has its own heading, and Radix titles only work inside a dialog.
+  const Title = pageMode ? "h2" : DialogTitle;
+  const Description = pageMode ? "p" : DialogDescription;
+
   const formBody = (
         !isTenantPortalEnabled && !isLoadingModules ? (
           <div className="flex flex-col items-center justify-center py-8 text-center space-y-4">
@@ -494,12 +498,12 @@ export default function AddTenantDialog({ propertyId, children, onSuccess, pageM
               <Users className="h-6 w-6 text-muted-foreground" />
             </div>
             <div className="space-y-2">
-              <DialogTitle>Tenant Portal Required</DialogTitle>
-              <DialogDescription>
+              <Title>Tenant Portal Required</Title>
+              <Description>
                 Managing tenants requires the <strong>Tenant Portal</strong> module.
                 <br />
                 Please contact your administrator to activate the Tenant Portal module.
-              </DialogDescription>
+              </Description>
             </div>
             <Button variant="default" onClick={() => window.location.href = "/billing"}>
               View Modules
@@ -507,15 +511,16 @@ export default function AddTenantDialog({ propertyId, children, onSuccess, pageM
           </div>
         ) : (
           <>
-            <DialogHeader>
-              <DialogTitle>Add Tenant Assignment</DialogTitle>
-              <DialogDescription>
-                {mode === "select"
-                  ? "Assign an existing tenant to this property with lease details"
-                  : "Create a new tenant user and assign them to this property"
-                }
-              </DialogDescription>
-            </DialogHeader>
+            {!pageMode && (
+              <DialogHeader>
+                <DialogTitle>Add Tenant Assignment</DialogTitle>
+                <DialogDescription>
+                  {mode === "select"
+                    ? "Assign an existing tenant to this property with lease details"
+                    : "Create a new tenant user and assign them to this property"}
+                </DialogDescription>
+              </DialogHeader>
+            )}
             {isTenantPortalEnabled && (
               <Tabs value={mode} onValueChange={(v) => setMode(v as "select" | "create")} className="w-full">
 

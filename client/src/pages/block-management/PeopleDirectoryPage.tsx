@@ -236,7 +236,7 @@ export default function PeopleDirectoryPage() {
     <BmSection
       icon={Users}
       title="People & stakeholders"
-      description="Roles on top of Contacts / tenancies. Cases stay in Communications Hub."
+      description="Owners, directors, residents and other contacts for each block. Their cases are in the Inbox."
       testId="page-bm-people"
       actions={
         blockId ? (
@@ -248,12 +248,12 @@ export default function PeopleDirectoryPage() {
               { href: "/block-management/people", label: "People & stakeholders" },
             ]}
           >
-            <Button variant="outline">Hub cases for block</Button>
+            <Button variant="outline">Inbox cases</Button>
           </ContextualLink>
         ) : null
       }
     >
-      <BmPanel title="Filters" description="Directory filters by block/unit, role, verification and portal.">
+      <BmPanel title="Filters" description="Filter by block or unit, role, verification and portal access.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-5">
           <BmBlockSelect value={blockId} onValueChange={(v) => { setBlockId(v); setPropertyId(""); setLinkPropertyId(""); }} optional />
           <div className="space-y-2">
@@ -335,7 +335,7 @@ export default function PeopleDirectoryPage() {
 
       <BmPanel
         title="Link stakeholder"
-        description="Contact-first search. Effective from is required. Multiple roles create separate relationship rows."
+        description="Find the contact, then choose their role and start date. Each role is listed separately."
       >
         {!blockId ? (
           <p className="text-sm text-muted-foreground">Select a block above to link a contact role.</p>
@@ -441,7 +441,7 @@ export default function PeopleDirectoryPage() {
       {blockId ? (
         <BmPanel
           title="Building notice"
-          description="Preview recipients, then create a Hub case with the recipient list attached."
+          description="Check who will receive it, then create an Inbox case with the list attached."
         >
           <div className="space-y-3">
             <div className="space-y-2">
@@ -496,7 +496,7 @@ export default function PeopleDirectoryPage() {
       {blockId ? (
         <BmPanel
           title="Ownership transfer"
-          description="Ends prior ownership roles and revokes portal access at the effective date, then links the new contact."
+          description="On the chosen date, the former owner’s roles and portal access end and the new owner is linked."
         >
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end">
             <BmContactSelect

@@ -85,6 +85,7 @@ import {
 import { createCase } from "../communications/service";
 import { ObjectStorageService } from "../objectStorage";
 import { DEFAULT_MOBILISATION_WORKSTREAMS, addRecurrence, newQrToken } from "./defaults";
+import { inventoryEnabled, runCommand, systemActor, type Tx } from "../stock/core";
 
 export { addRecurrence };
 
@@ -233,7 +234,7 @@ export function scopedBlockSql(
 
 export async function requireBmSubFlag(
   organizationId: string,
-  flag: "bmPpmEnabled" | "bmS20Enabled" | "bmFinanceImportEnabled" | "bmPortalsEnabled",
+  flag: "bmPpmEnabled" | "bmS20Enabled" | "bmFinanceImportEnabled" | "bmPortalsEnabled" | "bmInventoryEnabled",
 ) {
   const org = await storage.getOrganization(organizationId);
   if (!org?.blockManagementEnabled) {
@@ -2157,6 +2158,11 @@ export async function approveMobilisationPlan(
   }
 
   const status = parsedException ? "approved_with_exceptions" : "approved";
+  const existingBlock = await storage.getBlock(detail.blockId);
+  if (existingBlock?.status === "archived" && !existingBlock.managementStart) {
+    const { assertUnitChange } = await import("../billing/managedUnitService");
+    await assertUnitChange(organizationId, { block: { id: existingBlock.id, status: "active" } });
+  }
   const [plan] = await db
     .update(mobilisationPlans)
     .set({
@@ -2809,6 +2815,64 @@ export async function listPpmOccurrences(organizationId: string, planId: string)
   return { plan, occurrences: rows, preview: previewPpmOccurrences(plan.startAt, plan.recurrence, 6) };
 }
 
+/**
+ * Turns one planned visit into a job, with its materials and the next visit, all together or not at
+ * all. Returns null when another run got there first.
+ */
+async function emitPpmOccurrence(
+  organizationId: string,
+  plan: typeof ppmPlans.$inferSelect,
+  occ: typeof ppmOccurrences.$inferSelect,
+  dueDate: Date,
+): Promise<{ maintenanceRequestId: string } | null> {
+  const emit = async (tx: Tx) => {
+    const [claimed] = await tx
+      .update(ppmOccurrences)
+      .set({ status: "emitted", emittedAt: new Date() })
+      .where(and(eq(ppmOccurrences.id, occ.id), eq(ppmOccurrences.status, "pending")))
+      .returning();
+    if (!claimed) return null;
+    const [req] = await tx
+      .insert(maintenanceRequests)
+      .values({
+        organizationId,
+        blockId: plan.blockId,
+        propertyId: null,
+        title: `PPM: ${plan.title}`,
+        description: plan.taskTemplate || `Scheduled PPM for ${plan.title}`,
+        status: "open",
+        priority: "medium",
+        reportedBy: plan.ownerUserId,
+        assignedTo: plan.ownerUserId,
+        source: "routine",
+        dueDate,
+        assetId: plan.assetId || null,
+        locationId: plan.locationId || null,
+      } as any)
+      .returning();
+    await tx.update(ppmOccurrences).set({ maintenanceRequestId: req.id }).where(eq(ppmOccurrences.id, occ.id));
+    // The next visit; unique on plan + window, so a repeat does nothing.
+    await tx
+      .insert(ppmOccurrences)
+      .values({
+        organizationId,
+        planId: plan.id,
+        scheduledWindowStart: addRecurrence(occ.scheduledWindowStart, plan.recurrence),
+        status: "pending",
+      })
+      .onConflictDoNothing();
+    return { maintenanceRequestId: req.id };
+  };
+  if (!(await inventoryEnabled(organizationId))) return db.transaction(emit);
+  const { copyPlanMaterials } = await import("../stock/jobs");
+  const actor = await systemActor(organizationId);
+  return runCommand(actor, "ppm.emit", `ppm-${occ.id}`, { occurrenceId: occ.id }, async (command) => {
+    const made = await emit(command.tx);
+    if (made) await copyPlanMaterials(command, plan, occ, made.maintenanceRequestId);
+    return { maintenanceRequestId: made?.maintenanceRequestId ?? "" };
+  }).then((result) => (result.maintenanceRequestId && !result.replayed ? result : null));
+}
+
 export async function runPpmEmitter(organizationId: string, planId?: string) {
   await requireBmSubFlag(organizationId, "bmPpmEnabled");
   const plans = await db
@@ -2848,46 +2912,12 @@ export async function runPpmEmitter(organizationId: string, planId?: string) {
       const dueBase = occ.scheduledWindowEnd || addRecurrence(occ.scheduledWindowStart, "weekly");
       const dueWithTolerance = new Date(dueBase);
       dueWithTolerance.setDate(dueWithTolerance.getDate() + (plan.dueToleranceDays || 0));
-      const [req] = await db
-        .insert(maintenanceRequests)
-        .values({
-          organizationId,
-          blockId: plan.blockId,
-          propertyId: null,
-          title: `PPM: ${plan.title}`,
-          description: plan.taskTemplate || `Scheduled PPM for ${plan.title}`,
-          status: "open",
-          priority: "medium",
-          reportedBy: plan.ownerUserId,
-          assignedTo: plan.ownerUserId,
-          source: "routine",
-          dueDate: dueWithTolerance,
-          assetId: plan.assetId || null,
-          locationId: plan.locationId || null,
-        } as any)
-        .returning();
-      await db
-        .update(ppmOccurrences)
-        .set({
-          status: "emitted",
-          maintenanceRequestId: req.id,
-          emittedAt: new Date(),
-        })
-        .where(eq(ppmOccurrences.id, occ.id));
-      // schedule next occurrence idempotently (unique on plan + window)
-      const nextStart = addRecurrence(occ.scheduledWindowStart, plan.recurrence);
-      try {
-        await db.insert(ppmOccurrences).values({
-          organizationId,
-          planId: plan.id,
-          scheduledWindowStart: nextStart,
-          status: "pending",
-        });
-      } catch {
+      const result = await emitPpmOccurrence(organizationId, plan, occ, dueWithTolerance);
+      if (!result) {
         skippedExisting += 1;
-        /* already exists — retry-safe */
+        continue;
       }
-      emitted.push({ occurrenceId: occ.id, maintenanceRequestId: req.id });
+      emitted.push({ occurrenceId: occ.id, maintenanceRequestId: result.maintenanceRequestId });
     }
   }
   return {
@@ -4306,6 +4336,7 @@ async function buildClientPackSections(
   organizationId: string,
   blockId: string | null | undefined,
   financeAsOf?: Date | null,
+  audience?: string | null,
 ) {
   const blocksWithStats = blockId
     ? [await storage.getBlockWithStats(blockId)]
@@ -4409,7 +4440,11 @@ async function buildClientPackSections(
 
   const docs = await listBuildingDocuments(organizationId, { blockId: blockId || undefined, tab: "required" });
 
+  const { packInventory } = await import("../stock/reports");
+  const inventory = await packInventory(organizationId, blockId, audience);
+
   const sections = {
+    ...(inventory ? { inventory } : {}),
     executiveSummary: {
       generatedAt: new Date().toISOString(),
       blockCount: blockRows.length,
@@ -4560,6 +4595,7 @@ export async function createClientPackDraft(organizationId: string, userId: stri
     organizationId,
     parsed.data.blockId,
     parsed.data.financeAsOf || null,
+    parsed.data.audience,
   );
 
   const snapshot = {
@@ -4872,7 +4908,7 @@ export async function correctClientPack(
     throw Object.assign(new Error("Only published packs can be corrected via new version"), { status: 400 });
   }
 
-  const built = await buildClientPackSections(organizationId, prior.blockId, prior.financeAsOf);
+  const built = await buildClientPackSections(organizationId, prior.blockId, prior.financeAsOf, prior.audience);
   const [corrected] = await db
     .insert(clientPacks)
     .values({
@@ -4940,6 +4976,7 @@ export function buildClientPackPdfHtml(pack: typeof clientPacks.$inferSelect): s
     "cases",
     "mobilisation",
     "capex",
+    "inventory",
     "finance",
     "riskExceptions",
   ];

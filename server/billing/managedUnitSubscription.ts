@@ -124,7 +124,7 @@ export async function bookAtRenewal(
   const { scheduleId, effectiveAt } = await schedulePriceAtRenewal(stripe, stripeSub, {
     priceId,
     cycle,
-    quoteId: quote.id,
+    metadata: { quoteId: quote.id },
   });
   await tx
     .update(billingQuotes)
@@ -445,27 +445,6 @@ async function bookFollowingCycle(
       tx,
     );
   }
-}
-
-/** A renewal payment failed: start the grace period. Unpaid upgrades never reach this state. */
-export async function recordRenewalFailure(organizationId: string, invoice: any) {
-  await withOrgBillingLock(organizationId, async (tx) => {
-    const sub = await loadSubscription(tx, organizationId);
-    if (!sub || sub.status === "canceled" || sub.status === "grace_expired" || sub.status === "read_only") return;
-    const firstFailure = sub.firstPaymentFailureAt || billingNowUtc();
-    await updateSubscription(tx, organizationId, {
-      status: "grace",
-      firstPaymentFailureAt: firstFailure,
-      graceUntil: sub.graceUntil || (await graceDeadline(firstFailure)),
-    });
-  });
-  await catalog.writeBillingAudit({
-    actorType: "system",
-    organizationId,
-    action: "invoice.payment_failed",
-    entityType: "invoice",
-    entityId: invoice.id,
-  });
 }
 
 /** Cancels the change booked for renewal. */

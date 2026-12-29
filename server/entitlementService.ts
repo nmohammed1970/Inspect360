@@ -35,6 +35,13 @@ export async function getOrganizationAccessStatus(
   );
 }
 
+/** Trial over, credits gone, or subscription unpaid. */
+export async function isAccountLocked(organizationId: string): Promise<boolean> {
+  if ((await getOrganizationAccessStatus(organizationId))?.locked) return true;
+  const { getOrgBillingStatus, isBillingPaidAccessBlocked } = await import("./billing/planLimits");
+  return isBillingPaidAccessBlocked(await getOrgBillingStatus(organizationId));
+}
+
 export async function canAccessFeature(organizationId: string, now?: Date): Promise<boolean> {
   const status = await getOrganizationAccessStatus(organizationId, now);
   return !!status && !status.locked;

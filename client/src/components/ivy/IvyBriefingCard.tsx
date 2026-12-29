@@ -1,244 +1,128 @@
-import { useEffect, useRef, useState } from "react";
+import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
-import { Card, CardContent } from "@/components/ui/card";
+import {
+  CalendarClock,
+  CheckCircle2,
+  ChevronRight,
+  ClipboardCheck,
+  Download,
+  FileText,
+  RefreshCw,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
 import { Skeleton } from "@/components/ui/skeleton";
-import { ArrowRight, Download, RefreshCw } from "lucide-react";
+import { StatusBadge } from "@/components/StatusBadge";
+import { ContextualLink } from "@/navigation";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { cn } from "@/lib/utils";
+import type { SemanticTone } from "@shared/statusPriorityStyles";
 import { IvyCharacter, type IvyCharacterState } from "./IvyCharacter";
-import { IvyCueStrip } from "./IvyCueStrip";
-import { resolveAttentionHref } from "@shared/ivyAttentionHref";
 
-type Priority = {
-  type?: string;
-  id?: string;
-  title?: string;
-  property?: string | null;
-  label?: string;
-  href?: string;
-  severity?: string;
-};
+type Place = { propertyId: string | null; blockId?: string | null };
+type InspectionRow = Place & { id: string; type: string; scheduledDate?: string | null; daysOverdue?: number };
+type DocumentRow = Place & { id: string; documentType: string; expiryDate?: string | null; daysOverdue?: number };
+type JobRow = Place & { id: string; title: string; priority: string; daysOverdue?: number; createdAt?: string };
 
-type BriefingMetrics = {
-  urgentMaintenance?: number;
-  overdueInspections?: number;
-  expiredCompliance?: number;
-  pendingDecisions?: number;
-  urgentExceptions?: number;
-  ivyCompletedToday?: number;
-  casesInProgress?: number;
-  unassignedMaintenance?: number;
-  unassignedInspections?: number;
-  completedInspections?: number;
-  openWorkOrders?: number;
-  changesSincePreviousBriefing?: {
-    totalEvents?: number;
-    since?: string | null;
-  } | null;
-  range?: string;
-};
-
-type BriefingPayload = {
-  id?: string;
-  generatedAt?: string;
-  timezone?: string | null;
-  summaryText?: string | null;
-  deterministicOnly?: boolean | null;
-  metricsJson?: BriefingMetrics | null;
-  prioritiesJson?: Priority[] | null;
-};
-
-type IvyStatus = {
-  enabled: boolean;
-  policy?: {
-    autonomyLevel?: string | null;
-    pauseAutomation?: boolean | null;
-  } | null;
-};
-
-const URGENT_PREVIEW = 2;
-const DECISION_PREVIEW = 2;
-
-function formatRefreshedAt(iso?: string, timezone?: string | null) {
-  if (!iso) return null;
-  const date = new Date(iso);
-  if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleString("en-GB", {
-    timeZone: timezone || "Europe/London",
-    day: "2-digit",
-    month: "short",
-    hour: "2-digit",
-    minute: "2-digit",
-  });
-}
-
-function severityPill(severity?: string) {
-  const s = String(severity || "").toLowerCase();
-  if (s === "urgent" || s === "emergency" || s === "safety" || s === "critical") {
-    return {
-      label: "Urgent",
-      className: "border-transparent bg-destructive text-destructive-foreground",
-    };
-  }
-  if (s === "high") {
-    return {
-      label: "High",
-      className: "border-transparent bg-amber-500 text-white",
-    };
-  }
-  return {
-    label: "Review",
-    className: "border-transparent bg-muted text-muted-foreground",
+/** The dashboard's own live figures, so this card can never disagree with the lists below it. */
+type LiveStats = {
+  alerts: {
+    overdueInspections: number;
+    overdueInspectionsList: InspectionRow[];
+    overdueCompliance: number;
+    overdueComplianceList: DocumentRow[];
+    urgentMaintenance: number;
+    urgentMaintenanceList: JobRow[];
   };
+  upcoming?: { nextInspections?: InspectionRow[]; nextExpiries?: DocumentRow[] };
+  kpis: { pendingIvyDecisions?: number | null };
+};
+
+type Decision = { id: string; title?: string | null };
+type Briefing = { id?: string; generatedAt?: string; timezone?: string | null };
+type IvyStatus = { enabled: boolean; policy?: { pauseAutomation?: boolean | null } | null };
+
+type Item = {
+  key: string;
+  icon: LucideIcon;
+  title: string;
+  where: string;
+  href: string;
+  label: string;
+  tone: SemanticTone;
+};
+
+const ROWS = 6;
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+const sentence = (text: string) => {
+  const clean = text.replace(/_/g, " ");
+  return clean.charAt(0).toUpperCase() + clean.slice(1);
+};
+const shortDate = (iso?: string | null) => {
+  const date = iso ? new Date(iso) : null;
+  return date && !Number.isNaN(date.getTime())
+    ? date.toLocaleDateString("en-GB", { weekday: "short", day: "numeric", month: "short" })
+    : "";
+};
+
+/** One from each list in turn, so a long list of expired documents can't hide an overdue inspection. */
+function takeTurns(lists: Item[][], limit: number): Item[] {
+  const picked = lists.map(() => 0);
+  let total = 0;
+  for (let round = 0; total < limit && lists.some((l) => l.length > round); round++) {
+    lists.forEach((list, i) => {
+      if (total < limit && list.length > round) {
+        picked[i]++;
+        total++;
+      }
+    });
+  }
+  return lists.flatMap((list, i) => list.slice(0, picked[i]));
 }
 
-function HeroBand({
-  tone,
-  label,
-  total,
-  href,
-  lines,
-  testId,
-}: {
-  tone: "critical" | "warn" | "calm";
-  label: string;
-  total: number;
-  href: string;
-  lines: Array<{ label: string; count: number; href: string }>;
-  testId: string;
-}) {
-  const shell =
-    tone === "critical"
-      ? total > 0
-        ? "border-destructive/40 bg-destructive/[0.08]"
-        : "border-border/60 bg-muted/30"
-      : tone === "warn"
-        ? total > 0
-          ? "border-amber-500/40 bg-amber-500/[0.08]"
-          : "border-border/60 bg-muted/30"
-        : total > 0
-          ? "border-sky-500/35 bg-sky-500/[0.07]"
-          : "border-border/60 bg-muted/30";
-
-  const totalClass =
-    tone === "critical" && total > 0
-      ? "text-destructive"
-      : tone === "warn" && total > 0
-        ? "text-amber-700 dark:text-amber-300"
-        : tone === "calm" && total > 0
-          ? "text-sky-700 dark:text-sky-300"
-          : "text-muted-foreground";
-
-  const labelClass =
-    tone === "critical" && total > 0
-      ? "text-destructive"
-      : tone === "warn" && total > 0
-        ? "text-amber-700 dark:text-amber-300"
-        : tone === "calm" && total > 0
-          ? "text-sky-700 dark:text-sky-300"
-          : "text-muted-foreground";
-
+function Row({ item }: { item: Item }) {
+  const Icon = item.icon;
   return (
-    <div
-      data-testid={testId}
-      className={cn("flex flex-col rounded-2xl border px-4 py-4", shell)}
+    <ContextualLink
+      href={item.href}
+      fromLabel="Dashboard"
+      className="group flex items-center gap-3 rounded-xl border border-border bg-background/60 px-3 py-2.5 outline-none transition-colors hover:border-primary/40 hover:bg-primary/5 focus-visible:ring-2 focus-visible:ring-ring"
+      data-testid={`ivy-briefing-item-${item.key}`}
     >
-      <Link href={href} className="rounded-md outline-none focus-visible:ring-2 focus-visible:ring-ring">
-        <p className={cn("text-[11px] font-bold uppercase tracking-[0.12em]", labelClass)}>
-          {label}
-        </p>
-        <p className={cn("mt-2 text-5xl font-semibold tabular-nums tracking-tight leading-none", totalClass)}>
-          {total}
-        </p>
-      </Link>
-      <div className="mt-3 space-y-0.5 border-t border-border/50 pt-2">
-        {lines.map((line) => (
-          <Link
-            key={line.label}
-            href={line.href}
-            className="flex items-center justify-between gap-2 rounded-md px-1 py-1 text-xs transition-colors hover:bg-background/70 hover:text-primary"
-          >
-            <span className="text-muted-foreground group-hover:text-inherit">{line.label}</span>
-            <span className="font-semibold tabular-nums text-foreground">{line.count}</span>
-          </Link>
-        ))}
-      </div>
-    </div>
+      <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden />
+      <span className="min-w-0 flex-1">
+        <span className="block truncate text-sm font-semibold text-foreground">{item.title}</span>
+        <span className="block truncate text-xs text-muted-foreground">{item.where}</span>
+      </span>
+      <StatusBadge tone={item.tone} className="shrink-0 normal-case">
+        {item.label}
+      </StatusBadge>
+      <ChevronRight
+        className="hidden h-4 w-4 shrink-0 text-muted-foreground/60 transition-transform group-hover:translate-x-0.5 sm:block"
+        aria-hidden
+      />
+    </ContextualLink>
   );
 }
 
-function ActionRow({
-  item,
-  fallbackHref,
-  actionLabel,
-}: {
-  item: Priority;
-  fallbackHref: string;
-  actionLabel: string;
-}) {
-  const pill = severityPill(item.severity || "urgent");
+function SideSection({ title, children, testId }: { title: string; children: ReactNode; testId: string }) {
   return (
-    <div className="flex items-center gap-3 border-b border-border/50 py-3 last:border-b-0">
-      <div className="min-w-0 flex-1">
-        <div className="flex flex-wrap items-center gap-2">
-          <p className="truncate text-sm font-semibold text-foreground">
-            {item.title || item.label || "Item"}
-          </p>
-          <Badge className={cn("h-5 rounded-md px-1.5 text-[10px] font-semibold", pill.className)}>
-            {pill.label}
-          </Badge>
-        </div>
-        {item.property ? (
-          <p className="mt-0.5 truncate text-xs text-muted-foreground">{item.property}</p>
-        ) : null}
-      </div>
-      <Button size="sm" variant="ghost" className="h-8 shrink-0 px-2 text-xs font-semibold text-primary" asChild>
-        <Link
-          href={resolveAttentionHref({
-            href: item.href || fallbackHref,
-            recordType: item.type,
-            recordId: item.id,
-            title: item.title || item.label,
-          })}
-        >
-          {actionLabel}
-          <ArrowRight className="ml-1 h-3.5 w-3.5" />
-        </Link>
-      </Button>
-    </div>
+    <section data-testid={testId} className="rounded-xl border border-border bg-background/60 p-4">
+      <h3 className="mb-1.5 text-sm font-semibold text-foreground">{title}</h3>
+      {children}
+    </section>
   );
 }
 
-function SideStat({
-  value,
-  label,
-  href,
-  linkLabel,
-}: {
-  value: number;
-  label: string;
-  href: string;
-  linkLabel: string;
-}) {
-  return (
-    <div>
-      <p className="text-3xl font-semibold tabular-nums tracking-tight text-foreground">{value}</p>
-      <p className="mt-0.5 text-xs text-muted-foreground">{label}</p>
-      <Link href={href} className="mt-1.5 inline-flex items-center text-xs font-semibold text-primary hover:underline">
-        {linkLabel}
-        <ArrowRight className="ml-1 h-3 w-3" />
-      </Link>
-    </div>
-  );
-}
+const sideRow =
+  "-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-primary/5";
 
 export function IvyBriefingCard() {
   const { toast } = useToast();
-  const [range, setRange] = useState<"today" | "7" | "14" | "30">("today");
 
   const {
     data: status,
@@ -249,406 +133,297 @@ export function IvyBriefingCard() {
     queryFn: async () => (await apiRequest("GET", "/api/ivy/status")).json(),
     retry: false,
   });
+  const enabled = !!status?.enabled;
 
-  const {
-    data: briefing,
-    isLoading: briefingLoading,
-    isError: briefingError,
-    error: briefingErr,
-  } = useQuery<BriefingPayload | null>({
+  const { data: briefing } = useQuery<Briefing | null>({
     queryKey: ["/api/ivy/briefing"],
-    queryFn: async () => {
-      const res = await apiRequest("GET", "/api/ivy/briefing");
-      const json = await res.json();
-      return json || null;
-    },
-    enabled: !!status?.enabled,
+    queryFn: async () => (await (await apiRequest("GET", "/api/ivy/briefing")).json()) || null,
+    enabled,
     retry: false,
+  });
+  const { data: live, isLoading: liveLoading } = useQuery<LiveStats>({
+    queryKey: ["/api/dashboard/stats", ""],
+    queryFn: async () => (await apiRequest("GET", "/api/dashboard/stats")).json(),
+    enabled,
+    refetchInterval: 60_000,
+  });
+  const { data: decisions } = useQuery<Decision[]>({
+    queryKey: ["/api/ivy/decisions", "open"],
+    queryFn: async () => (await apiRequest("GET", "/api/ivy/decisions?status=open")).json(),
+    enabled,
+    retry: false,
+  });
+  const { data: properties = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ["/api/properties"],
+    enabled: !!live,
+  });
+  const { data: blocks = [] } = useQuery<Array<{ id: string; name: string }>>({
+    queryKey: ["/api/blocks"],
+    enabled: !!live,
   });
 
   const refresh = useMutation({
-    mutationFn: async (nextRange?: typeof range) =>
-      (await apiRequest("POST", "/api/ivy/briefing", { range: nextRange ?? range })).json(),
+    mutationFn: async () => (await apiRequest("POST", "/api/ivy/briefing", { range: "today" })).json(),
     onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/ivy/briefing"] });
+      for (const key of ["/api/ivy/briefing", "/api/ivy/decisions", "/api/dashboard/stats"]) {
+        queryClient.invalidateQueries({ queryKey: [key] });
+      }
       toast({ title: "Briefing refreshed" });
     },
-    onError: (e: any) => {
+    onError: (e: any) =>
       toast({
         variant: "destructive",
         title: "Refresh failed",
         description: e?.message || "Could not generate a new briefing",
-      });
-    },
+      }),
   });
 
-  const rangeReady = useRef(false);
-  useEffect(() => {
-    if (!status?.enabled) return;
-    if (!rangeReady.current) {
-      rangeReady.current = true;
-      return;
-    }
-    refresh.mutate(range);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [range, status?.enabled]);
+  if (!statusLoading && !statusError && !enabled) return null;
 
-  if (!statusLoading && !statusError && !status?.enabled) return null;
+  const isLoading = statusLoading || (enabled && liveLoading);
+  const failed = !isLoading && !live;
 
-  const metrics = briefing?.metricsJson || {};
-  const priorities = briefing?.prioritiesJson || [];
-  const decisionItems = priorities.filter((p) => p.type === "decision");
-  const urgentItems = priorities.filter(
-    (p) => p.type === "urgent_exception" || p.type === "urgent_safety" || p.severity === "safety",
-  );
+  const place = (row: Place) =>
+    properties.find((p) => p.id === row.propertyId)?.name ??
+    blocks.find((b) => b.id === row.blockId)?.name ??
+    "";
+  const where = (what: string, row: Place) => place(row) || what;
 
-  const decisionCount = metrics.pendingDecisions ?? decisionItems.length;
-  const urgentCount = metrics.urgentExceptions ?? metrics.urgentMaintenance ?? urgentItems.length;
-  const completedCount = metrics.ivyCompletedToday ?? 0;
-  const casesCount = metrics.casesInProgress ?? 0;
+  const jobs: Item[] = (live?.alerts.urgentMaintenanceList ?? []).map((m) => {
+    const late = m.daysOverdue ?? 0;
+    const serious = m.priority === "urgent" || m.priority === "high";
+    return {
+      key: m.id,
+      icon: Wrench,
+      title: m.title,
+      where: where("Repair", m),
+      href: `/maintenance/${m.id}`,
+      label: late > 0 ? `${plural(late, "day")} late` : sentence(m.priority),
+      tone: serious || late > 0 ? "critical" : "warning",
+    };
+  });
+  const documents: Item[] = (live?.alerts.overdueComplianceList ?? []).map((d) => ({
+    key: d.id,
+    icon: FileText,
+    title: d.documentType,
+    where: where("Document", d),
+    href: `/compliance?documentId=${d.id}`,
+    label: `Expired ${plural(d.daysOverdue ?? 0, "day")} ago`,
+    tone: "critical",
+  }));
+  const inspections: Item[] = (live?.alerts.overdueInspectionsList ?? []).map((i) => ({
+    key: i.id,
+    icon: ClipboardCheck,
+    title: `${sentence(i.type).replace(/ inspection$/i, "")} inspection`,
+    where: where("Inspection", i),
+    href: `/inspections/${i.id}/capture`,
+    label: `${plural(i.daysOverdue ?? 0, "day")} late`,
+    tone: "warning",
+  }));
+  const items = takeTurns([jobs, documents, inspections], ROWS);
 
-  const urgentMaintenance = metrics.urgentMaintenance ?? 0;
-  const expiredCompliance = metrics.expiredCompliance ?? 0;
-  const overdueInspections = metrics.overdueInspections ?? 0;
-  const unassignedMaintenance = metrics.unassignedMaintenance ?? 0;
-  const unassignedInspections = metrics.unassignedInspections ?? 0;
-  const unassignedJobs = unassignedMaintenance + unassignedInspections;
-  const openWorkOrders = metrics.openWorkOrders ?? 0;
-  const urgentMaintenanceHref = "/maintenance?tab=requests&priority=urgent";
-  const expiredComplianceHref = "/compliance?status=expired";
-  const overdueInspectionsHref = "/inspections?overdue=true";
-  const decisionsHref = "/ivy/decisions";
-  const unassignedJobsHref =
-    unassignedMaintenance === 0 && unassignedInspections > 0
-      ? "/inspections?unassigned=true"
-      : "/maintenance?tab=requests&assigned=unassigned";
-  const openWorkOrdersHref = "/maintenance?tab=work-orders&woStatus=open";
+  const counts = [
+    { n: live?.alerts.urgentMaintenance ?? 0, one: "urgent or late job", many: "urgent or late jobs", href: "/maintenance?tab=requests&priority=urgent" },
+    { n: live?.alerts.overdueCompliance ?? 0, one: "expired document", many: "expired documents", href: "/compliance?status=expired" },
+    { n: live?.alerts.overdueInspections ?? 0, one: "overdue inspection", many: "overdue inspections", href: "/inspections?overdue=true" },
+  ].filter((c) => c.n > 0);
+  const total = counts.reduce((sum, c) => sum + c.n, 0);
 
-  const actNowTotal = urgentMaintenance + expiredCompliance;
-  const reviewTotal = overdueInspections + decisionCount;
-  const watchTotal = unassignedJobs + openWorkOrders;
-  const attentionTotal = actNowTotal + reviewTotal;
+  // IVY often asks the same question for many records: show it once, with how many.
+  const waiting = new Map<string, { count: number; id: string }>();
+  for (const d of decisions ?? []) {
+    const title = (d.title || "Decision").replace(/^Approve:\s*/i, "");
+    const seen = waiting.get(title);
+    waiting.set(title, { count: (seen?.count ?? 0) + 1, id: d.id });
+  }
+  const decisionTotal = live?.kpis.pendingIvyDecisions ?? decisions?.length ?? 0;
+  /** The list stops at a limit, so per-question counts are only a minimum when it doesn't hold them all. */
+  const partial = decisionTotal > (decisions?.length ?? 0);
 
-  const refreshedLabel = formatRefreshedAt(briefing?.generatedAt, briefing?.timezone);
-  const isLoading = statusLoading || (status?.enabled && briefingLoading);
-  const changes = metrics.changesSincePreviousBriefing?.totalEvents;
-  const paused = !!status?.policy?.pauseAutomation;
+  const comingUp = [
+    ...(live?.upcoming?.nextInspections ?? []).map((i) => ({
+      key: i.id,
+      title: `${sentence(i.type).replace(/ inspection$/i, "")} inspection`,
+      place: place(i),
+      date: i.scheduledDate,
+      href: `/inspections/${i.id}/capture`,
+    })),
+    ...(live?.upcoming?.nextExpiries ?? []).map((d) => ({
+      key: d.id,
+      title: `${d.documentType} expires`,
+      place: place(d),
+      date: d.expiryDate,
+      href: `/compliance?documentId=${d.id}`,
+    })),
+  ]
+    .sort((a, b) => new Date(a.date ?? 0).getTime() - new Date(b.date ?? 0).getTime())
+    .slice(0, 3);
+
+  const written = briefing?.generatedAt
+    ? new Date(briefing.generatedAt).toLocaleString("en-GB", {
+        timeZone: briefing.timezone || "Europe/London",
+        day: "numeric",
+        month: "short",
+        hour: "2-digit",
+        minute: "2-digit",
+      })
+    : null;
 
   const charState: IvyCharacterState = refresh.isPending
     ? "working"
-    : actNowTotal > 0
+    : total > 0
       ? "urgent"
-      : decisionCount > 0
+      : decisionTotal > 0
         ? "needs_decision"
-        : paused
+        : status?.policy?.pauseAutomation
           ? "paused"
           : "idle";
 
-  const statusHeadline = isLoading
-    ? "Loading today’s snapshot…"
-    : actNowTotal > 0
-      ? `${actNowTotal} need action now`
-      : reviewTotal > 0
-        ? `${reviewTotal} to review today`
-        : "Portfolio looks clear";
-
-  const primaryCta =
-    actNowTotal > 0
-      ? {
-          href: urgentMaintenance > 0 ? urgentMaintenanceHref : expiredComplianceHref,
-          label: "Open urgent work",
-        }
-      : decisionCount > 0
-        ? { href: decisionsHref, label: "Open Decision Centre" }
-        : overdueInspections > 0
-          ? { href: overdueInspectionsHref, label: "Open overdue inspections" }
-          : { href: "/ivy", label: "Open IVY workspace" };
-
-  const urgentMore = Math.max(0, urgentCount - Math.min(urgentItems.length, URGENT_PREVIEW));
-  const decisionMore = Math.max(
-    0,
-    decisionCount - Math.min(decisionItems.length, DECISION_PREVIEW),
-  );
-
   return (
-    <Card
+    <section
+      aria-label="IVY morning briefing"
       data-testid="ivy-briefing-card"
-      className={cn(
-        "overflow-hidden border-2 shadow-md",
-        actNowTotal > 0
-          ? "border-destructive/35 bg-gradient-to-br from-destructive/[0.06] via-background to-background"
-          : reviewTotal > 0
-            ? "border-amber-500/35 bg-gradient-to-br from-amber-500/[0.06] via-background to-background"
-            : "border-primary/30 bg-gradient-to-br from-primary/[0.07] via-background to-background",
-      )}
+      className="surface-glass-panel rounded-card shadow-card"
     >
-      {/* Hero attention strip */}
-      <div className="px-5 py-5 md:px-6 md:py-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="flex min-w-0 items-start gap-3.5">
-            <IvyCharacter state={charState} size="lg" className="shrink-0" />
-            <div className="min-w-0 space-y-1.5">
-              <p className="text-[11px] font-bold uppercase tracking-[0.14em] text-primary">
-                IVY Morning Briefing
-              </p>
-              <h2
-                className={cn(
-                  "text-balance text-2xl font-semibold tracking-tight md:text-3xl",
-                  actNowTotal > 0
-                    ? "text-destructive"
-                    : reviewTotal > 0
-                      ? "text-amber-800 dark:text-amber-200"
-                      : "text-foreground",
-                )}
-                data-testid="ivy-briefing-status-headline"
-              >
-                {statusHeadline}
-              </h2>
-              <p className="text-pretty text-sm text-muted-foreground">
-                {isLoading
-                  ? "Pulling live portfolio signals…"
-                  : [
-                      refreshedLabel ? `Updated ${refreshedLabel}` : null,
-                      changes != null && changes > 0
-                        ? `${changes} change${changes === 1 ? "" : "s"} since last`
-                        : null,
-                      attentionTotal > 0
-                        ? `${attentionTotal} total in focus`
-                        : "No open attention items",
-                    ]
-                      .filter(Boolean)
-                      .join(" · ")}
-              </p>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <div
-              role="group"
-              aria-label="Briefing date range"
-              className="flex rounded-lg border border-border/70 bg-background/80 p-0.5 text-[11px]"
+      <header className="flex flex-wrap items-center justify-between gap-3 px-4 pt-4 sm:px-6 sm:pt-5">
+        <div className="flex min-w-0 flex-1 basis-60 items-center gap-3.5">
+          <IvyCharacter state={charState} size="lg" className="shrink-0" />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-primary">IVY morning briefing</p>
+            <h2
+              className="text-balance text-xl font-semibold tracking-tight text-foreground md:text-2xl"
+              data-testid="ivy-briefing-status-headline"
             >
-              {(["today", "7", "14", "30"] as const).map((r) => (
-                <button
-                  key={r}
-                  type="button"
-                  aria-pressed={range === r}
-                  className={cn(
-                    "rounded-md px-2.5 py-1.5 capitalize transition-colors",
-                    range === r
-                      ? "bg-foreground font-semibold text-background"
-                      : "text-muted-foreground hover:text-foreground",
-                  )}
-                  onClick={() => setRange(r)}
-                  data-testid={`ivy-briefing-range-${r}`}
-                >
-                  {r === "today" ? "Today" : `${r}d`}
-                </button>
-              ))}
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              className="h-9 shrink-0 bg-background"
-              disabled={!status?.enabled || !briefing?.id}
-              onClick={() => {
-                if (!briefing?.id) return;
-                const a = document.createElement("a");
-                a.href = "/api/ivy/briefing/export?format=md";
-                a.download = "ivy-briefing.md";
-                a.click();
-              }}
-            >
-              <Download className="mr-1.5 h-4 w-4" />
-              Export
-            </Button>
-            <Button
-              size="sm"
-              className="h-9 shrink-0"
-              onClick={() => refresh.mutate(range)}
-              disabled={refresh.isPending || !status?.enabled}
-              data-testid="button-ivy-briefing-refresh"
-            >
-              <RefreshCw className={cn("mr-1.5 h-4 w-4", refresh.isPending && "animate-spin")} />
-              Refresh
-            </Button>
-            {!isLoading ? (
-              <Button size="sm" className="h-9 shrink-0 font-semibold" asChild>
-                <Link href={primaryCta.href}>
-                  {primaryCta.label}
-                  <ArrowRight className="ml-1.5 h-4 w-4" />
-                </Link>
-              </Button>
-            ) : null}
+              {isLoading
+                ? "Getting today’s list…"
+                : failed
+                  ? "Your briefing didn’t load"
+                  : total > 0
+                    ? `${plural(total, "thing needs", "things need")} your attention`
+                    : "Nothing urgent today"}
+            </h2>
+            {written ? <p className="mt-0.5 text-xs text-muted-foreground">Briefing written {written}</p> : null}
           </div>
         </div>
-      </div>
+        <div className="flex items-center gap-1">
+          {briefing?.id ? (
+            <Button size="sm" variant="ghost" className="h-9 text-muted-foreground" asChild>
+              <a href="/api/ivy/briefing/export?format=md" download="ivy-briefing.md">
+                <Download className="mr-1.5 h-4 w-4" />
+                Export
+              </a>
+            </Button>
+          ) : null}
+          <Button
+            size="sm"
+            variant="ghost"
+            className="h-9 text-muted-foreground"
+            onClick={() => refresh.mutate()}
+            disabled={refresh.isPending || !enabled}
+            data-testid="button-ivy-briefing-refresh"
+          >
+            <RefreshCw className={cn("mr-1.5 h-4 w-4", refresh.isPending && "animate-spin")} />
+            Refresh
+          </Button>
+        </div>
+      </header>
 
-      <CardContent className="space-y-4 border-t border-border/50 bg-background/60 px-5 py-5 md:px-6">
-        {(statusError || briefingError) && (
-          <div className="rounded-xl border border-destructive/30 bg-destructive/5 px-3 py-2 text-sm text-destructive">
-            {(briefingErr as Error)?.message ||
-              "Could not load the IVY briefing. Try refreshing."}
-          </div>
-        )}
-
-        {/* Three big totals — first visual scan */}
-        <section aria-label="Priority overview" data-testid="ivy-briefing-summary">
-          {isLoading ? (
-            <div className="grid gap-3 sm:grid-cols-3">
-              {Array.from({ length: 3 }).map((_, i) => (
-                <Skeleton key={i} className="h-36 rounded-2xl" />
-              ))}
-            </div>
-          ) : (
-            <div className="grid gap-3 sm:grid-cols-3">
-              <HeroBand
-                tone="critical"
-                label="Act now"
-                total={actNowTotal}
-                href={urgentMaintenance > 0 ? urgentMaintenanceHref : expiredComplianceHref}
-                testId="ivy-briefing-glance-act-now"
-                lines={[
-                  { label: "Urgent maintenance", count: urgentMaintenance, href: urgentMaintenanceHref },
-                  { label: "Expired compliance", count: expiredCompliance, href: expiredComplianceHref },
-                ]}
-              />
-              <HeroBand
-                tone="warn"
-                label="Review today"
-                total={reviewTotal}
-                href={overdueInspections > 0 ? overdueInspectionsHref : decisionsHref}
-                testId="ivy-briefing-glance-review-today"
-                lines={[
-                  { label: "Overdue inspections", count: overdueInspections, href: overdueInspectionsHref },
-                  { label: "Decisions awaiting", count: decisionCount, href: decisionsHref },
-                ]}
-              />
-              <HeroBand
-                tone="calm"
-                label="Keep an eye on"
-                total={watchTotal}
-                href={unassignedJobs > 0 ? unassignedJobsHref : openWorkOrdersHref}
-                testId="ivy-briefing-glance-watch"
-                lines={[
-                  { label: "Unassigned jobs", count: unassignedJobs, href: unassignedJobsHref },
-                  { label: "Open work orders", count: openWorkOrders, href: openWorkOrdersHref },
-                ]}
-              />
-            </div>
-          )}
-          {/* Keep legacy glance test ids for smoke/e2e that target metric labels */}
-          <div className="sr-only" aria-hidden>
-            <span data-testid="ivy-briefing-glance-urgent-maintenance">{urgentMaintenance}</span>
-            <span data-testid="ivy-briefing-glance-expired-compliance">{expiredCompliance}</span>
-            <span data-testid="ivy-briefing-glance-overdue-inspections">{overdueInspections}</span>
-            <span data-testid="ivy-briefing-glance-decisions-awaiting">{decisionCount}</span>
-            <span data-testid="ivy-briefing-glance-unassigned-jobs">{unassignedJobs}</span>
-            <span data-testid="ivy-briefing-glance-open-work-orders">{openWorkOrders}</span>
-          </div>
-        </section>
-
-        {/* Next actions + quiet secondary */}
-        <section
-          aria-label="Focus today"
-          className="grid gap-4 lg:grid-cols-[minmax(0,1.5fr)_minmax(0,1fr)]"
-        >
-          <div className="rounded-2xl border border-border/70 bg-card px-4 py-3 shadow-sm">
+      {failed ? (
+        <p className="px-4 pb-5 pt-3 text-sm text-muted-foreground sm:px-6">
+          Press Refresh to try again. Your lists below are not affected.
+        </p>
+      ) : (
+        <div className="grid gap-x-6 gap-y-5 px-4 pb-5 pt-4 sm:px-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
+          <section data-testid="ivy-briefing-items" className="min-w-0">
+            <h3 className="mb-2 text-sm font-semibold text-foreground">Start with these</h3>
             {isLoading ? (
-              <Skeleton className="h-40 w-full rounded-xl" />
+              <div className="space-y-2">
+                {Array.from({ length: 5 }).map((_, i) => (
+                  <Skeleton key={i} className="h-12 rounded-lg" />
+                ))}
+              </div>
+            ) : items.length === 0 ? (
+              <p className="flex items-center gap-2 py-4 text-sm text-muted-foreground">
+                <CheckCircle2 className="h-4 w-4 shrink-0 text-green-600" />
+                No urgent jobs, expired documents or overdue inspections.
+              </p>
             ) : (
               <>
-                <div className="mb-1 flex items-center justify-between gap-2">
-                  <h3 className="text-sm font-semibold text-foreground">Do next</h3>
-                  {urgentCount > 0 ? (
-                    <Link
-                      href={urgentMaintenanceHref}
-                      className="text-xs font-semibold text-primary hover:underline"
-                    >
-                      View all {urgentCount}
-                    </Link>
-                  ) : decisionCount > 0 ? (
-                    <Link
-                      href="/ivy/decisions"
-                      className="text-xs font-semibold text-primary hover:underline"
-                    >
-                      All decisions
-                    </Link>
-                  ) : null}
+                <div className="space-y-2">
+                  {items.map((item) => (
+                    <Row key={item.key} item={item} />
+                  ))}
                 </div>
-
-                {urgentItems.length > 0 ? (
-                  <>
-                    {urgentItems.slice(0, URGENT_PREVIEW).map((item, i) => (
-                      <ActionRow
-                        key={item.id || `u-${i}`}
-                        item={item}
-                        fallbackHref={urgentMaintenanceHref}
-                        actionLabel="Open"
-                      />
-                    ))}
-                    {urgentMore > 0 ? (
-                      <Link
-                        href={urgentMaintenanceHref}
-                        className="mt-2 inline-block text-xs font-semibold text-primary hover:underline"
-                      >
-                        + {urgentMore} more urgent
+                {total > items.length ? (
+                  <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
+                    <span className="text-muted-foreground">See all:</span>
+                    {counts.map((c) => (
+                      <Link key={c.one} href={c.href} className="font-semibold text-primary hover:underline">
+                        {plural(c.n, c.one, c.many)}
                       </Link>
-                    ) : null}
-                  </>
-                ) : decisionItems.length > 0 ? (
-                  <>
-                    {decisionItems.slice(0, DECISION_PREVIEW).map((item, i) => (
-                      <ActionRow
-                        key={item.id || `d-${i}`}
-                        item={{ ...item, severity: "review" }}
-                        fallbackHref="/ivy/decisions"
-                        actionLabel="Review"
-                      />
                     ))}
-                    {decisionMore > 0 ? (
-                      <Link
-                        href="/ivy/decisions"
-                        className="mt-2 inline-block text-xs font-semibold text-primary hover:underline"
-                      >
-                        + {decisionMore} more decisions
-                      </Link>
-                    ) : null}
-                  </>
-                ) : (
-                  <p className="py-6 text-sm text-muted-foreground">
-                    Nothing queued — IVY will surface the next priority here.
                   </p>
-                )}
+                ) : null}
               </>
             )}
-          </div>
+          </section>
 
-          <div className="space-y-3">
-            {isLoading ? (
-              <Skeleton className="h-36 rounded-2xl" />
-            ) : (
-              <div className="grid grid-cols-2 gap-3 rounded-2xl border border-border/70 bg-card p-4 shadow-sm">
-                <SideStat
-                  value={completedCount}
-                  label="Done by IVY today"
-                  href="/ivy"
-                  linkLabel="Workspace"
-                />
-                <SideStat
-                  value={casesCount}
-                  label={casesCount === 0 ? "No open cases" : "Cases in progress"}
-                  href="/ivy"
-                  linkLabel="LiveFlow"
-                />
-              </div>
-            )}
-            <div className="rounded-2xl border border-border/70 bg-card p-3 shadow-sm">
-              <IvyCueStrip contextType="dashboard" compact />
+          {isLoading ? (
+            <Skeleton className="h-40 rounded-lg" />
+          ) : (
+            <div className="min-w-0 space-y-4">
+              <SideSection title="Waiting for your OK" testId="ivy-briefing-decisions">
+                {waiting.size === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    {decisionTotal > 0 ? null : "IVY has no questions for you."}
+                  </p>
+                ) : (
+                  [...waiting].slice(0, 3).map(([title, { count, id }]) => (
+                    <Link
+                      key={title}
+                      href={count === 1 ? `/ivy/decisions?decisionId=${id}` : "/ivy/decisions"}
+                      className={sideRow}
+                    >
+                      <span className="min-w-0 truncate text-foreground">{title}</span>
+                      {count > 1 ? (
+                        <span className="shrink-0 text-xs font-semibold tabular-nums text-muted-foreground">
+                          {count}
+                          {partial ? "+" : ""}
+                        </span>
+                      ) : null}
+                    </Link>
+                  ))
+                )}
+                {decisionTotal > 0 && (waiting.size !== 1 || decisionTotal > 1) ? (
+                  <Link
+                    href="/ivy/decisions"
+                    className="mt-1 inline-block text-xs font-semibold text-primary hover:underline"
+                  >
+                    See all {decisionTotal} decisions
+                  </Link>
+                ) : null}
+              </SideSection>
+
+              {comingUp.length > 0 ? (
+                <SideSection title="Coming up" testId="ivy-briefing-coming-up">
+                  {comingUp.map((c) => (
+                    <ContextualLink key={c.key} href={c.href} fromLabel="Dashboard" className={sideRow}>
+                      <span className="min-w-0">
+                        <span className="block truncate text-foreground">{c.title}</span>
+                        <span className="block truncate text-xs text-muted-foreground">{c.place}</span>
+                      </span>
+                      <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+                        <CalendarClock className="h-3.5 w-3.5" aria-hidden />
+                        {shortDate(c.date)}
+                      </span>
+                    </ContextualLink>
+                  ))}
+                </SideSection>
+              ) : null}
             </div>
-          </div>
-        </section>
-      </CardContent>
-    </Card>
+          )}
+        </div>
+      )}
+    </section>
   );
 }

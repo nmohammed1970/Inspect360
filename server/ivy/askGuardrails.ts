@@ -109,7 +109,7 @@ const OPS_ALLOW: Array<{ re: RegExp; reason: string }> = [
     reason: "page_or_ivy_ui",
   },
   {
-    re: /\b(propert(?:y|ies)|blocks?|buildings?|units?|portfolio|tenanc(?:y|ies)|tenant|landlord|hmo|vacant|occupanc(?:y|ies)|asset(?:s| inventory)?|rent|arrears|quote|invoice|contact|community|report|billing|credit)\b/i,
+    re: /\b(propert(?:y|ies)|blocks?|buildings?|units?|portfolio|flats?|houses?|apartments?|maisonettes?|studios?|rooms?|addresses|tenanc(?:y|ies)|tenants?|leases?|landlords?|hmos?|vacan(?:t|cy|cies)|empty|occup(?:ied|ancy|ancies|iers?|ants?)|asset(?:s| inventory)?|stock|suppliers?|rents?|arrears|owe[sd]?|owing|deposits?|payments?|quotes?|invoices?|contacts?|community|reports?|billing|credits?)\b/i,
     reason: "property",
   },
   {
@@ -121,7 +121,7 @@ const OPS_ALLOW: Array<{ re: RegExp; reason: string }> = [
     reason: "compliance",
   },
   {
-    re: /\b(maintenance|repairs?|defects?|faults?|work[- ]?orders?|assignees?|unassigned|urgent|smoke alarms?|leaks?|boilers?)\b/i,
+    re: /\b(maintenance|repairs?|jobs|contractors?|plumb(?:er|ing)|electric(?:al|ian)|heating|damp|mou?ld|defects?|faults?|work[- ]?orders?|assignees?|unassigned|urgent|smoke alarms?|leaks?|boilers?)\b/i,
     reason: "maintenance",
   },
   {
@@ -164,6 +164,32 @@ const OPS_ALLOW: Array<{ re: RegExp; reason: string }> = [
     reason: "this_instance",
   },
 ];
+
+OPS_ALLOW.push(
+  {
+    // General "how is my organisation doing" questions
+    re: /\b(?:(?:give|show|send|get) me (?:a |an |the )?(?:quick |short |brief |daily |full )?(?:summary|overview|update|run ?down|snapshot)|what(?:'s| is| has| have)? (?:changed|new|happened|happening|going on|going wrong)|any(?:thing)? (?:new|changes?|problems?|issues?|updates?|news|wrong|going wrong)|how (?:are|is) (?:we|things|everything|it) (?:doing|going|looking)|since (?:yesterday|last (?:week|month|night)|monday|this morning)|status update|catch me up|bring me up to (?:date|speed))\b/i,
+    reason: "org_overview",
+  },
+  {
+    re: /^(?:a |an |quick |short )*(?:summary|overview|update|status|priorities|to[- ]?do(?: list)?)(?: please)?[\s?.!]*$/i,
+    reason: "org_overview",
+  },
+  {
+    re: /\b(?:my|our|the|team|staff)\b.{0,20}\b(?:team|staff|workload|schedule|calendar|colleagues?|inspectors?|clerks?)\b/i,
+    reason: "team_ops",
+  },
+);
+
+/** "And the second one?", "why?" – only makes sense after an earlier answer. */
+export function isFollowUpQuestion(message: string): boolean {
+  const text = String(message || "").trim();
+  if (text.split(/\s+/).length > 10) return false;
+  return (
+    /^(?:why|how come|which ones?|who|when|where|more|tell me more|go on|explain|and\b.*|what about (?:the )?(?:others?|rest|first|second|third|last|next)(?: ones?)?)[\s?.!]*$/i.test(text) ||
+    /\b(?:them|those|these|that one|this one|the (?:first|second|third|last|other|oldest|newest|worst) ones?)\b/i.test(text)
+  );
+}
 
 const REFUSAL_HELP = [
   "- Overdue / urgent inspections or maintenance for this organisation",

@@ -1,3 +1,4 @@
+import { useEntitlement } from "@/hooks/useEntitlement";
 import { PreviewableImage } from "@/components/ImagePreview";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -43,6 +44,7 @@ export function TenantLogRequestDialog({
   onSuccessNavigate,
 }: TenantLogRequestDialogProps) {
   const { toast } = useToast();
+  const { data: entitlement } = useEntitlement();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("medium");
@@ -424,7 +426,7 @@ export function TenantLogRequestDialog({
             )}
           </div>
 
-          {photoUrls.length > 0 && !aiSuggestions && (
+          {photoUrls.length > 0 && !aiSuggestions && !entitlement?.locked && (
             <Button
               type="button"
               variant="outline"

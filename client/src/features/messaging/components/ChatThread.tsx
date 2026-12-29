@@ -608,7 +608,7 @@ export const ChatThread = ({
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <header
         className={cn(
-          "flex items-start gap-2 border-b bg-background",
+          "flex items-start gap-2 border-b bg-white/70",
           compact ? "px-2 py-2" : "flex-wrap gap-3 px-4 py-3",
         )}
       >
@@ -629,7 +629,7 @@ export const ChatThread = ({
           ) : (
             <>
               {!compact ? (
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   {isMaintenanceThread ? "Maintenance discussion" : "Direct chat"}
                 </p>
               ) : null}
@@ -800,7 +800,7 @@ export const ChatThread = ({
         </div>
       )}
 
-      <div className="relative min-h-0 flex-1 overflow-hidden bg-[#f7fafb]">
+      <div className="relative min-h-0 flex-1 overflow-hidden bg-white/40">
         <ScrollArea className={cn("h-full", compact ? "px-2 py-2" : "px-4 py-5")}>
           {olderCursor.current && (
             <div className="mb-3 flex justify-center">
@@ -1094,7 +1094,7 @@ export const ChatThread = ({
 
       <div
         className={cn(
-          "border-t bg-background",
+          "border-t bg-white/70",
           compact ? "p-2" : "px-4 py-3",
           dragOver && "bg-primary/5 ring-2 ring-inset ring-primary/30",
         )}

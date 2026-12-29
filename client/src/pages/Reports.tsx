@@ -24,7 +24,7 @@ export default function Reports() {
   const reportCards = [
     {
       title: "IVY ROI Report",
-      description: "Eligible cases, admin time released, SLA, quality — documented numerators and exclusions",
+      description: "Time saved, cases handled and how quickly work was done",
       icon: Sparkles,
       link: "/ivy/reports",
       color: "text-primary",

@@ -1,7 +1,7 @@
 /**
  * Change-since-last-briefing digest from ivy_events.
  */
-import { and, desc, eq, gte } from "drizzle-orm";
+import { and, count, desc, eq, gte } from "drizzle-orm";
 import { db } from "../../db";
 import { ivyBriefings, ivyEvents } from "@shared/ivySchema";
 
@@ -65,10 +65,16 @@ export async function buildChangeDigest(
     .orderBy(desc(ivyEvents.occurredAt))
     .limit(200);
 
-  const byType: Record<string, number> = {};
+  const counts = await db
+    .select({ eventType: ivyEvents.eventType, total: count() })
+    .from(ivyEvents)
+    .where(and(eq(ivyEvents.organizationId, organizationId), gte(ivyEvents.occurredAt, since)))
+    .groupBy(ivyEvents.eventType);
+  const byType: Record<string, number> = Object.fromEntries(
+    counts.map((row) => [row.eventType, Number(row.total)]),
+  );
   const items: ChangeDigestItem[] = [];
   for (const row of rows) {
-    byType[row.eventType] = (byType[row.eventType] || 0) + 1;
     if (items.length < limit) {
       items.push({
         eventType: row.eventType,
@@ -83,7 +89,7 @@ export async function buildChangeDigest(
   return {
     since: since.toISOString(),
     previousBriefingId,
-    totalEvents: rows.length,
+    totalEvents: counts.reduce((sum, row) => sum + Number(row.total), 0),
     items,
     byType,
   };

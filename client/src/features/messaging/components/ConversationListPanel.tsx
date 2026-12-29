@@ -119,7 +119,7 @@ export const ConversationListPanel = ({
 
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
-      <div className={cn("space-y-3 border-b bg-background", compact ? "p-2" : "p-4")}>
+      <div className={cn("space-y-3 border-b bg-white/40", compact ? "p-2" : "p-4")}>
         {!compact ? (
           <div>
             <p className="text-sm font-semibold text-[color:var(--brand-navy)]">Inbox</p>
@@ -142,7 +142,7 @@ export const ConversationListPanel = ({
             className={cn(
               "inline-flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-semibold transition-colors",
               listCategory === "direct"
-                ? "bg-[color:var(--brand-navy)] text-white shadow-sm"
+                ? "bg-white text-foreground ring-1 ring-[#DCE4EC]"
                 : "text-muted-foreground hover:bg-background/70",
             )}
             onClick={() => onListCategoryChange("direct")}
@@ -165,7 +165,7 @@ export const ConversationListPanel = ({
             className={cn(
               "inline-flex items-center justify-center gap-1 rounded-md px-2 py-2 text-xs font-semibold transition-colors",
               listCategory === "maintenance"
-                ? "bg-[color:var(--brand-navy)] text-white shadow-sm"
+                ? "bg-white text-foreground ring-1 ring-[#DCE4EC]"
                 : "text-muted-foreground hover:bg-background/70",
             )}
             onClick={() => onListCategoryChange("maintenance")}
@@ -239,7 +239,7 @@ export const ConversationListPanel = ({
                 className={cn(
                   "flex w-full items-start gap-3 border-b border-l-[3px] border-l-transparent text-left transition-colors hover:bg-muted/60",
                   compact ? "px-2 py-2.5" : "px-4 py-3.5",
-                  selected && "border-l-[color:var(--brand-navy)] bg-[#eef6f8]",
+                  selected && "border-l-[color:var(--brand-navy)] bg-[#E4F8F6]",
                 )}
                 data-testid={`button-conversation-${conv.id}`}
               >

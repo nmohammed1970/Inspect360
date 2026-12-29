@@ -13,6 +13,35 @@ export function commissionFromEligibleMinor(eligibleMinor: number, rateBps: numb
   return Math.round((eligibleMinor * rateBps) / 10000);
 }
 
+/** What a customer really paid on a Stripe invoice, without VAT. */
+export function paidWithoutTaxMinor(invoice: any): number {
+  const paid = Number(invoice?.amount_paid || 0);
+  if (paid <= 0) return 0;
+  // Stripe replaced the single `tax` figure with a list. Older events still carry the former.
+  const tax = Array.isArray(invoice.total_taxes)
+    ? invoice.total_taxes.reduce((sum: number, t: any) => sum + Number(t?.amount || 0), 0)
+    : Number(invoice.tax || 0);
+  const total = Number(invoice.total || paid);
+  if (tax <= 0 || total <= 0) return paid;
+  // Account credit can cover part of an invoice, so take the VAT share of what was paid.
+  return Math.max(0, Math.round((paid * (total - tax)) / total));
+}
+
+/**
+ * How much of an invoice's commission to take back for one refund. `refundedFraction` is the running
+ * total for that refund, so a repeated event adds nothing and a second partial refund adds its part.
+ */
+export function commissionToTakeBack(input: {
+  earnedMinor: number;
+  takenBackForThisRefundMinor: number;
+  takenBackInTotalMinor: number;
+  refundedFraction: number;
+}): number {
+  const fraction = Math.min(1, Math.max(0, input.refundedFraction));
+  const due = Math.round(input.earnedMinor * fraction) - input.takenBackForThisRefundMinor;
+  return Math.max(0, Math.min(due, input.earnedMinor - input.takenBackInTotalMinor));
+}
+
 /** Monthly arrears → following calendar month YYYY-MM. */
 export function payoutDueYmForSchedule(earningYm: string, schedule: string): string {
   const [y, m] = earningYm.split("-").map(Number);

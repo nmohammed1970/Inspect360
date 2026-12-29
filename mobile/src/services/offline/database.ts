@@ -827,7 +827,7 @@ export async function getSyncStats(): Promise<{
     let pendingImages = 0;
     try {
       const result = await database.getFirstAsync<{ count: number }>(
-        `SELECT COUNT(*) as count FROM local_images WHERE syncStatus = 'pending'`
+        `SELECT COUNT(*) as count FROM local_images WHERE syncStatus IN ('pending', 'failed')`
       );
       pendingImages = result?.count || 0;
     } catch (e) {

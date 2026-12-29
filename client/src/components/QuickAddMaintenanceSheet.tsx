@@ -5,7 +5,7 @@ import { zodResolver } from "@hookform/resolvers/zod";
 import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
-import { offlineQueue, useOnlineStatus } from "@/lib/offlineQueue";
+import { isKeptPhoto, offlineQueue, useOnlineStatus } from "@/lib/offlineQueue";
 import { fileUploadSync } from "@/lib/fileUploadSync";
 import { prepareImageForUpload } from "@/lib/compressImage";
 import type { QuickAddMaintenance } from "@shared/schema";
@@ -280,7 +280,7 @@ export function QuickAddMaintenanceSheet({
     };
 
     try {
-      if (isOnline) {
+      if (isOnline && !originalPhotoUrls.some(isKeptPhoto)) {
         await createMaintenanceMutation.mutateAsync(submissionData);
         setPhotoUrls([]);
         setPhotoUrlMap(new Map());

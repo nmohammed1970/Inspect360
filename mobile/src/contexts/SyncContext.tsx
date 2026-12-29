@@ -18,6 +18,8 @@ interface SyncContextType {
   showSyncModal: boolean;
   setShowSyncModal: (show: boolean) => void;
   triggerSync: () => Promise<void>;
+  /** Sends the rest without photos that are no longer on this device. */
+  sendWithoutMissingPhotos: () => Promise<void>;
 }
 
 const SyncContext = createContext<SyncContextType | undefined>(undefined);
@@ -35,6 +37,23 @@ export function SyncProvider({ children }: { children: ReactNode }) {
   const [syncProgress, setSyncProgress] = useState<SyncProgress | null>(null);
   const [showSyncModal, setShowSyncModal] = useState(false);
   const wasOfflineRef = useRef(false);
+  const failedRef = useRef(0);
+  /** How many unsent items the person has already seen and closed. More than that shows the message again. */
+  const seenFailedRef = useRef(0);
+
+  /** Closes by itself when everything went. Otherwise it stays until the person has seen it. */
+  const closeWhenDone = useCallback(() => {
+    if (!failedRef.current) seenFailedRef.current = 0;
+    if (failedRef.current > seenFailedRef.current) return;
+    setTimeout(() => {
+      if (failedRef.current <= seenFailedRef.current) setShowSyncModal(false);
+    }, 2000);
+  }, []);
+
+  const changeSyncModal = useCallback((show: boolean) => {
+    if (!show) seenFailedRef.current = failedRef.current;
+    setShowSyncModal(show);
+  }, []);
 
   useEffect(() => {
     if (!offlineSyncEnabled) {
@@ -53,6 +72,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
 
     const unsubscribe = syncService.addProgressListener((progress) => {
       setSyncProgress(progress);
+      failedRef.current = progress.failed;
       setIsSyncing(progress.total > 0 && progress.completed + progress.failed < progress.total);
 
       if (progress.total > 0 && progress.completed === 0 && progress.failed === 0) {
@@ -60,7 +80,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       }
 
       if (progress.total > 0 && progress.completed + progress.failed >= progress.total) {
-        setTimeout(() => setShowSyncModal(false), 2000);
+        closeWhenDone();
       }
     });
 
@@ -75,7 +95,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       },
       onSyncComplete: () => {
         setIsSyncing(false);
-        setTimeout(() => setShowSyncModal(false), 2000);
+        closeWhenDone();
       },
       onSyncError: (error) => {
         console.error('[SyncContext] Sync error:', error);
@@ -106,7 +126,7 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       subscription.remove();
       cleanup();
     };
-  }, [offlineSyncEnabled]);
+  }, [offlineSyncEnabled, closeWhenDone]);
 
   const triggerSync = useCallback(async () => {
     if (!offlineSyncEnabled) return;
@@ -116,15 +136,22 @@ export function SyncProvider({ children }: { children: ReactNode }) {
       if (!networkState.isConnected) {
         throw new Error('Not online');
       }
+      seenFailedRef.current = 0;
       setShowSyncModal(true);
       setIsSyncing(true);
       await syncService.syncAll();
+      setIsSyncing(false);
     } catch (error: any) {
       console.error('[SyncContext] Error triggering sync:', error);
       setIsSyncing(false);
       throw error;
     }
   }, [offlineSyncEnabled]);
+
+  const sendWithoutMissingPhotos = useCallback(async () => {
+    await syncService.leaveOutMissingPhotos();
+    await triggerSync();
+  }, [triggerSync]);
 
   return (
     <SyncContext.Provider
@@ -133,8 +160,9 @@ export function SyncProvider({ children }: { children: ReactNode }) {
         isSyncing: offlineSyncEnabled && isSyncing,
         syncProgress: offlineSyncEnabled ? syncProgress : null,
         showSyncModal: offlineSyncEnabled && showSyncModal,
-        setShowSyncModal,
+        setShowSyncModal: changeSyncModal,
         triggerSync,
+        sendWithoutMissingPhotos,
       }}
     >
       {children}

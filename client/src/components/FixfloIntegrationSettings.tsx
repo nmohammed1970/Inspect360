@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useState, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -321,7 +322,7 @@ export default function FixfloIntegrationSettings() {
                   <div>
                     <p className="text-sm font-medium">Last Health Check</p>
                     <p className="text-xs text-muted-foreground">
-                      {new Date(config.lastHealthCheckAt).toLocaleString()}
+                      {new Date(config.lastHealthCheckAt).toLocaleString("en-GB", DATE_TIME)}
                     </p>
                   </div>
                   {getStatusBadge(config.healthCheckStatus)}
@@ -461,7 +462,7 @@ export default function FixfloIntegrationSettings() {
                         <TableCell>{getSyncStatusBadge(state.syncStatus)}</TableCell>
                         <TableCell className="text-sm text-muted-foreground">
                           {state.lastSyncAt
-                            ? new Date(state.lastSyncAt).toLocaleString()
+                            ? new Date(state.lastSyncAt).toLocaleString("en-GB", DATE_TIME)
                             : "Never"}
                         </TableCell>
                         <TableCell>{state.recordsSynced}</TableCell>

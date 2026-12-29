@@ -50,6 +50,7 @@ function allowedByPermission(item: AttentionItem, viewer: AttentionViewer): bool
   if (!viewer.canViewFinance && (module === "finance" || module === "rent" || item.scope === "finance")) {
     return false;
   }
+  if (module === "inventory" && (viewer.role === "tenant" || viewer.role === "contractor")) return false;
   if (module === "billing" && viewer.role !== "owner") return false;
   if ((module === "messages" || module === "feedback") && item.assigneeUserId) {
     if (viewer.userId && item.assigneeUserId !== viewer.userId) return false;
@@ -143,12 +144,13 @@ function allowedByPage(item: AttentionItem, query: PageAttentionQuery): boolean 
   if (key === "maintenance_finance") return module === "finance";
   if (key === "maintenance_feedback") return item.recordType === "maintenance_feedback";
   if (key === "rent") return module === "rent";
+  if (key === "bm_inventory") return module === "inventory";
   if (key === "assets" || key === "bm_assets") return module === "assets";
   if (key === "communications" || key === "comms_analytics") return module === "communications";
   if (key === "comms_case") return !!contextId && (item.recordId === contextId || item.href.includes(contextId));
   if (key === "messages") return module === "messages";
   if (key === "bm_hub") {
-    return ["block_management", "compliance", "maintenance", "inspections", "documents"].includes(module) || !!item.blockId;
+    return ["block_management", "compliance", "maintenance", "inspections", "documents", "inventory"].includes(module) || !!item.blockId;
   }
   if (key === "bm_mobilisation") return item.recordType === "mobilisation_plan" || item.recordType === "mobilisation_item";
   if (key === "bm_people") return item.recordType === "stakeholder";

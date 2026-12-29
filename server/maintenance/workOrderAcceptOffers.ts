@@ -20,6 +20,12 @@ export function workOrderAcceptUrl(rawToken: string, req?: { protocol?: string; 
   return `${publicAppBaseUrl(req)}/public/work-orders/accept/${rawToken}`;
 }
 
+/** True when this link was replaced because the job went to, or was offered to, someone else. */
+export async function isWithdrawnOffer(rawToken: string): Promise<boolean> {
+  const [row] = await db.select().from(workOrderAcceptTokens).where(eq(workOrderAcceptTokens.tokenHash, hashShareToken(rawToken))).limit(1);
+  return Boolean(row?.revokedAt);
+}
+
 export async function findValidAcceptToken(rawToken: string): Promise<WorkOrderAcceptToken | null> {
   const tokenHash = hashShareToken(rawToken);
   const [row] = await db
@@ -33,8 +39,8 @@ export async function findValidAcceptToken(rawToken: string): Promise<WorkOrderA
   return row;
 }
 
-export async function revokeActiveAcceptTokens(workOrderId: string): Promise<void> {
-  await db
+export async function revokeActiveAcceptTokens(workOrderId: string, tx: Pick<typeof db, "update"> = db): Promise<void> {
+  await tx
     .update(workOrderAcceptTokens)
     .set({ revokedAt: new Date() })
     .where(
@@ -120,23 +126,21 @@ export async function acceptWorkOrderOffer(input: {
     return { ok: false, reason: "failed" };
   }
 
-  const [workOrder] = await db
-    .update(workOrders)
-    .set({
-      assignedToId,
-      contractorId,
-      status: "assigned",
-      updatedAt: new Date(),
-    })
-    .where(
-      and(
-        eq(workOrders.id, input.tokenRow.workOrderId),
-        eq(workOrders.organizationId, input.tokenRow.organizationId),
-        eq(workOrders.status, "pending_acceptance"),
-        isNull(workOrders.assignedToId),
-      ),
-    )
-    .returning();
+  const { lockOffers, settleAccepted } = await import("./assignmentOfferService");
+  const workOrder = await lockOffers(input.tokenRow.workOrderId, async (tx, current) => {
+    if (!current || current.organizationId !== input.tokenRow.organizationId) return null;
+    if (current.assignedToId || current.status !== "pending_acceptance") return null;
+    // Somebody else may have been asked while this page was open.
+    const [token] = await tx.select().from(workOrderAcceptTokens).where(eq(workOrderAcceptTokens.id, input.tokenRow.id));
+    if (!token || token.revokedAt) return null;
+    const [assigned] = await tx
+      .update(workOrders)
+      .set({ assignedToId, contractorId, status: "assigned", updatedAt: new Date() })
+      .where(eq(workOrders.id, current.id))
+      .returning();
+    await settleAccepted(tx, current.id, input.member.id);
+    return assigned;
+  });
 
   if (!workOrder) {
     const existing = await storage.getWorkOrder(input.tokenRow.workOrderId);
@@ -186,9 +190,6 @@ export async function acceptWorkOrderOffer(input: {
     );
   }
 
-  void import("./assignmentOfferService").then(({ markAttemptAccepted }) =>
-    markAttemptAccepted(input.tokenRow.workOrderId, input.member.id),
-  );
   void import("./assignmentNotifications").then(({ notifyAssignmentEvent }) =>
     notifyAssignmentEvent({
       organizationId: input.tokenRow.organizationId,
@@ -240,99 +241,4 @@ export async function loadAcceptOfferContext(rawToken: string) {
     canAccept,
     alreadyAssigned: Boolean(workOrder.assignedToId) || workOrder.status !== "pending_acceptance",
   };
-}
-
-/**
- * Create per-member tokens and send email/SMS offers. Never throws to caller for notify failures.
- */
-export async function fanOutWorkOrderAcceptOffers(input: {
-  organizationId: string;
-  workOrderId: string;
-  teamId: string;
-  createdByUserId: string;
-  req?: { protocol?: string; get?: (h: string) => string };
-}): Promise<void> {
-  const members = (await storage.getTeamMembers(input.teamId)) as TeamMemberOfferRow[];
-  if (!members.length) return;
-
-  const workOrder = await storage.getWorkOrder(input.workOrderId);
-  if (!workOrder) return;
-  const request = await storage.getMaintenanceRequest(workOrder.maintenanceRequestId);
-  if (!request) return;
-
-  let propertyName: string | undefined;
-  if (request.propertyId) {
-    const property = await storage.getProperty(request.propertyId);
-    propertyName = property?.name || undefined;
-  }
-
-  const { sendWorkOrderAcceptOfferEmail } = await import("../resend");
-  const { sendWorkOrderAcceptOfferSms } = await import("../smsService");
-
-  for (const member of members) {
-    try {
-      const email = memberEmail(member);
-      const phone = memberPhone(member);
-      if (!email && !phone) continue;
-
-      const { rawToken, tokenRow } = await createAcceptTokenForMember({
-        organizationId: input.organizationId,
-        workOrderId: input.workOrderId,
-        member,
-      });
-      const acceptUrl = workOrderAcceptUrl(rawToken, input.req);
-      const recipientName = memberDisplayName(member);
-
-      if (email && !tokenRow.emailSentAt) {
-        try {
-          await sendWorkOrderAcceptOfferEmail({
-            to: email,
-            recipientName,
-            acceptUrl,
-            workOrder: {
-              id: workOrder.id,
-              maintenanceTitle: request.title,
-              maintenanceDescription: request.description || undefined,
-              priority: request.priority,
-              propertyName,
-              photoUrls: Array.isArray(request.photoUrls) ? request.photoUrls : [],
-              slaDue: workOrder.slaDue || null,
-              costEstimate: workOrder.costEstimate || null,
-            },
-          });
-          await db
-            .update(workOrderAcceptTokens)
-            .set({ emailSentAt: new Date() })
-            .where(eq(workOrderAcceptTokens.id, tokenRow.id));
-        } catch (emailErr: any) {
-          console.error(
-            `[wo-accept] email failed wo=${input.workOrderId} member=${member.id}:`,
-            emailErr?.message || emailErr,
-          );
-        }
-      }
-
-      if (phone) {
-        try {
-          await sendWorkOrderAcceptOfferSms({
-            organizationId: input.organizationId,
-            workOrderId: input.workOrderId,
-            teamMemberId: member.id,
-            phone,
-            text: `Inspect360: New job "${request.title}"${propertyName ? ` at ${propertyName}` : ""}. Accept: ${acceptUrl}`,
-          });
-        } catch (smsErr: any) {
-          console.error(
-            `[wo-accept] SMS failed wo=${input.workOrderId} member=${member.id}:`,
-            smsErr?.message || smsErr,
-          );
-        }
-      }
-    } catch (memberErr: any) {
-      console.error(
-        `[wo-accept] offer failed wo=${input.workOrderId} member=${member.id}:`,
-        memberErr?.message || memberErr,
-      );
-    }
-  }
 }

@@ -22,13 +22,15 @@ export async function recordProviderEffect(input: {
   idempotencyKey: string;
   liveEnabled?: boolean;
   providerVerified?: boolean;
+  /** Set when the caller has already sent the message itself: this only writes down the outcome. */
+  outcome?: { sent: boolean; error?: string | null };
 }) {
-  const deliveryMode = providerEffectDeliveryMode({
+  const deliveryMode = input.outcome ? "live" : providerEffectDeliveryMode({
     enabled: input.liveEnabled === true,
     providerVerified: input.providerVerified === true,
   });
 
-  if (deliveryMode === "live") {
+  if (deliveryMode === "live" && !input.outcome) {
     throw new Error("Live IVY provider delivery is not implemented or authorised");
   }
 
@@ -45,8 +47,10 @@ export async function recordProviderEffect(input: {
         payloadJson: input.payload || {},
         idempotencyKey: input.idempotencyKey,
         deliveryMode,
-        status: "recorded",
-        providerRef: `fake:${input.idempotencyKey}`,
+        status: input.outcome ? (input.outcome.sent ? "sent" : "failed") : "recorded",
+        providerRef: input.outcome ? null : `fake:${input.idempotencyKey}`,
+        deliveredAt: input.outcome?.sent ? new Date() : null,
+        lastError: input.outcome?.error || null,
       })
       .returning();
     return { effect: created, duplicate: false as const };

@@ -39,6 +39,7 @@ import {
   notifyTenantReply,
 } from "./notifications";
 import { generateTriageSuggestion } from "./ai";
+import { runAiFor } from "../billing/aiLimits";
 
 const OPEN_STATUSES = [
   "new",
@@ -94,11 +95,10 @@ export async function createCase(input: CreateCaseInput) {
 
   let aiSuggestion = null as Awaited<ReturnType<typeof generateTriageSuggestion>> | null;
   if (input.runAiSuggest !== false && input.body) {
-    aiSuggestion = await generateTriageSuggestion({
-      subject: input.subject,
-      body: input.body,
-      shortcut: input.categoryKey,
-    });
+    const { subject, body, categoryKey } = input;
+    aiSuggestion = await runAiFor(input.organizationId, () =>
+      generateTriageSuggestion({ subject, body, shortcut: categoryKey }),
+    );
     if (aiSuggestion.categoryKey && !input.categoryId && !input.categoryKey) {
       const suggested = await getCategoryByKey(
         input.organizationId,
@@ -229,7 +229,9 @@ export async function getCaseDetail(organizationId: string, caseId: string) {
   const caseRow = await getCaseById(organizationId, caseId);
   if (!caseRow) return null;
 
-  const [category, messages, actions, approvals, links] = await Promise.all([
+  const raisedById = caseRow.tenantId ?? caseRow.createdByUserId;
+  const peopleIds = [raisedById, caseRow.ownerUserId].filter((id): id is string => !!id);
+  const [category, messages, actions, approvals, links, people, property] = await Promise.all([
     getCategoryById(organizationId, caseRow.categoryId),
     db
       .select()
@@ -250,9 +252,32 @@ export async function getCaseDetail(organizationId: string, caseId: string) {
       .select()
       .from(communicationCaseLinks)
       .where(eq(communicationCaseLinks.caseId, caseId)),
+    peopleIds.length
+      ? db
+          .select({ id: users.id, firstName: users.firstName, lastName: users.lastName, email: users.email })
+          .from(users)
+          .where(inArray(users.id, peopleIds))
+      : [],
+    caseRow.propertyId
+      ? db.select({ name: properties.name }).from(properties).where(eq(properties.id, caseRow.propertyId))
+      : [],
   ]);
+  const nameOf = (id: string | null) => {
+    const person = people.find((p) => p.id === id);
+    return person ? [person.firstName, person.lastName].filter(Boolean).join(" ") || person.email : null;
+  };
 
-  return { case: caseRow, category, messages, actions, approvals, links };
+  return {
+    case: caseRow,
+    category,
+    messages,
+    actions,
+    approvals,
+    links,
+    raisedByName: nameOf(raisedById),
+    ownerName: nameOf(caseRow.ownerUserId),
+    propertyName: property[0]?.name ?? null,
+  };
 }
 
 export type ListCasesFilters = {
@@ -275,6 +300,23 @@ export type ListCasesFilters = {
   awaitingApproval?: boolean;
 };
 
+/** True totals for open inbox cases (lists are paged, so their length is not the total). */
+export async function countOpenCases(organizationId: string) {
+  const [row] = await db
+    .select({
+      open: sql<number>`count(*)::int`,
+      unassigned: sql<number>`(count(*) filter (where ${communicationCases.ownerUserId} is null))::int`,
+    })
+    .from(communicationCases)
+    .where(
+      and(
+        eq(communicationCases.organizationId, organizationId),
+        inArray(communicationCases.status, OPEN_STATUSES),
+      ),
+    );
+  return { open: Number(row?.open || 0), unassigned: Number(row?.unassigned || 0) };
+}
+
 export async function listCases(filters: ListCasesFilters) {
   const limit = Math.min(Math.max(filters.limit || 50, 1), 100);
   const conditions: SQL[] = [
@@ -284,6 +326,7 @@ export async function listCases(filters: ListCasesFilters) {
   const view = filters.view || "all";
   if (view === "my_cases" && filters.ownerUserId) {
     conditions.push(eq(communicationCases.ownerUserId, filters.ownerUserId));
+    if (!filters.includeClosed) conditions.push(inArray(communicationCases.status, OPEN_STATUSES));
   } else if (view === "needs_review" || view === "unassigned") {
     conditions.push(sql`${communicationCases.ownerUserId} IS NULL`);
     conditions.push(inArray(communicationCases.status, OPEN_STATUSES));
@@ -1266,6 +1309,7 @@ export async function inboxMetrics(organizationId: string, userId?: string) {
       overdue: sql<number>`count(*) filter (where ${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party') and ((${communicationCases.firstResponseAt} is null and ${communicationCases.firstResponseDueAt} < now()) or (${communicationCases.resolvedAt} is null and ${communicationCases.resolutionDueAt} < now())))`,
       awaitingApproval: sql<number>`count(*) filter (where ${communicationCases.status} = 'awaiting_approval')`,
       awaitingTenant: sql<number>`count(*) filter (where ${communicationCases.status} = 'awaiting_tenant')`,
+      ivyHandling: sql<number>`count(*) filter (where ${communicationCases.aiSuggestionJson} is not null and ${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party'))`,
       myCases: userId
         ? sql<number>`count(*) filter (where ${communicationCases.ownerUserId} = ${userId} and ${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party'))`
         : sql<number>`0`,
@@ -1280,6 +1324,7 @@ export async function inboxMetrics(organizationId: string, userId?: string) {
     overdue: Number(totals?.overdue || 0),
     awaitingApproval: Number(totals?.awaitingApproval || 0),
     awaitingTenant: Number(totals?.awaitingTenant || 0),
+    ivyHandling: Number(totals?.ivyHandling || 0),
     myCases: Number(totals?.myCases || 0),
   };
 }

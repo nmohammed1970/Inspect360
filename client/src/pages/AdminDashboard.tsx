@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { daysRemainingUntil, EXPIRY_WARNING_DAYS, toUtcDate } from "@shared/entitlements";
 import { useEffect, useMemo, useState } from "react";
@@ -49,6 +50,7 @@ import { Textarea } from "@/components/ui/textarea";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Switch } from "@/components/ui/switch";
 import { format } from "date-fns";
+import { formatEnumLabel } from "@shared/inspectionLabels";
 import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 
 type CreditBalance = {
@@ -946,7 +948,7 @@ export default function AdminDashboard() {
                 <p className="mt-2 text-xs text-muted-foreground">
                   Expires{" "}
                   {liveBalance?.expiresOn
-                    ? format(new Date(liveBalance.expiresOn), "dd MMM yyyy")
+                    ? format(new Date(liveBalance.expiresOn), "d MMM yyyy")
                     : "— no date set"}
                 </p>
               </div>
@@ -1246,17 +1248,18 @@ export default function AdminDashboard() {
                           <TableHead>Source</TableHead>
                           <TableHead className="text-right">Qty</TableHead>
                           <TableHead>Notes</TableHead>
+                          <TableHead>Changed by</TableHead>
                         </TableRow>
                       </TableHeader>
                       <TableBody>
                         {ledger.map((entry) => (
-                          <TableRow key={entry.id}>
+                          <TableRow key={entry.id} data-testid={`row-ledger-${entry.id}`}>
                             <TableCell className="text-xs whitespace-nowrap">
                               {entry.createdAt
-                                ? format(new Date(entry.createdAt), "dd MMM yyyy HH:mm")
+                                ? format(new Date(entry.createdAt), "d MMM yyyy, HH:mm")
                                 : "—"}
                             </TableCell>
-                            <TableCell className="text-xs">{entry.source}</TableCell>
+                            <TableCell className="text-xs">{formatEnumLabel(entry.source)}</TableCell>
                             <TableCell
                               className={`text-right tabular-nums font-medium ${
                                 entry.quantity >= 0 ? "text-emerald-600" : "text-destructive"
@@ -1264,9 +1267,10 @@ export default function AdminDashboard() {
                             >
                               {entry.quantity >= 0 ? `+${entry.quantity}` : entry.quantity}
                             </TableCell>
-                            <TableCell className="text-xs text-muted-foreground max-w-[200px] truncate">
+                            <TableCell className="text-xs text-muted-foreground max-w-[240px] break-words">
                               {entry.notes || "—"}
                             </TableCell>
+                            <TableCell className="text-xs">{entry.changedBy || "—"}</TableCell>
                           </TableRow>
                         ))}
                       </TableBody>
@@ -1427,7 +1431,7 @@ export default function AdminDashboard() {
               <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
                 <p className="text-xs text-muted-foreground min-w-0">
                   {unitPricingUpdatedAt
-                    ? `Last updated ${new Date(unitPricingUpdatedAt).toLocaleString()}`
+                    ? `Last updated ${new Date(unitPricingUpdatedAt).toLocaleString("en-GB", DATE_TIME)}`
                     : unitPricingSource === "default"
                       ? "Not customized yet"
                       : "Saved for this instance"}

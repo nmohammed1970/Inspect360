@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { useState } from "react";
@@ -24,6 +25,7 @@ import {
   BmListCard,
   BmListSection,
   BmMetaChip,
+  BmFacts,
   BmPanel,
   BmSection,
 } from "./BmSection";
@@ -85,7 +87,7 @@ export default function ProjectDetailPage() {
     <BmSection
       icon={FolderKanban}
       title={p.title}
-      description="Consultation deadlines are flagged, never auto-approved. Award requires legal + finance."
+      description="Consultation deadlines are flagged but never approved automatically. Legal and finance must both approve before the contract is awarded."
       testId="page-bm-project-detail"
     >
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -153,15 +155,13 @@ export default function ProjectDetailPage() {
               ) : null}
             </div>
           </BmPanel>
-          <BmPanel title="Org S20 policy (process rules — not legal advice)">
-            <pre className="text-xs whitespace-pre-wrap rounded-md bg-muted/40 p-3">
-              {JSON.stringify(data.policy || {}, null, 2)}
-            </pre>
+          <BmPanel title="Your Section 20 rules (not legal advice)">
+            <BmFacts value={data.policy} />
           </BmPanel>
         </TabsContent>
 
         <TabsContent value="consultation" className="space-y-3">
-          <BmPanel title="Applicability" description="Expired deadlines are flagged only — never auto-approved.">
+          <BmPanel title="Applicability" description="Missed deadlines are flagged, never approved automatically.">
             <div className="grid gap-3 sm:grid-cols-2">
               <div className="space-y-2">
                 <Label>Decision</Label>
@@ -233,7 +233,7 @@ export default function ProjectDetailPage() {
             </div>
             {c?.hubCaseId ? (
               <p className="mt-2 text-sm">
-                Hub case:{" "}
+                Inbox case:{" "}
                 <ContextualLink
                   href={`/communications/cases/${c.hubCaseId}`}
                   fromLabel="Major works"
@@ -321,7 +321,7 @@ export default function ProjectDetailPage() {
         </TabsContent>
 
         <TabsContent value="approvals" className="space-y-3">
-          <BmPanel title="Gates">
+          <BmPanel title="Approvals">
             <div className="flex flex-wrap gap-2">
               <BmMetaChip>Legal {p.legalApprovedAt ? "approved" : "pending"}</BmMetaChip>
               <BmMetaChip>Finance {p.financeApprovedAt ? "approved" : "pending"}</BmMetaChip>
@@ -394,14 +394,14 @@ export default function ProjectDetailPage() {
                 key={m.id}
                 title={m.title}
                 meta={<BmMetaChip>{m.status}</BmMetaChip>}
-                subtitle={m.dueAt ? new Date(m.dueAt).toLocaleDateString() : undefined}
+                subtitle={m.dueAt ? new Date(m.dueAt).toLocaleDateString("en-GB", SHORT_DATE) : undefined}
               />
             ))}
           </BmListSection>
         </TabsContent>
 
         <TabsContent value="variations" className="space-y-3">
-          <BmPanel title="Variation" description="Approval creates a finance commitment once only.">
+          <BmPanel title="Variation" description="When approved, the cost is added to finance once.">
             <div className="grid gap-3 sm:grid-cols-2">
               <Input
                 value={variationTitle}
@@ -490,7 +490,7 @@ export default function ProjectDetailPage() {
         </TabsContent>
 
         <TabsContent value="completion" className="space-y-3">
-          <BmPanel title="Close project" description="Updates linked CAPEX asset lifecycle when present.">
+          <BmPanel title="Close project" description="Also updates the linked asset, if there is one.">
             <Button
               onClick={() =>
                 mutate.mutate({
@@ -508,7 +508,7 @@ export default function ProjectDetailPage() {
             </Button>
             {p.closedAt ? (
               <p className="mt-2 text-sm text-muted-foreground">
-                Closed {new Date(p.closedAt).toLocaleString()}
+                Closed {new Date(p.closedAt).toLocaleString("en-GB", DATE_TIME)}
               </p>
             ) : null}
           </BmPanel>

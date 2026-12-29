@@ -12,7 +12,7 @@ const TabsList = React.forwardRef<
   <TabsPrimitive.List
     ref={ref}
     className={cn(
-      "inline-flex h-auto min-h-10 w-full max-w-full items-center justify-start gap-1 rounded-lg bg-muted/80 p-1 text-muted-foreground overflow-x-auto flex-nowrap border border-border/60",
+      "inline-flex h-auto min-h-10 w-full max-w-full items-center justify-start gap-0.5 rounded-xl bg-[rgba(224,232,240,0.7)] dark:bg-muted p-[3px] text-muted-foreground overflow-x-auto flex-nowrap sm:flex-wrap [scrollbar-width:none]",
       className
     )}
     {...props}
@@ -27,12 +27,12 @@ const TabsTrigger = React.forwardRef<
   <TabsPrimitive.Trigger
     ref={ref}
     className={cn(
-      "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-md px-3 py-1.5 text-sm font-medium ring-offset-background transition-all duration-200",
+      "inline-flex shrink-0 items-center justify-center gap-1.5 whitespace-nowrap rounded-[9px] px-3 py-1.5 text-[13px] font-semibold ring-offset-background transition-all duration-200",
       "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2",
       "disabled:pointer-events-none disabled:opacity-50",
       "data-[state=inactive]:text-muted-foreground data-[state=inactive]:hover:text-foreground data-[state=inactive]:hover:bg-background/60",
-      "data-[state=active]:bg-background data-[state=active]:text-foreground data-[state=active]:shadow-sm",
-      "data-[state=active]:ring-1 data-[state=active]:ring-primary/25 data-[state=active]:border-b-2 data-[state=active]:border-primary",
+      "data-[state=active]:bg-white dark:data-[state=active]:bg-background data-[state=active]:text-foreground",
+      "data-[state=active]:ring-1 data-[state=active]:ring-[#DCE4EC] dark:data-[state=active]:ring-border",
       className
     )}
     {...props}

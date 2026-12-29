@@ -179,6 +179,28 @@ export function policyDiff(before: any, after: any) {
     .filter((r) => r.changed);
 }
 
+/**
+ * True when two policy versions differ only in timing or in the practice/pause
+ * switches – nothing that changes what may be approved. Without this, turning
+ * practice mode off would make every waiting decision impossible to approve.
+ */
+export function sameDecisionRules(
+  before: typeof ivyPolicies.$inferSelect | null | undefined,
+  after: typeof ivyPolicies.$inferSelect,
+): boolean {
+  if (!before) return false;
+  if (before.id === after.id) return true;
+  const rules = (policy: typeof ivyPolicies.$inferSelect) =>
+    JSON.stringify([
+      policy.autonomyLevel,
+      policy.maxSpendMinor,
+      policy.designatedCoverUserId ?? null,
+      [...(policy.permittedActionsJson || [])].sort(),
+      Object.entries(policy.rulesJson || {}).sort(([a], [b]) => (a < b ? -1 : 1)),
+    ]);
+  return rules(before) === rules(after);
+}
+
 export async function simulatePolicyHolidayCover(
   organizationId: string,
   candidate: {

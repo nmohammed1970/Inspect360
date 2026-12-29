@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import type { ComponentProps, ReactNode } from "react";
 import { useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -85,7 +86,7 @@ function formatDate(iso?: string) {
   if (!iso) return "—";
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleDateString("en-GB");
+  return d.toLocaleDateString("en-GB", SHORT_DATE);
 }
 
 function alertSeverityTone(severity?: string | null): "critical" | "warn" | "calm" {
@@ -324,7 +325,7 @@ export function IvyWatchPanel() {
     return (
       <div className={cn(ivySoftPanel, "px-4 py-10 text-center space-y-2")} data-testid="ivy-watch">
         <p className="text-sm font-medium">Enable IVY to view watch signals</p>
-        <Button variant="outline" className="rounded-full" asChild>
+        <Button variant="outline" asChild>
           <Link href="/settings?tab=ivy">Manage IVY</Link>
         </Button>
       </div>
@@ -643,7 +644,7 @@ export function IvyWatchPanel() {
               tone={signalTone(blocked.length, "critical")}
               icon={<PauseCircle className="h-4 w-4 text-destructive" />}
               title="Blocked / waiting"
-              subtitle="LiveFlow stages blocked or waiting-on"
+              subtitle="Cases that are blocked or waiting"
               count={blocked.length}
             >
               {blocked.length === 0 ? (
@@ -703,7 +704,7 @@ export function IvyWatchPanel() {
                   ))}
                   {byAssignee.length > 0 ? (
                     <div className={cn(ivySoftPanel, "mt-1 space-y-1.5 px-3 py-2.5")}>
-                      <p className="text-[10px] font-semibold uppercase tracking-wide text-muted-foreground">
+                      <p className="text-xs font-semibold text-muted-foreground">
                         By assignee
                       </p>
                       <ul className="space-y-1 text-xs text-muted-foreground">
@@ -725,7 +726,7 @@ export function IvyWatchPanel() {
 
       {data?.generatedAt ? (
         <p className="rounded-full border border-border/60 bg-muted/30 px-3 py-1.5 text-center text-[11px] text-muted-foreground">
-          Snapshot {new Date(data.generatedAt).toLocaleString("en-GB")}
+          Snapshot {new Date(data.generatedAt).toLocaleString("en-GB", DATE_TIME)}
         </p>
       ) : null}
     </div>

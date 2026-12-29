@@ -443,9 +443,9 @@ export function Onboarding({ onComplete }: OnboardingProps) {
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-background flex items-start sm:items-center justify-center overflow-y-auto p-4 py-6 sm:py-8">
+    <div className="fixed inset-0 z-50 app-canvas flex items-start sm:items-center justify-center overflow-y-auto p-4 py-6 sm:py-8">
       <div className="w-full max-w-2xl mx-auto">
-        <div className="bg-card rounded-2xl shadow-2xl overflow-hidden border border-border">
+        <div className="surface-glass-strong rounded-card shadow-dialog overflow-hidden">
           <div className="relative overflow-hidden" ref={emblaRef}>
             <div className="flex">
               {slides.map((slide) => (

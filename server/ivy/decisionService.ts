@@ -1,7 +1,7 @@
-import { and, desc, eq } from "drizzle-orm";
+import { and, count, desc, eq, inArray } from "drizzle-orm";
 import { db } from "../db";
-import { ivyActionProposals, ivyDecisions, ivyExecutions, ivyJobs } from "@shared/ivySchema";
-import { getCurrentPolicy, isActionPermitted } from "./policyService";
+import { ivyActionProposals, ivyDecisions, ivyExecutions, ivyJobs, ivyPolicies } from "@shared/ivySchema";
+import { getCurrentPolicy, isActionPermitted, isIvyEnabledForOrg, sameDecisionRules } from "./policyService";
 import { writeIvyAudit } from "./audit";
 import { createHash } from "crypto";
 
@@ -54,6 +54,21 @@ export async function listDecisions(
     );
   }
   return out;
+}
+
+/** How many decisions still wait for a person. Null when IVY is off for this company. */
+export async function countOpenDecisions(organizationId: string): Promise<number | null> {
+  if (!(await isIvyEnabledForOrg(organizationId))) return null;
+  const [row] = await db
+    .select({ total: count() })
+    .from(ivyDecisions)
+    .where(
+      and(
+        eq(ivyDecisions.organizationId, organizationId),
+        inArray(ivyDecisions.status, ["pending", "info_requested"]),
+      ),
+    );
+  return Number(row?.total ?? 0);
 }
 
 /** Bulk resolve low-risk pending decisions (severity low/medium only). */
@@ -127,6 +142,14 @@ async function resolveDecisionInternal(input: {
     throw err;
   }
 
+  // A stock order keeps its own approval rules: permission, limits, and a second person.
+  if (decision.decisionType === "stock_replenishment" && (input.action === "approve" || input.action === "reject")) {
+    const { decideFromIvy } = await import("../stock/orders");
+    await decideFromIvy(input.userId, decision, input.action, input.reason);
+    const [settled] = await db.select().from(ivyDecisions).where(eq(ivyDecisions.id, decision.id));
+    return settled;
+  }
+
   const policy = await getCurrentPolicy(input.organizationId);
 
   let proposal: typeof ivyActionProposals.$inferSelect | null = null;
@@ -150,7 +173,15 @@ async function resolveDecisionInternal(input: {
       err.status = 409;
       throw err;
     }
-    if (decision.policyVersionId && decision.policyVersionId !== policy.id) {
+    const [decidedUnder] =
+      decision.policyVersionId && decision.policyVersionId !== policy.id
+        ? await db
+            .select()
+            .from(ivyPolicies)
+            .where(eq(ivyPolicies.id, decision.policyVersionId))
+            .limit(1)
+        : [policy];
+    if (decision.policyVersionId && !sameDecisionRules(decidedUnder, policy)) {
       const err: any = new Error(
         "Policy changed since this decision was created — refresh and create a new proposal",
       );
@@ -169,7 +200,7 @@ async function resolveDecisionInternal(input: {
     }
     if (policy.dryRun) {
       const err: any = new Error(
-        "Dry-run is enabled — proposals can be reviewed but not executed",
+        "Practice mode is on, so nothing can be approved to run yet. Turn it off in IVY settings first.",
       );
       err.status = 409;
       throw err;

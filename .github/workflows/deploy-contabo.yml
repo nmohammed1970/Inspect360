@@ -39,6 +39,8 @@ jobs:
         with:
           context: .
           push: true
+          build-args: |
+            APP_VERSION=${{ github.sha }}
           tags: |
             ${{ steps.image.outputs.name }}:latest
             ${{ steps.image.outputs.name }}:${{ github.sha }}
@@ -107,6 +109,12 @@ jobs:
             echo "=== Checking and applying pending database migrations ==="
             cd /opt/inspect360
             export IMAGE
+            echo "=== Checking settings ==="
+            if ! docker compose -f docker-compose.contabo.yml --profile preflight run --rm preflight; then
+              echo "ERROR: An essential setting is missing (see MISSING lines above) — leaving the current inspect360 container running"
+              exit 1
+            fi
+
             if ! docker compose -f docker-compose.contabo.yml --profile migrate run --rm migrate; then
               echo "ERROR: Migration failed — leaving the current inspect360 container running"
               exit 1
@@ -130,7 +138,7 @@ jobs:
               sleep 5
             done
 
-            echo "WARN: Container not healthy yet — check logs:"
+            echo "ERROR: inspect360 did not become healthy (server or database not answering) — release failed. Logs:"
             docker logs --tail 80 inspect360
             exit 1
         env:

@@ -1,3 +1,4 @@
+import { MetricSummaryCard } from "@/components/workspace/MetricSummaryCard";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useRoute } from "wouter";
@@ -43,6 +44,7 @@ import {
   BmSection,
 } from "./BmSection";
 import { BmBlockSelect, useBmBlockLabelMap, useBmBlocks } from "./BmBlockSelect";
+import type { PortfolioSummary } from "./BlockManagementOverview";
 import { formGrid2 } from "@/lib/responsive";
 
 type ComplianceSurface = {
@@ -66,7 +68,7 @@ function formatShortDate(value?: string | Date | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function obligationTone(status: string): SemanticTone {
@@ -102,26 +104,13 @@ function KpiTile({
   hint?: string;
   tone?: "default" | "critical" | "success";
 }) {
-  return (
-    <div
-      className={`rounded-lg border px-3 py-2.5 ${
-        tone === "critical"
-          ? "border-destructive/40 bg-destructive/5"
-          : tone === "success"
-            ? "border-emerald-500/30 bg-emerald-500/5"
-            : "border-border/80 bg-card"
-      }`}
-    >
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
-      <div
-        className={`mt-0.5 text-xl font-semibold tabular-nums ${
-          tone === "critical" && Number(value) > 0 ? "text-destructive" : "text-foreground"
-        }`}
-      >
-        {value}
-      </div>
-      {hint ? <div className="mt-0.5 text-[11px] text-muted-foreground">{hint}</div> : null}
-    </div>
+   return (
+    <MetricSummaryCard
+      label={label}
+      value={value}
+      subLabel={hint}
+      tone={tone === "critical" && Number(value) > 0 ? "critical" : tone === "success" ? "success" : "muted"}
+    />
   );
 }
 
@@ -375,6 +364,12 @@ export default function CompliancePage() {
   };
 
   const kpis = data?.kpis;
+  // The same figure as the Block Management page: block documents plus those of the properties inside.
+  const { data: portfolio } = useQuery<PortfolioSummary>({
+    queryKey: ["/api/block-management/portfolio-summary", "compliance", blockId],
+    queryFn: async () =>
+      (await apiRequest("GET", `/api/block-management/portfolio-summary${blockId ? `?blockId=${encodeURIComponent(blockId)}` : ""}`)).json(),
+  });
   const obligations = data?.obligations || [];
   const findings = data?.findings || [];
   const evidenceQueue = data?.evidenceQueue || [];
@@ -393,7 +388,7 @@ export default function CompliancePage() {
     <BmSection
       icon={ShieldCheck}
       title="Compliance & Safety"
-      description="Block obligation register projecting Compliance SoT — applicability, evidence review, remedial jobs, and safety pack export."
+      description="Certificates and checks for your blocks: what is needed, what has expired and what to do next."
       testId="page-bm-compliance"
       actions={
         <div className="flex flex-wrap gap-2">
@@ -428,29 +423,43 @@ export default function CompliancePage() {
               Open Compliance module
             </Button>
           </ContextualLink>
+          {!blockId && portfolio && portfolio.criticalComplianceActions > 0 ? (
+            <ContextualLink
+              href="/compliance?status=expired"
+              fromLabel="Compliance & Safety"
+              trail={[
+                { href: "/block-management", label: "Block Management" },
+                { href: "/block-management/compliance", label: "Compliance & Safety" },
+              ]}
+            >
+              <Button size="sm">View expired documents</Button>
+            </ContextualLink>
+          ) : null}
         </div>
       }
     >
-      <BmPanel title="Scope" description="Filter by block. KPIs follow provisional vs verified critical rules for expired evidence.">
+      <BmPanel title="Overview" description="Expired documents covers your blocks and the properties inside them. The other figures cover the documents each block itself must have.">
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
           <BmBlockSelect value={blockId} onValueChange={setBlockId} optional label="Block" />
         </div>
         {kpis ? (
           <div className="mt-4 grid gap-2 grid-cols-2 md:grid-cols-4 lg:grid-cols-6">
-            <KpiTile label="Applicable" value={kpis.applicable} />
-            <KpiTile label="Verified current" value={kpis.verifiedCurrent} tone="success" />
+            {portfolio ? (
+              <KpiTile
+                label="Expired documents"
+                value={portfolio.criticalComplianceActions}
+                hint="Blocks and their properties"
+                tone={portfolio.criticalComplianceActions > 0 ? "critical" : "default"}
+              />
+            ) : null}
+            <KpiTile label="Block documents needed" value={kpis.applicable} />
+            <KpiTile label="Checked and in date" value={kpis.verifiedCurrent} tone="success" />
             <KpiTile
-              label="Overdue"
+              label="Expired block documents"
               value={kpis.overdue}
               tone={kpis.overdue > 0 ? "critical" : "default"}
             />
-            <KpiTile label="Unverified" value={kpis.unverified} />
-            <KpiTile
-              label="Critical"
-              value={kpis.criticalComplianceActions}
-              hint={`Verified ${kpis.criticalVerified} · Provisional ${kpis.criticalProvisional}`}
-              tone={kpis.criticalComplianceActions > 0 ? "critical" : "default"}
-            />
+            <KpiTile label="Missing or not checked" value={kpis.unverified} />
           </div>
         ) : null}
       </BmPanel>
@@ -482,8 +491,8 @@ export default function CompliancePage() {
 
         <TabsContent value="obligations" className="space-y-4">
           <BmPanel
-            title="Add obligation evidence"
-            description="Creates a Compliance document against the selected block (SoT)."
+            title="Add a certificate"
+            description="Upload a certificate for the selected block. It also appears in Compliance."
           >
             <div className={`grid gap-3 items-end ${formGrid2}`}>
               <div className="space-y-2">
@@ -548,8 +557,8 @@ export default function CompliancePage() {
           </BmPanel>
 
           <BmPanel
-            title="Mark not applicable"
-            description="Requires a documented reason and scheduled recheck."
+            title="Mark as not needed"
+            description="Say why this block doesn’t need it and when to check again."
           >
             <div className={`grid gap-3 items-end ${formGrid2}`}>
               <div className="space-y-2">
@@ -600,11 +609,11 @@ export default function CompliancePage() {
           ) : obligations.length === 0 ? (
             <BmEmptyState
               icon={ShieldCheck}
-              title="No obligations in scope"
-              description="Select a managed block or add evidence to start the register."
+              title="Nothing to show yet"
+              description="Choose a block or add a certificate to start."
             />
           ) : (
-            <BmListSection title="Obligation register" count={obligations.length}>
+            <BmListSection title="Required documents" count={obligations.length}>
               {obligations.map((o) => (
                 <BmListCard
                   key={o.obligationId}
@@ -629,7 +638,7 @@ export default function CompliancePage() {
                       ) : null}
                       {o.criticalBand === "provisional" ? (
                         <BmMetaChip className="border-destructive/40 text-destructive">
-                          Provisional critical
+                          Expired, not checked
                         </BmMetaChip>
                       ) : null}
                       {o.criticalBand === "verified" ? (
@@ -655,7 +664,7 @@ export default function CompliancePage() {
             <BmEmptyState
               icon={FileWarning}
               title="No open findings"
-              description="Overdue, missing, or review-required obligations appear here for remedial action."
+              description="Documents that are expired, missing or waiting for review appear here."
             />
           ) : (
             <BmListSection title="Safety findings" count={findings.length}>
@@ -850,7 +859,7 @@ export default function CompliancePage() {
         <TabsContent value="safety" className="space-y-4">
           <BmPanel
             title="Safety pack"
-            description="Approved evidence index for the current scope. Export downloads a frozen JSON pack."
+            description="All approved documents for this selection. Export downloads them as a fixed record (JSON file)."
           >
             <div className="flex flex-wrap gap-2">
               <Button onClick={() => void exportPack()}>

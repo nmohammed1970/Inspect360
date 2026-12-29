@@ -28,7 +28,7 @@ export type IntakeAdvanceResult = {
 
 const SKIP_RE = /^(skip|no|none|n\/a|na|not now)$/i;
 const CONFIRM_RE = /^(confirm|yes|submit|ok|okay)$/i;
-const PRIORITIES = ["low", "medium", "high"];
+const PRIORITIES = ["low", "medium", "high", "urgent"];
 const OPTIONAL_SKIP = "If you don't want to add anything here, just skip it.";
 
 export function emptyIntakeDraft(): IntakeDraft {
@@ -182,7 +182,7 @@ function nextQuestion(draft: IntakeDraft, categories: string[]): { draft: Intake
   if (field === "priority") {
     return {
       draft: next,
-      reply: `What priority should this request have? Reply low, medium, or high. The default is medium. ${OPTIONAL_SKIP}`,
+      reply: `What priority should this request have? Reply low, medium, high, or urgent. The default is medium. ${OPTIONAL_SKIP}`,
     };
   }
   if (field === "description") {

@@ -75,18 +75,20 @@ interface Block {
 }
 
 export default function Blocks() {
+  const { blockManagementEnabled } = useCompanyModules();
+  return blockManagementEnabled ? <Redirect to="/block-management/overview" /> : <BlocksList />;
+}
+
+function BlocksList() {
   const [filterTags, setFilterTags] = useState<Tag[]>([]);
   const [searchQuery, setSearchQuery] = useState("");
   const [page, setPage] = useState(1);
   const [maintenanceBlockId, setMaintenanceBlockId] = useState<string | null>(null);
   const [blockToDelete, setBlockToDelete] = useState<Block | null>(null);
   const { toast } = useToast();
-  const { complianceEnabled, maintenanceEnabled, blockManagementEnabled } = useCompanyModules();
+  const { complianceEnabled, maintenanceEnabled } = useCompanyModules();
   const debouncedSearch = useDebouncedValue(searchQuery);
 
-  if (blockManagementEnabled) {
-    return <Redirect to="/block-management/overview" />;
-  }
   const tagIds = filterTags.map((tag) => tag.id).join(",");
 
   useEffect(() => {
@@ -328,6 +330,7 @@ export default function Blocks() {
                 fromLabel="Blocks"
                 imageUrl={block.imageUrl}
                 progressPercent={ringPct}
+                progressLabel={complianceEnabled ? "Compliance" : "Occupied"}
                 rating={occupancyLabel}
                 metrics={[
                   {
@@ -364,11 +367,13 @@ export default function Blocks() {
                         <Wrench className="h-4 w-4" />
                       </Button>
                     ) : null}
-                    <Link href={`/blocks/${block.id}/edit`} onClick={(e) => e.stopPropagation()}>
+                    <Link href={`/blocks/${block.id}/edit`} aria-label={`Edit ${block.name}`} onClick={(e) => e.stopPropagation()}>
                       <Button
                         variant="ghost"
                         size="icon"
                         className="h-8 w-8 bg-white/60 hover:bg-white"
+                        aria-label={`Edit ${block.name}`}
+                        title="Edit"
                         data-testid={`button-edit-block-${block.id}`}
                       >
                         <Pencil className="h-4 w-4" />
@@ -387,6 +392,8 @@ export default function Blocks() {
                                 if (!deleteDisabled) handleDelete(block);
                               }}
                               className="h-8 w-8 bg-white/60 hover:bg-white"
+                              aria-label={`Delete ${block.name}`}
+                              title={deleteDisabled ? undefined : "Delete"}
                               data-testid={`button-delete-block-${block.id}`}
                             >
                               <Trash2

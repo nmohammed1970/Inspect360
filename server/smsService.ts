@@ -204,15 +204,16 @@ async function smsCreditsFor(organizationId: string, e164: string, text: string)
 
 /**
  * The one path for customer SMS: claim (so a message is never sent twice), take credits, send, and
- * give the credits back if the provider refuses it. Never throws.
+ * give the credits back if the provider refuses it. Never throws. True when the provider took it.
  */
-async function deliverSms(input: SmsDelivery): Promise<void> {
+async function deliverSms(input: SmsDelivery): Promise<boolean> {
+  let accepted = false;
   try {
     if (!isSmsEnabled()) {
       console.log(
         `[SMS] Skipped (disabled/missing credentials) type=${input.eventType} org=${input.organizationId}`,
       );
-      return;
+      return false;
     }
 
     const e164 = normalizePhoneForSms(input.phone);
@@ -221,17 +222,18 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
       console.log(
         `[SMS] Duplicate skipped type=${input.eventType} key=${input.eventKey} org=${input.organizationId}`,
       );
-      return;
+      return false;
     }
-    if ("error" in claim) return;
+    if ("error" in claim) return false;
     const stop = async (status: string, lastError: string) => {
       await markSmsLog(claim.id, { status, lastError, recipientPhone: e164 });
       console.log(`[SMS] ${status} type=${input.eventType} org=${input.organizationId}`);
+      return false;
     };
 
-    if (!e164) return void (await stop("skipped_no_phone", "Missing or invalid phone number"));
+    if (!e164) return stop("skipped_no_phone", "Missing or invalid phone number");
     const text = input.text.trim();
-    if (!text) return void (await stop("failed", "Empty SMS body"));
+    if (!text) return stop("failed", "Empty SMS body");
 
     const { alertOwners } = await import("./billing/ownerAlerts");
     const credits = await smsCreditsFor(input.organizationId, e164, text);
@@ -242,7 +244,7 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
         title: "An SMS to a non-UK number was not sent",
         message: "Your SMS allowance covers UK numbers. Contact support to enable international messages.",
       });
-      return;
+      return false;
     }
 
     const { subscriptionService } = await import("./subscriptionService");
@@ -258,7 +260,7 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
       });
     } catch (error: any) {
       if (error?.code !== "INSUFFICIENT_CREDITS") {
-        return void (await stop("failed", error?.message || "Could not take SMS credits"));
+        return stop("failed", error?.message || "Could not take SMS credits");
       }
       await stop("skipped_no_credits", error.message);
       await alertOwners(input.organizationId, {
@@ -266,13 +268,13 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
         title: "SMS messages are not being sent",
         message: "You have run out of SMS credits. Buy more in Billing to resume text messages.",
       });
-      return;
+      return false;
     }
 
     const result = await sendTextMagicSms({ to: e164, text });
     if (!result.ok) {
       await subscriptionService.returnConsumedCredits("sms_delivery", claim.id, "SMS was not sent");
-      return void (await stop("failed", result.error));
+      return stop("failed", result.error);
     }
 
     await markSmsLog(claim.id, {
@@ -281,6 +283,7 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
       recipientPhone: e164,
       sentAt: new Date(),
     });
+    accepted = true;
     const { recordCostEvent } = await import("./billing/costEvents");
     await recordCostEvent({
       organizationId: input.organizationId,
@@ -293,6 +296,7 @@ async function deliverSms(input: SmsDelivery): Promise<void> {
   } catch (e: any) {
     console.error("[SMS] Unexpected error (non-fatal):", e?.message || e);
   }
+  return accepted;
 }
 
 export type SendTenantSmsInput = Omit<SmsDelivery, "text"> & {
@@ -305,20 +309,21 @@ export async function sendTenantSms(input: SendTenantSmsInput): Promise<void> {
   await deliverSms({ ...input, text: substituteSmsVars(input.templateBody, input.vars) });
 }
 
-/** Work-order accept offers to staff and contractors. */
+/** Work-order accept offers to staff and contractors. True when the message was sent. */
 export async function sendWorkOrderAcceptOfferSms(input: {
   organizationId: string;
   workOrderId: string;
   teamMemberId: string;
   phone: string;
   text: string;
-  attemptId?: string;
-}): Promise<void> {
-  await deliverSms({
+  attemptId: string;
+}): Promise<boolean> {
+  return deliverSms({
     organizationId: input.organizationId,
     phone: input.phone,
     eventType: "wo_accept_offer",
-    eventKey: `wo_accept:${input.workOrderId}:${input.teamMemberId}`,
+    // Per offer, so the same person can be asked again later.
+    eventKey: `wo_accept:${input.workOrderId}:${input.teamMemberId}:${input.attemptId}`,
     text: input.text || "",
   });
 }

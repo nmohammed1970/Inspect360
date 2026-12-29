@@ -13,6 +13,7 @@ import * as catalog from "./catalogService";
 import * as subscriptionLifecycle from "./subscriptionLifecycle";
 import * as creditRules from "./creditRules";
 import * as planLimits from "./planLimits";
+import { cancelScheduledPlanChange, changePlan, syncPlanSubscription } from "./planSubscription";
 import type { CompanyModuleAccess, CompanyModuleKey } from "@shared/companyModules";
 import { applyPaymentFailureReadOnly } from "./stripeWebhookService";
 import { blockIfBillingReadOnly } from "./readOnlyGuard";
@@ -111,11 +112,10 @@ export function registerBillingCatalogRoutes(app: Express) {
         .where(eq(billingSubscriptions.organizationId, orgId))
         .limit(1);
 
-      // Self-heal stuck pending upgrades (e.g. £0 invoice / missed webhook).
-      if (sub?.pendingPlanCode) {
+      // An upgrade an earlier release left waiting: Stripe knows whether it was paid.
+      if (sub?.pendingPlanCode && sub.pricingModel !== "managed_unit") {
         try {
-          const healed = await planLimits.reconcilePendingUpgrade(orgId);
-          if (healed) {
+          if (await syncPlanSubscription(orgId)) {
             const [refreshed] = await db
               .select()
               .from(billingSubscriptions)
@@ -124,7 +124,7 @@ export function registerBillingCatalogRoutes(app: Express) {
             sub = refreshed;
           }
         } catch (e) {
-          console.warn("[billing] pending upgrade reconcile skipped:", e);
+          console.warn("[billing] pending upgrade sync skipped:", e);
         }
       }
 
@@ -242,13 +242,12 @@ export function registerBillingCatalogRoutes(app: Express) {
       });
       res.json(result);
     } catch (error: any) {
-      console.error("[billing] checkout failed:", error);
-      res.status(error.status || 500).json({ message: error.message || "Checkout failed" });
+      sendBillingError(res, error, "Checkout failed");
     }
   });
 
   /** Finalize checkout after Stripe redirect (does not rely on webhooks). */
-  app.post("/api/billing/v2/checkout/confirm", isAuthenticated, async (req: any, res) => {
+  app.post("/api/billing/v2/checkout/confirm", isAuthenticated, ownerOnly, async (req: any, res) => {
     try {
       const sessionId = String(req.body?.sessionId || "").trim();
       if (!sessionId) return res.status(400).json({ message: "sessionId required" });
@@ -264,8 +263,7 @@ export function registerBillingCatalogRoutes(app: Express) {
         .limit(1);
       res.json({ ...result, subscription: sub ?? null, balances });
     } catch (error: any) {
-      console.error("[billing] checkout confirm failed:", error);
-      res.status(error.status || 500).json({ message: error.message || "Confirm failed" });
+      sendBillingError(res, error, "Could not confirm this payment. Try again in a minute.");
     }
   });
 
@@ -536,7 +534,7 @@ export function registerBillingCatalogRoutes(app: Express) {
   // -------- Plan changes / add-ons / cancel --------
   app.post("/api/billing/v2/change-plan", isAuthenticated, ownerOnly, blockIfBillingReadOnly, async (req: any, res) => {
     try {
-      const result = await planLimits.changePlan({
+      const result = await changePlan({
         organizationId: req.user.organizationId,
         userId: req.user.id,
         planCode: String(req.body?.planCode || ""),
@@ -544,7 +542,15 @@ export function registerBillingCatalogRoutes(app: Express) {
       });
       res.json(result);
     } catch (error: any) {
-      res.status(error.status || 500).json({ message: error.message || "Change plan failed" });
+      sendBillingError(res, error, "Plan change failed. Nothing was charged.");
+    }
+  });
+
+  app.post("/api/billing/v2/change-plan/cancel-scheduled", isAuthenticated, ownerOnly, async (req: any, res) => {
+    try {
+      res.json(await cancelScheduledPlanChange(req.user.organizationId, req.user.id));
+    } catch (error: any) {
+      sendBillingError(res, error, "Could not cancel the plan change");
     }
   });
 

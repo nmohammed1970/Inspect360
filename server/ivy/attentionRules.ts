@@ -77,11 +77,26 @@ const HIGH_SEVERITIES = new Set(["safety", "urgent", "high"]);
 
 const SEVERITY_RANK: Record<string, number> = {
   safety: 0,
-  urgent: 0,
-  high: 1,
-  medium: 2,
-  low: 3,
-  info: 4,
+  urgent: 1,
+  high: 2,
+  medium: 3,
+  low: 4,
+  info: 5,
+};
+
+/** Between equally severe items: people and buildings first, then money, then records. */
+const MODULE_RANK: Record<string, number> = {
+  maintenance: 0,
+  compliance: 1,
+  hmo: 1,
+  inspections: 2,
+  work_orders: 2,
+  block_management: 3,
+  communications: 3,
+  rent: 4,
+  finance: 4,
+  tenancies: 5,
+  assets: 6,
 };
 
 /** Map a destination href to a coarse page scope for per-page relevance. */
@@ -108,7 +123,18 @@ export function priorityForSeverity(severity: string | null | undefined): Attent
 
 function severityRank(severity: string | null | undefined): number {
   const r = SEVERITY_RANK[String(severity || "").toLowerCase()];
-  return r == null ? 5 : r;
+  return r == null ? 6 : r;
+}
+
+function compareAttention(a: AttentionItem, b: AttentionItem): number {
+  const moduleRank = (item: AttentionItem) => MODULE_RANK[String(item.module || "")] ?? 5;
+  const due = (item: AttentionItem) => (item.dueAt ? Date.parse(item.dueAt) || Infinity : Infinity);
+  return (
+    severityRank(a.severity) - severityRank(b.severity) ||
+    moduleRank(a) - moduleRank(b) ||
+    // Longest overdue first; undated last.
+    (due(a) === due(b) ? 0 : due(a) - due(b))
+  );
 }
 
 function asIso(value: Date | string | null | undefined): string | null {
@@ -211,18 +237,48 @@ export function buildIvyAttention(input: {
     return true;
   });
 
+  // A briefing card is redundant once any live alert covers the same record.
+  const alertRecords = new Set(
+    fromAlerts.filter((a) => a.recordType && a.recordId).map((a) => `${a.recordType}:${a.recordId}`),
+  );
+
   const seen = new Set<string>();
   const deduped: AttentionItem[] = [];
   for (const item of merged) {
     if (seen.has(item.entityKey) || seen.has(item.id)) continue;
+    if (item.source === "briefing" && alertRecords.has(item.entityKey)) continue;
     seen.add(item.entityKey);
     seen.add(item.id);
     deduped.push(item);
   }
 
-  deduped.sort((a, b) => severityRank(a.severity) - severityRank(b.severity));
+  deduped.sort(compareAttention);
 
   const highCount = deduped.filter((i) => isHighSeverity(i.severity)).length;
 
   return { highCount, items: deduped.slice(0, limit) };
+}
+
+/**
+ * The first `limit` items, without letting one kind of problem (say, 200 expired
+ * certificates) push everything else off the list. Order stays the same.
+ */
+export function mostPressing(items: AttentionItem[], limit: number): AttentionItem[] {
+  if (items.length <= limit) return items;
+  const share = Math.ceil(limit / 4);
+  const taken = new Map<string, number>();
+  const chosen = new Set<AttentionItem>();
+  for (const item of items) {
+    if (chosen.size >= limit) break;
+    const kind = String(item.module || "");
+    const count = taken.get(kind) || 0;
+    if (item.severity !== "safety" && count >= share) continue;
+    taken.set(kind, count + 1);
+    chosen.add(item);
+  }
+  for (const item of items) {
+    if (chosen.size >= limit) break;
+    chosen.add(item);
+  }
+  return items.filter((item) => chosen.has(item));
 }

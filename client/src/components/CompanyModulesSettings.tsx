@@ -29,12 +29,14 @@ function BmSubFlagsPanel({ organization }: { organization: Organization }) {
     organization.bmFinanceImportEnabled === true,
   );
   const [bmPortalsEnabled, setBmPortalsEnabled] = useState(organization.bmPortalsEnabled === true);
+  const [bmInventoryEnabled, setBmInventoryEnabled] = useState(organization.bmInventoryEnabled === true);
 
   useEffect(() => {
     setBmPpmEnabled(organization.bmPpmEnabled === true);
     setBmS20Enabled(organization.bmS20Enabled === true);
     setBmFinanceImportEnabled(organization.bmFinanceImportEnabled === true);
     setBmPortalsEnabled(organization.bmPortalsEnabled === true);
+    setBmInventoryEnabled(organization.bmInventoryEnabled === true);
   }, [organization]);
 
   const save = useMutation({
@@ -44,6 +46,7 @@ function BmSubFlagsPanel({ organization }: { organization: Organization }) {
         bmS20Enabled,
         bmFinanceImportEnabled,
         bmPortalsEnabled,
+        bmInventoryEnabled,
       }),
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/organizations"] });
@@ -71,6 +74,10 @@ function BmSubFlagsPanel({ organization }: { organization: Organization }) {
       <div className="flex items-center justify-between gap-3">
         <Label>Client pack portals</Label>
         <Switch checked={bmPortalsEnabled} onCheckedChange={setBmPortalsEnabled} />
+      </div>
+      <div className="flex items-center justify-between gap-3">
+        <Label htmlFor="bm-inventory">External Inventory (stores, spares and tools)</Label>
+        <Switch id="bm-inventory" checked={bmInventoryEnabled} onCheckedChange={setBmInventoryEnabled} data-testid="switch-bm-inventory" />
       </div>
       <Button size="sm" variant="outline" onClick={() => save.mutate()} disabled={save.isPending}>
         Save sub-features

@@ -140,7 +140,7 @@ export default function TenantComparisonReports() {
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <PoundSterling className="h-3.5 w-3.5" />
-                          Total liability <b style={{ color: "#013765" }}>{locale.formatCurrency(totalCost, false)}</b>
+                          You pay <b style={{ color: "#013765" }}>{locale.formatCurrency(totalCost, false)}</b>
                         </span>
                         <span className="inline-flex items-center gap-1">
                           <ListChecks className="h-3.5 w-3.5" />

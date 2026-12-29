@@ -181,13 +181,9 @@ export default function CreateMaintenanceScreen() {
     setPropertyId(existingRequest.propertyId || '');
     setBlockId(existingRequest.blockId || '');
 
-    // Handle priority - convert 'urgent' to 'high' for UI
-    const priorityValue = existingRequest.priority === 'urgent'
-      ? 'high'
-      : (existingRequest.priority === 'low' || existingRequest.priority === 'medium' || existingRequest.priority === 'high'
-        ? existingRequest.priority
-        : 'medium');
-    setPriority(priorityValue as 'low' | 'medium' | 'high');
+    setPriority(
+      (['low', 'medium', 'high', 'urgent'] as const).find((p) => p === existingRequest.priority) ?? 'medium',
+    );
 
     // Handle due date - support both string and Date formats
     if (existingRequest.dueDate) {
@@ -222,7 +218,7 @@ export default function CreateMaintenanceScreen() {
       description: existingRequest.description ? `${existingRequest.description.substring(0, 30)}...` : '(empty)',
       propertyId: existingRequest.propertyId || '(none)',
       blockId: existingRequest.blockId || '(none)',
-      priority: priorityValue,
+      priority: existingRequest.priority,
       dueDate: existingRequest.dueDate || '(none)',
       photoCount: existingRequest.photoUrls?.length || 0,
       hasAiSuggestions: !!existingRequest.aiSuggestedFixes,
@@ -808,7 +804,7 @@ export default function CreateMaintenanceScreen() {
             <View style={styles.selectContainer}>
               <Text style={[styles.label, { color: themeColors.text.primary }]}>Priority</Text>
               <View style={[styles.priorityContainer, { gap: moderateScale(8, 0.3) }]}>
-                {(['low', 'medium', 'high'] as const).map((p) => (
+                {(['low', 'medium', 'high', 'urgent'] as const).map((p) => (
                   <Button
                     key={p}
                     title={p.charAt(0).toUpperCase() + p.slice(1)}

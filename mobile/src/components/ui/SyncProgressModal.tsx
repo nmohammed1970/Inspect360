@@ -13,9 +13,12 @@ interface SyncProgressModalProps {
   visible: boolean;
   progress: SyncProgress | null;
   onClose: () => void;
+  busy: boolean;
+  onRetry: () => void;
+  onSendWithoutMissing: () => void;
 }
 
-export default function SyncProgressModal({ visible, progress, onClose }: SyncProgressModalProps) {
+export default function SyncProgressModal({ visible, progress, onClose, busy, onRetry, onSendWithoutMissing }: SyncProgressModalProps) {
   const theme = useTheme();
   const themeColors = (theme && theme.colors) ? theme.colors : colors;
   const { formMaxWidth, modalMaxHeight } = useResponsive();
@@ -27,8 +30,9 @@ export default function SyncProgressModal({ visible, progress, onClose }: SyncPr
   const progressPercent = progress.total > 0 
     ? (progress.completed / progress.total) * 100 
     : 0;
-  const isComplete = progress.completed + progress.failed >= progress.total;
+  const isComplete = !busy && progress.completed + progress.failed >= progress.total;
   const hasErrors = progress.failed > 0;
+  const missing = progress.missingPhotos || 0;
 
   return (
     <Modal
@@ -61,7 +65,7 @@ export default function SyncProgressModal({ visible, progress, onClose }: SyncPr
             <Text style={[styles.title, { color: themeColors.text.primary }]}>
               {isComplete 
                 ? hasErrors 
-                  ? 'Sync Completed with Errors' 
+                  ? `${progress.failed} item${progress.failed === 1 ? '' : 's'} not sent` 
                   : 'Sync Completed'
                 : 'Please wait while local data is syncing to server'}
             </Text>
@@ -70,6 +74,12 @@ export default function SyncProgressModal({ visible, progress, onClose }: SyncPr
           {progress.currentOperation && (
             <Text style={[styles.operation, { color: themeColors.text.secondary }]}>
               {progress.currentOperation}
+            </Text>
+          )}
+
+          {isComplete && missing > 0 && (
+            <Text style={[styles.operation, { color: themeColors.destructive.DEFAULT }]}>
+              {missing === 1 ? 'A photo is' : `${missing} photos are`} no longer on this device.
             </Text>
           )}
 
@@ -90,11 +100,22 @@ export default function SyncProgressModal({ visible, progress, onClose }: SyncPr
             </View>
           </View>
 
+          {isComplete && hasErrors && (
+            <Button title="Try again" onPress={onRetry} variant="default" style={styles.closeButton} />
+          )}
+          {isComplete && missing > 0 && (
+            <Button
+              title={missing === 1 ? 'Send without this photo' : 'Send without these photos'}
+              onPress={onSendWithoutMissing}
+              variant="outline"
+              style={styles.closeButton}
+            />
+          )}
           {isComplete && (
             <Button
               title="Close"
               onPress={onClose}
-              variant="default"
+              variant={hasErrors ? 'outline' : 'default'}
               style={styles.closeButton}
             />
           )}

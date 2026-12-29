@@ -1,8 +1,7 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../db";
 import {
   billingAddons,
-  billingPlanPrices,
   billingPlans,
   billingSubscriptions,
 } from "@shared/billingCatalogSchema";
@@ -15,7 +14,7 @@ export type LimitCheckResult =
   | { ok: true }
   | {
       ok: false;
-      code: "property_limit" | "user_limit" | "read_only" | "no_plan" | "capacity_exceeded";
+      code: "property_limit" | "user_limit" | "read_only" | "no_plan" | "capacity_exceeded" | "building_archived";
       message: string;
       max?: number;
       current?: number;
@@ -81,8 +80,11 @@ export async function effectiveUserLimit(organizationId: string): Promise<number
   return plan.maxUsers + (sub?.extraUsers || 0);
 }
 
-export async function assertCanAddProperty(organizationId: string): Promise<LimitCheckResult> {
-  const { ensureOperatorOnManagedUnit } = await import("./managedUnitService");
+export async function assertCanAddProperty(organizationId: string, blockId?: string | null): Promise<LimitCheckResult> {
+  const { ensureOperatorOnManagedUnit, isBlockArchived } = await import("./managedUnitService");
+  if (await isBlockArchived(blockId)) {
+    return { ok: false, code: "building_archived", message: "This building is archived. Restore it before adding homes." };
+  }
   await ensureOperatorOnManagedUnit(organizationId);
   const sub = await getOrgBillingSubscription(organizationId);
   if (sub?.status === "read_only" || sub?.status === "canceled" || sub?.status === "grace_expired") {
@@ -176,406 +178,6 @@ export async function isModuleAvailableOnPlan(
     return { available: false, viaAddon: true, planName: plan.name };
   }
   return { available: false, planName: plan.name };
-}
-
-async function resolveStripePriceId(input: {
-  lookupKey: string;
-  planName: string;
-  planCode: string;
-  cycle: "monthly" | "yearly";
-  amountMinor: number;
-}): Promise<string> {
-  const stripe = await getUncachableStripeClient();
-  const lookup = await stripe.prices.list({ lookup_keys: [input.lookupKey], limit: 1 });
-  if (lookup.data[0]?.id) return lookup.data[0].id;
-  const product = await stripe.products.create({
-    name: `${input.planName} (${input.cycle})`,
-    metadata: { planCode: input.planCode },
-  });
-  const created = await stripe.prices.create({
-    product: product.id,
-    currency: "gbp",
-    unit_amount: input.amountMinor,
-    recurring: { interval: input.cycle === "yearly" ? "year" : "month" },
-    lookup_key: input.lookupKey,
-    tax_behavior: "exclusive",
-  });
-  return created.id;
-}
-
-/** Apply a paid upgrade that was held in pending_* until the proration invoice succeeded. */
-export async function finalizePendingUpgrade(organizationId: string): Promise<boolean> {
-  const [sub] = await db
-    .select()
-    .from(billingSubscriptions)
-    .where(eq(billingSubscriptions.organizationId, organizationId))
-    .limit(1);
-  if (!sub?.pendingPlanCode) return false;
-
-  const [updated] = await db
-    .update(billingSubscriptions)
-    .set({
-      planCode: sub.pendingPlanCode,
-      cycle: (sub.pendingCycle as "monthly" | "yearly") || sub.cycle,
-      amountMinorFrozen: sub.pendingAmountMinor ?? sub.amountMinorFrozen,
-      priceVersionId: sub.pendingPriceVersionId || sub.priceVersionId,
-      pendingPlanCode: null,
-      pendingCycle: null,
-      pendingAmountMinor: null,
-      pendingPriceVersionId: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, organizationId))
-    .returning();
-
-  await catalog.writeBillingAudit({
-    actorType: "system",
-    organizationId,
-    action: "plan.upgrade_confirmed",
-    before: { planCode: sub.planCode, cycle: sub.cycle },
-    after: {
-      planCode: updated?.planCode,
-      cycle: updated?.cycle,
-      amountMinorFrozen: updated?.amountMinorFrozen,
-    },
-  });
-
-  try {
-    await applyPlanModulesToOrg(organizationId);
-  } catch (e) {
-    console.warn("[billing] applyPlanModules after upgrade confirm failed:", e);
-  }
-  return true;
-}
-
-/**
- * Proration invoice failed — keep local old plan and roll Stripe subscription
- * back to the previous price so the customer is not left on the higher tier unpaid.
- */
-export async function revertPendingUpgrade(organizationId: string): Promise<boolean> {
-  const [sub] = await db
-    .select()
-    .from(billingSubscriptions)
-    .where(eq(billingSubscriptions.organizationId, organizationId))
-    .limit(1);
-  if (!sub?.pendingPlanCode || !sub.stripeSubscriptionId) return false;
-
-  const previousCycle = (sub.cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly";
-  const [previousPlan] = await db
-    .select()
-    .from(billingPlans)
-    .where(eq(billingPlans.code, sub.planCode))
-    .limit(1);
-
-  try {
-    const { stripeLookupForPlan } = await import("./catalogSeed");
-    const lookupKey = stripeLookupForPlan(sub.planCode, previousCycle);
-    const stripePriceId = await resolveStripePriceId({
-      lookupKey,
-      planName: previousPlan?.name || sub.planCode,
-      planCode: sub.planCode,
-      cycle: previousCycle,
-      amountMinor: sub.amountMinorFrozen || 0,
-    });
-    const stripe = await getUncachableStripeClient();
-    const stripeSub = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId);
-    const itemId = stripeSub.items.data[0]?.id;
-    if (itemId) {
-      await stripe.subscriptions.update(sub.stripeSubscriptionId, {
-        items: [{ id: itemId, price: stripePriceId }],
-        proration_behavior: "none",
-        metadata: {
-          organizationId,
-          planCode: sub.planCode,
-          cycle: previousCycle,
-          billingV2: "true",
-          upgradePending: "false",
-        },
-      });
-    }
-  } catch (err) {
-    console.error("[billing] Failed to revert Stripe price after upgrade payment failure:", err);
-  }
-
-  await db
-    .update(billingSubscriptions)
-    .set({
-      pendingPlanCode: null,
-      pendingCycle: null,
-      pendingAmountMinor: null,
-      pendingPriceVersionId: null,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, organizationId));
-
-  await catalog.writeBillingAudit({
-    actorType: "system",
-    organizationId,
-    action: "plan.upgrade_reverted",
-    before: {
-      pendingPlanCode: sub.pendingPlanCode,
-      pendingCycle: sub.pendingCycle,
-    },
-    after: { planCode: sub.planCode, cycle: sub.cycle },
-  });
-  return true;
-}
-
-/**
- * If local pending_* is set but Stripe already accepted the new price
- * (common during trial when the proration invoice is £0), confirm the upgrade.
- * Safe to call on every subscription read — no-op when nothing is pending.
- */
-export async function reconcilePendingUpgrade(organizationId: string): Promise<boolean> {
-  const [sub] = await db
-    .select()
-    .from(billingSubscriptions)
-    .where(eq(billingSubscriptions.organizationId, organizationId))
-    .limit(1);
-  if (!sub?.pendingPlanCode || !sub.stripeSubscriptionId) return false;
-
-  try {
-    const stripe = await getUncachableStripeClient();
-    const stripeSub = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId, {
-      expand: ["latest_invoice"],
-    });
-    const statusOk = stripeSub.status === "active" || stripeSub.status === "trialing";
-    if (!statusOk) return false;
-
-    const metaPlan = String(stripeSub.metadata?.planCode || "");
-    const metaMatches =
-      metaPlan === sub.pendingPlanCode &&
-      (!sub.pendingCycle || String(stripeSub.metadata?.cycle || "") === sub.pendingCycle);
-
-    const latest = stripeSub.latest_invoice;
-    const invoiceObj =
-      latest && typeof latest === "object" ? (latest as { status?: string; billing_reason?: string }) : null;
-    const invoiceSettled =
-      invoiceObj?.status === "paid" ||
-      invoiceObj?.status === "void" ||
-      // No open amount due — Stripe accepted the change without a further charge.
-      (invoiceObj?.status === "open" && Number((invoiceObj as any).amount_remaining || 0) === 0);
-
-    // Confirm when Stripe metadata already points at the pending plan, or the
-    // latest invoice after the update is settled (incl. £0 trial prorations).
-    if (!metaMatches && !invoiceSettled) return false;
-
-    // Prefer metadata match; if only invoice settled, still require upgradePending flag
-    // or matching plan metadata so we don't confirm on an unrelated old invoice.
-    if (!metaMatches && stripeSub.metadata?.upgradePending !== "true") return false;
-
-    return await finalizePendingUpgrade(organizationId);
-  } catch (err) {
-    console.warn("[billing] reconcilePendingUpgrade failed:", err);
-    return false;
-  }
-}
-
-export async function changePlan(input: {
-  organizationId: string;
-  userId: string;
-  planCode: string;
-  cycle: "monthly" | "yearly";
-}): Promise<{
-  mode: "upgrade_pending_payment" | "upgrade_confirmed" | "downgrade_scheduled";
-  subscription: any;
-}> {
-  if (input.planCode.startsWith("pm_")) {
-    const err: any = new Error("Operator billing uses managed units. Change capacity instead of a plan.");
-    err.status = 400;
-    throw err;
-  }
-  const { sub, plan: currentPlan } = await getPlanForOrg(input.organizationId);
-  if (sub?.pricingModel === "managed_unit") {
-    const err: any = new Error("Operator billing uses managed units. Change capacity instead of a plan.");
-    err.status = 400;
-    throw err;
-  }
-  if (!sub?.stripeSubscriptionId) {
-    const err: any = new Error("No active Stripe subscription");
-    err.status = 400;
-    throw err;
-  }
-  if (sub.pendingPlanCode) {
-    const err: any = new Error(
-      "An upgrade payment is already pending. Wait for it to complete or fail before changing plan again.",
-    );
-    err.status = 409;
-    throw err;
-  }
-  if (sub.planCode === input.planCode && sub.cycle === input.cycle) {
-    const err: any = new Error("You are already on this plan");
-    err.status = 400;
-    throw err;
-  }
-  const [nextPlan] = await db
-    .select()
-    .from(billingPlans)
-    .where(eq(billingPlans.code, input.planCode))
-    .limit(1);
-  if (!nextPlan || nextPlan.enquireOnly) {
-    const err: any = new Error("Invalid plan");
-    err.status = 400;
-    throw err;
-  }
-
-  const published = await catalog.getPublishedVersion();
-  if (!published) {
-    const err: any = new Error("No published catalog");
-    err.status = 400;
-    throw err;
-  }
-
-  const [price] = await db
-    .select()
-    .from(billingPlanPrices)
-    .where(
-      and(
-        eq(billingPlanPrices.versionId, published.id),
-        eq(billingPlanPrices.planCode, input.planCode),
-        eq(billingPlanPrices.cycle, input.cycle),
-      ),
-    )
-    .limit(1);
-  if (!price?.stripeLookupKey) {
-    const err: any = new Error("Price missing");
-    err.status = 400;
-    throw err;
-  }
-
-  const currentAmount = sub.amountMinorFrozen || 0;
-  // Moving from AI Inspections → Property Management always counts as an upgrade
-  // (unlocks PM modules immediately), even if the sticker price is lower.
-  const isAiToPropertyManagement =
-    currentPlan?.tab === "ai_inspections" && nextPlan.tab === "property_management";
-  const isUpgrade =
-    isAiToPropertyManagement ||
-    price.amountMinor > currentAmount ||
-    (input.cycle === "yearly" && sub.cycle === "monthly");
-
-  if (!isUpgrade) {
-    // Downgrade / yearly→monthly: schedule at period end
-    const [updated] = await db
-      .update(billingSubscriptions)
-      .set({
-        scheduledPlanCode: input.planCode,
-        scheduledCycle: input.cycle,
-        updatedAt: new Date(),
-      })
-      .where(eq(billingSubscriptions.organizationId, input.organizationId))
-      .returning();
-    await catalog.writeBillingAudit({
-      actorType: "user",
-      actorId: input.userId,
-      organizationId: input.organizationId,
-      action: "plan.downgrade_scheduled",
-      after: { planCode: input.planCode, cycle: input.cycle },
-    });
-    return { mode: "downgrade_scheduled", subscription: updated };
-  }
-
-  // Mark pending upgrade locally BEFORE Stripe change; planCode stays on the old plan
-  // until the proration invoice is paid (or we revert on failure).
-  const [pendingRow] = await db
-    .update(billingSubscriptions)
-    .set({
-      pendingPlanCode: input.planCode,
-      pendingCycle: input.cycle,
-      pendingAmountMinor: price.amountMinor,
-      pendingPriceVersionId: published.id,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, input.organizationId))
-    .returning();
-
-  try {
-    const stripePriceId = await resolveStripePriceId({
-      lookupKey: price.stripeLookupKey,
-      planName: nextPlan.name,
-      planCode: nextPlan.code,
-      cycle: input.cycle,
-      amountMinor: price.amountMinor,
-    });
-    const stripe = await getUncachableStripeClient();
-    const stripeSub = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId);
-    const itemId = stripeSub.items.data[0]?.id;
-    if (!itemId) {
-      const err: any = new Error("Stripe subscription has no items");
-      err.status = 500;
-      throw err;
-    }
-    // Partner own-licence 20% discount on change-plan (private coupon; no public promo).
-    let partnerDiscounts: { coupon: string }[] | undefined;
-    try {
-      const { partnerOwnDiscountForOrg } = await import("../partnerProgramme/discountService");
-      const discount = await partnerOwnDiscountForOrg(input.organizationId);
-      if (discount?.coupon) partnerDiscounts = [{ coupon: discount.coupon }];
-    } catch (e) {
-      console.warn("[billing] partner discount on change-plan skipped:", e);
-    }
-
-    // error_if_incomplete: success means payment completed or none was required
-    // (typical during trial — Stripe accepts the price change with a £0 invoice).
-    await stripe.subscriptions.update(sub.stripeSubscriptionId, {
-      items: [{ id: itemId, price: stripePriceId }],
-      proration_behavior: "always_invoice",
-      payment_behavior: "error_if_incomplete",
-      ...(partnerDiscounts ? { discounts: partnerDiscounts } : {}),
-      metadata: {
-        organizationId: input.organizationId,
-        planCode: input.planCode,
-        cycle: input.cycle,
-        billingV2: "true",
-        upgradePending: "true",
-        previousPlanCode: sub.planCode,
-        previousCycle: sub.cycle,
-      },
-    });
-  } catch (err) {
-    // Clear pending and roll Stripe back to the previous price if the update stuck.
-    try {
-      await revertPendingUpgrade(input.organizationId);
-    } catch (revertErr) {
-      console.error("[billing] revert after failed upgrade threw:", revertErr);
-      await db
-        .update(billingSubscriptions)
-        .set({
-          pendingPlanCode: null,
-          pendingCycle: null,
-          pendingAmountMinor: null,
-          pendingPriceVersionId: null,
-          updatedAt: new Date(),
-        })
-        .where(eq(billingSubscriptions.organizationId, input.organizationId));
-    }
-    throw err;
-  }
-
-  // Confirm immediately when Stripe accepted the update. Webhook finalize stays as backup.
-  const confirmed = await finalizePendingUpgrade(input.organizationId);
-  if (confirmed) {
-    await catalog.writeBillingAudit({
-      actorType: "user",
-      actorId: input.userId,
-      organizationId: input.organizationId,
-      action: "plan.upgrade_confirmed",
-      before: { planCode: currentPlan?.code, cycle: sub.cycle },
-      after: { planCode: input.planCode, cycle: input.cycle, pending: false },
-    });
-    const fresh = await getOrgBillingSubscription(input.organizationId);
-    return { mode: "upgrade_confirmed", subscription: fresh };
-  }
-
-  await catalog.writeBillingAudit({
-    actorType: "user",
-    actorId: input.userId,
-    organizationId: input.organizationId,
-    action: "plan.upgrade_pending_payment",
-    before: { planCode: currentPlan?.code, cycle: sub.cycle },
-    after: { planCode: input.planCode, cycle: input.cycle, pending: true },
-  });
-
-  return { mode: "upgrade_pending_payment", subscription: pendingRow };
 }
 
 export async function addPropertyPacks(input: {
@@ -901,6 +503,10 @@ export async function cancelAtPeriodEnd(organizationId: string, userId: string) 
     throw err;
   }
   const stripe = await getUncachableStripeClient();
+  if (sub.pricingModel !== "managed_unit" && sub.scheduledPlanCode) {
+    const { cancelScheduledPlanChange } = await import("./planSubscription");
+    await cancelScheduledPlanChange(organizationId, userId);
+  }
   if (sub.pricingModel === "managed_unit" && (sub.scheduledCycle || sub.pendingCapacity)) {
     // Stripe will not cancel a subscription that still has a change booked for renewal.
     const { cancelScheduledChange } = await import("./managedUnitSubscription");

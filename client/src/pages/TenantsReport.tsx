@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Input } from "@/components/ui/input";
@@ -38,7 +39,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Link } from "wouter";
 import { format, differenceInDays } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, tooManyRequests } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
 import { cn, sortByName } from "@/lib/utils";
@@ -168,7 +169,7 @@ export default function TenantsReport() {
       console.error("Export error:", error);
       toast({
         title: "Export failed",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -179,36 +180,33 @@ export default function TenantsReport() {
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 sm:gap-4">
+      <PageHeader
+        icon={Users}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-              <Users className="h-6 w-6 sm:h-8 sm:w-8 text-primary flex-shrink-0" />
-              <span>Tenants Report</span>
-            </h1>
-            <p className="text-xs sm:text-sm md:text-base text-muted-foreground mt-1">
-              Tenant occupancy, lease tracking, and rental income analysis
-            </p>
-          </div>
-        </div>
-        <PdfActionButton
-          onClick={handleExportPDF}
-          pending={isExporting}
-          disabled={isExporting || filteredTenants.length === 0}
-          className="self-start sm:self-auto"
-          variant="brand"
-          data-testid="button-export-pdf"
-        >
-          <FileDown className="mr-2 h-4 w-4" />
-          <span className="hidden sm:inline">Export PDF</span>
-          <span className="sm:hidden">Export</span>
-        </PdfActionButton>
-      </div>
+        }
+        title="Tenants Report"
+        description="Tenant occupancy, lease tracking, and rental income analysis"
+        actions={
+          <PdfActionButton
+            onClick={handleExportPDF}
+            pending={isExporting}
+            disabled={isExporting || filteredTenants.length === 0}
+            className="self-start sm:self-auto"
+            variant="brand"
+            data-testid="button-export-pdf"
+          >
+            <FileDown className="mr-2 h-4 w-4" />
+            <span className="hidden sm:inline">Export PDF</span>
+            <span className="sm:hidden">Export</span>
+          </PdfActionButton>
+        }
+      />
 
       {/* Summary Statistics */}
       <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-4">
@@ -470,7 +468,7 @@ export default function TenantsReport() {
                         </TableCell>
                         <TableCell className="hidden xl:table-cell">
                           {tenant.leaseStartDate ? (
-                            <span className="text-sm">{format(new Date(tenant.leaseStartDate), 'MMM d, yyyy')}</span>
+                            <span className="text-sm">{format(new Date(tenant.leaseStartDate), 'd MMM yyyy')}</span>
                           ) : (
                             <span className="text-muted-foreground text-sm">-</span>
                           )}
@@ -478,7 +476,7 @@ export default function TenantsReport() {
                         <TableCell className="hidden sm:table-cell">
                           {tenant.leaseEndDate ? (
                             <div className="space-y-1">
-                              <div className="text-sm">{format(new Date(tenant.leaseEndDate), 'MMM d, yyyy')}</div>
+                              <div className="text-sm">{format(new Date(tenant.leaseEndDate), 'd MMM yyyy')}</div>
                               {tenant.daysUntilExpiry !== null && tenant.daysUntilExpiry >= 0 && (
                                 <div className="text-xs text-muted-foreground">
                                   {tenant.daysUntilExpiry} days left

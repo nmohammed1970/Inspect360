@@ -91,7 +91,7 @@ export async function listCuesForContext(input: {
       ),
       cue(
         "maint-case",
-        "Open LiveFlow case",
+        "Open a case",
         "create_operational_case_from_entity",
         {
           caseType: "maintenance",
@@ -122,7 +122,7 @@ export async function listCuesForContext(input: {
 
   if (contextType === "inspection" && contextId) {
     cues.push(
-      cue("insp-case", "Open LiveFlow case", "create_operational_case_from_entity", {
+      cue("insp-case", "Open a case", "create_operational_case_from_entity", {
         caseType: "inspection",
         title: `Inspection ${contextId}`,
         linkedInspectionId: contextId,
@@ -154,7 +154,7 @@ export async function listCuesForContext(input: {
   if (contextType === "communications" && contextId) {
     // version must be supplied by client in params overlay; cue lists base action
     cues.push(
-      cue("comm-case", "Open LiveFlow case", "create_case_from_comm", {
+      cue("comm-case", "Open a case", "create_case_from_comm", {
         caseId: contextId,
       }),
     );

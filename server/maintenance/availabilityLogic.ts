@@ -120,5 +120,9 @@ export function skillMatchesCategory(skills: string[] | null | undefined, catego
   if (!cat) return true;
   const list = (skills || []).map((s) => String(s).trim().toLowerCase()).filter(Boolean);
   if (!list.length) return true;
-  return list.some((skill) => skill === cat || skill.includes(cat) || cat.includes(skill));
+  // "Plumber" does "Plumbing", and "Electrician" does "Electrical": compare how the words start.
+  const starts = (text: string) => (text.match(/[a-z]{4,}/g) || []).filter((word) => !/^(general|repairs?|water|areas?|services?)$/.test(word)).map((word) => word.slice(0, 5));
+  const wanted = starts(cat);
+  if (!wanted.length && cat.length > 3) return true;
+  return list.some((skill) => skill === cat || skill.includes(cat) || cat.includes(skill) || starts(skill).some((word) => wanted.includes(word)));
 }

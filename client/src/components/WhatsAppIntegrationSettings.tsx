@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useCallback, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { MessageCircle } from "lucide-react";
@@ -407,7 +408,7 @@ export default function WhatsAppIntegrationSettings() {
                           {conn.connectedAt && conn.status === "connected" && (
                             <p className="text-xs text-muted-foreground">
                               Connected{" "}
-                              {new Date(conn.connectedAt).toLocaleString()}
+                              {new Date(conn.connectedAt).toLocaleString("en-GB", DATE_TIME)}
                             </p>
                           )}
                         </div>

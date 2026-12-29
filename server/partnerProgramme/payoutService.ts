@@ -1,4 +1,4 @@
-import { and, desc, eq, inArray, sql } from "drizzle-orm";
+import { and, desc, eq, inArray, isNull, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   commissionLedger,
@@ -8,7 +8,7 @@ import {
   payoutItems,
   referralAttributions,
 } from "@shared/partnerProgrammeSchema";
-import { organizations, users } from "@shared/schema";
+import { adminUsers, organizations, users } from "@shared/schema";
 import { billingSubscriptions } from "@shared/billingCatalogSchema";
 import { getActivePolicyVersion } from "./config";
 import { writePartnerAudit } from "./audit";
@@ -141,13 +141,16 @@ export async function approveBatch(batchId: string, adminId: string) {
   return updated;
 }
 
-/** Export marks RELEASED but not PAID. */
+const refuse = (status: number, message: string, code?: string) => Object.assign(new Error(message), { status, code });
+
+/** Export marks RELEASED but not PAID. Only an approved batch can go to the bank; it can be exported again. */
 export async function markBatchExported(batchId: string, checksum: string, adminId?: string) {
   const [updated] = await db
     .update(payoutBatches)
     .set({ state: "RELEASED", exportChecksum: checksum, releasedAt: new Date() })
-    .where(eq(payoutBatches.id, batchId))
+    .where(and(eq(payoutBatches.id, batchId), inArray(payoutBatches.state, ["APPROVED", "RELEASED"])))
     .returning();
+  if (!updated) throw refuse(409, "Another admin must approve this batch before it can be exported", "NOT_APPROVED");
   await db
     .update(payoutItems)
     .set({ paymentStatus: "IN_FLIGHT" })
@@ -175,6 +178,9 @@ export async function confirmItemPaid(
     throw err;
   }
   if (item.paymentStatus === "PAID") return item;
+  if (item.paymentStatus !== "IN_FLIGHT") {
+    throw refuse(409, "This batch must be approved and exported before a payment is confirmed", "NOT_APPROVED");
+  }
   const [updated] = await db
     .update(payoutItems)
     .set({
@@ -220,6 +226,14 @@ async function enrichCommissionPayoutRows(
     customerOrgIds.length === 0
       ? []
       : await db.select().from(organizations).where(inArray(organizations.id, customerOrgIds));
+  const approverIds = [...new Set(rows.map((r) => r.payoutApprovedByAdminId).filter(Boolean))] as string[];
+  const approvers = approverIds.length
+    ? await db
+        .select({ id: adminUsers.id, firstName: adminUsers.firstName, lastName: adminUsers.lastName })
+        .from(adminUsers)
+        .where(inArray(adminUsers.id, approverIds))
+    : [];
+  const approverName = new Map(approvers.map((a) => [a.id, `${a.firstName} ${a.lastName}`.trim()]));
   const attrRows =
     customerOrgIds.length === 0
       ? []
@@ -267,6 +281,7 @@ async function enrichCommissionPayoutRows(
 
     return {
       ...row,
+      payoutApprovedByName: approverName.get(row.payoutApprovedByAdminId ?? "") ?? null,
       customerOrganizationName: customerName,
       customerContactName: contactName,
       customerContactEmail: owner?.email || null,
@@ -319,10 +334,38 @@ export async function listPaidCommissionPayouts() {
   return enrichCommissionPayoutRows(rows);
 }
 
+const UNPAID = ["open", "held"];
+
+/** First of the two people. Whoever approves cannot also mark it as paid. */
+export async function approveLedgerEntry(ledgerEntryId: string, adminId: string) {
+  const [approved] = await db
+    .update(commissionLedger)
+    .set({ payoutApprovedByAdminId: adminId, payoutApprovedAt: new Date() })
+    .where(
+      and(
+        eq(commissionLedger.id, ledgerEntryId),
+        inArray(commissionLedger.allocationStatus, UNPAID),
+        isNull(commissionLedger.payoutApprovedByAdminId),
+      ),
+    )
+    .returning();
+  if (!approved) throw refuse(409, "This commission is already approved, paid or in a payout batch");
+  await writePartnerAudit({
+    actorType: "admin",
+    actorId: adminId,
+    partnerId: approved.partnerId,
+    action: "commission.approved",
+    entityType: "commission_ledger",
+    entityId: ledgerEntryId,
+    after: { commissionMinor: approved.commissionMinor },
+  });
+  return approved;
+}
+
 export async function markLedgerEntryPaid(
   ledgerEntryId: string,
   input: { proofUrl?: string | null; comment?: string | null },
-  adminId?: string,
+  adminId: string,
 ) {
   const [before] = await db
     .select()
@@ -343,6 +386,13 @@ export async function markLedgerEntryPaid(
     throw err;
   }
 
+  if (!before.payoutApprovedByAdminId) {
+    throw refuse(409, "Another admin must approve this commission before it can be marked as paid", "NOT_APPROVED");
+  }
+  if (before.payoutApprovedByAdminId === adminId) {
+    throw refuse(403, "You approved this commission, so a different admin must mark it as paid", "MAKER_CHECKER");
+  }
+
   const comment = String(input.comment || "").trim();
   const proofUrl = String(input.proofUrl || "").trim() || null;
 
@@ -353,10 +403,11 @@ export async function markLedgerEntryPaid(
       payoutProofUrl: proofUrl,
       payoutComment: comment || null,
       paidAt: new Date(),
-      paidByAdminId: adminId || null,
+      paidByAdminId: adminId,
     })
-    .where(eq(commissionLedger.id, ledgerEntryId))
+    .where(and(eq(commissionLedger.id, ledgerEntryId), inArray(commissionLedger.allocationStatus, UNPAID)))
     .returning();
+  if (!updated) throw refuse(409, "This commission was changed by someone else. Reload and try again");
 
   await writePartnerAudit({
     actorType: "admin",

@@ -4,6 +4,7 @@ import { MotionLift, surfaceClass } from "@/components/surface";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
+import { TryComparisonAgain } from "@/components/TryAgain";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Progress } from "@/components/ui/progress";
 import {
@@ -36,6 +37,7 @@ const STATUS_ACCENT: Record<string, string> = {
 };
 
 interface ComparisonReport {
+  aiAnalysisJson?: { failed?: boolean; summary?: string } | null;
   id: string;
   propertyId: string;
   tenantId: string;
@@ -404,7 +406,7 @@ export default function ComparisonReports() {
                             </StatusBadge>
                             <span className="inline-flex items-center gap-1.5 text-xs text-muted-foreground">
                               <Calendar className="h-3.5 w-3.5 shrink-0" />
-                              {format(new Date(report.createdAt), "MMM d, yyyy")}
+                              {format(new Date(report.createdAt), "d MMM yyyy")}
                             </span>
                           </div>
                           <ContextualLink
@@ -437,7 +439,7 @@ export default function ComparisonReports() {
                                 £{totalCost.toFixed(2)}
                               </span>
                               <span className="text-xs text-muted-foreground md:text-sm">
-                                estimated tenant liability
+                                total cost after depreciation
                               </span>
                             </div>
                           </div>
@@ -488,7 +490,14 @@ export default function ComparisonReports() {
                           </div>
                         </div>
 
-                        <ReportProgress reportId={report.id} />
+                        {report.aiAnalysisJson?.failed ? (
+                          <div className="space-y-2">
+                            <p className="text-sm text-destructive">{report.aiAnalysisJson.summary}</p>
+                            <TryComparisonAgain reportId={report.id} />
+                          </div>
+                        ) : (
+                          <ReportProgress reportId={report.id} />
+                        )}
 
                         <ContextualLink
                           href={`/comparisons/${report.id}`}

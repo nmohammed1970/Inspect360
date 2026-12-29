@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -74,14 +75,14 @@ export function PropertyPulsePanel({ propertyId }: { propertyId: string }) {
 
   return (
     <Card data-testid="ivy-property-pulse" className="border-teal-500/20">
-      <CardHeader className="flex flex-row items-start justify-between gap-3 space-y-0">
+      <CardHeader className="flex flex-col items-start justify-between gap-3 space-y-0 sm:flex-row">
         <div className="flex items-start gap-3">
           <IvyCharacter state={urgentCount > 0 || (pulse?.summary?.expiredCompliance || 0) > 0 ? "urgent" : "idle"} size="md" />
           <div>
             <CardTitle className="text-base">Property Pulse</CardTitle>
             <CardDescription>
               Evidence-backed snapshot
-              {pulse?.lastUpdated ? ` · ${new Date(pulse.lastUpdated).toLocaleString("en-GB")}` : ""}
+              {pulse?.lastUpdated ? ` · ${new Date(pulse.lastUpdated).toLocaleString("en-GB", DATE_TIME)}` : ""}
             </CardDescription>
           </div>
         </div>
@@ -130,7 +131,7 @@ export function PropertyPulsePanel({ propertyId }: { propertyId: string }) {
 
             {pulse.rent ? (
               <div className="rounded border border-amber-200/80 bg-amber-50/40 p-2 text-sm">
-                <p className="text-xs font-medium text-muted-foreground">Rent (role-gated view)</p>
+                <p className="text-xs font-medium text-muted-foreground">Rent</p>
                 <p className="font-medium">{pulse.rent.note}</p>
                 {pulse.rent.openArrearsHint ? (
                   <p className="text-xs text-amber-900 mt-1">{pulse.rent.openArrearsHint}</p>
@@ -154,7 +155,7 @@ export function PropertyPulsePanel({ propertyId }: { propertyId: string }) {
                         )}
                       </span>
                       <span className="text-muted-foreground shrink-0">
-                        {new Date(d.dueAt).toLocaleDateString("en-GB")}
+                        {new Date(d.dueAt).toLocaleDateString("en-GB", SHORT_DATE)}
                         {d.status === "overdue" ? " · overdue" : ""}
                       </span>
                     </li>
@@ -171,10 +172,10 @@ export function PropertyPulsePanel({ propertyId }: { propertyId: string }) {
                     <li key={`${a.label}-${a.at}`}>
                       {a.href ? (
                         <Link href={a.href} className="hover:underline text-foreground">
-                          {a.label}
+                          {a.label.replace(/_/g, " ")}
                         </Link>
                       ) : (
-                        a.label
+                        a.label.replace(/_/g, " ")
                       )}
                     </li>
                   ))}

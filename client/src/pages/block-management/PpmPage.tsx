@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useEffect, useMemo, useState } from "react";
 import { scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -47,6 +48,8 @@ import {
   useBmUserLabelMap,
 } from "./BmBlockSelect";
 import { ContextualLink } from "@/navigation";
+import { useCompanyModules } from "@/hooks/useCompanyModules";
+import { PlanMaterials } from "./inventory/StockEmbeds";
 import { useSearch } from "wouter";
 
 const RECURRENCE_OPTIONS = [
@@ -61,7 +64,7 @@ function formatDateTime(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -79,6 +82,8 @@ function vettingTone(status?: string): SemanticTone {
 }
 
 export default function PpmPage() {
+  const { organization } = useCompanyModules();
+  const [materialsFor, setMaterialsFor] = useState<{ id: string; title: string } | null>(null);
   const { toast } = useToast();
   const search = useSearch();
   const urlBlockId = new URLSearchParams(search).get("blockId") || "";
@@ -264,7 +269,7 @@ export default function PpmPage() {
         description:
           r.message ||
           (skipped
-            ? `Skipped ${skipped} already-emitted window(s). Safe to retry.`
+            ? `Skipped ${skipped} job(s) already created.`
             : "Occurrence uniqueness enforced — safe to retry."),
       });
     },
@@ -275,7 +280,7 @@ export default function PpmPage() {
     <BmSection
       icon={Wrench}
       title="PPM plans"
-      description="Recurring orchestration creates canonical Maintenance requests once per occurrence. Job detail stays in Maintenance."
+      description="Jobs that repeat on a schedule. Each one is created in Maintenance when it’s due."
       testId="page-bm-ppm"
       actions={
         <div className="flex flex-wrap gap-2">
@@ -290,14 +295,14 @@ export default function PpmPage() {
             <Button variant="outline">Jobs board</Button>
           </ContextualLink>
           <Button variant="outline" onClick={() => runMutation.mutate()} disabled={runMutation.isPending}>
-            Run emitter
+            Create due jobs
           </Button>
         </div>
       }
     >
       <BmPanel
         title="New plan"
-        description="Asset or location, task template, recurrence, start, and owner are required. Soft-block unqualified contractors unless an override reason is recorded."
+        description="Asset or location, task, schedule, start date and owner are required. To use a contractor who isn’t qualified, you must record a reason."
       >
         <div className="space-y-4">
           <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
@@ -463,7 +468,7 @@ export default function PpmPage() {
 
           {preview?.occurrences?.length ? (
             <div className="rounded-lg border border-border/80 p-3">
-              <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">
+              <div className="text-xs font-semibold text-muted-foreground mb-2">
                 Occurrence preview
               </div>
               <div className="flex flex-wrap gap-2">
@@ -475,7 +480,7 @@ export default function PpmPage() {
                 ))}
               </div>
               <p className="mt-2 text-[11px] text-muted-foreground">
-                Each window emits one Maintenance job. Unique on plan + scheduled window — emitter retries are safe.
+                One job is created for each date, never twice.
               </p>
             </div>
           ) : null}
@@ -491,7 +496,7 @@ export default function PpmPage() {
       {performanceId ? (
         <BmPanel
           title="Contractor performance"
-          description="Vetting, insurance, on-time completion, and verified quality from work-order feedback."
+          description="Vetting, insurance, jobs done on time and customer ratings."
         >
           <div className="flex flex-wrap items-end gap-2 mb-3">
             <BmContactSelect
@@ -512,7 +517,7 @@ export default function PpmPage() {
                 label="Insurance expiry"
                 value={
                   performance.contact?.insuranceExpiryDate
-                    ? new Date(performance.contact.insuranceExpiryDate).toLocaleDateString()
+                    ? new Date(performance.contact.insuranceExpiryDate).toLocaleDateString("en-GB", SHORT_DATE)
                     : "Missing"
                 }
                 warn={
@@ -563,7 +568,7 @@ export default function PpmPage() {
         <BmEmptyState
           icon={Wrench}
           title="No PPM plans"
-          description="Create a plan for a block, then run the emitter to open Maintenance jobs."
+          description="Create a plan for a block. Then press “Create due jobs” to add them to Maintenance."
         />
       ) : (
         <BmListSection title="Active plans" count={plans.length}>
@@ -636,6 +641,11 @@ export default function PpmPage() {
                         Performance
                       </Button>
                     ) : null}
+                    {organization?.bmInventoryEnabled ? (
+                      <Button size="sm" variant="outline" onClick={() => setMaterialsFor(p)} data-testid={`button-plan-materials-${p.id}`}>
+                        Materials
+                      </Button>
+                    ) : null}
                     <ContextualLink
                       href={`/block-management/maintenance?blockId=${encodeURIComponent(p.blockId)}&source=routine`}
                       fromLabel="PPM plans"
@@ -669,6 +679,7 @@ export default function PpmPage() {
           })}
         </BmListSection>
       )}
+      {materialsFor ? <PlanMaterials key={materialsFor.id} planId={materialsFor.id} title={materialsFor.title} onClose={() => setMaterialsFor(null)} /> : null}
     </BmSection>
   );
 }
@@ -684,7 +695,7 @@ function PerfStat({
 }) {
   return (
     <div className="rounded-lg border border-border/70 px-3 py-2">
-      <div className="text-[11px] uppercase tracking-wide text-muted-foreground">{label}</div>
+      <div className="text-xs text-muted-foreground">{label}</div>
       <div className={`mt-0.5 text-sm font-medium ${warn ? "text-amber-700 dark:text-amber-400" : ""}`}>
         {value}
       </div>

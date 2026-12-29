@@ -10,6 +10,7 @@ import {
   timestamp,
   jsonb,
   index,
+  primaryKey,
   uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
@@ -559,6 +560,18 @@ export const ivyCostLedger = pgTable(
     index("idx_ivy_cost_ledger_org_created").on(t.organizationId, t.createdAt),
     uniqueIndex("uidx_ivy_cost_ledger_source").on(t.sourceRef),
   ],
+);
+
+/** AI requests per company and overall for each day, and analyses per inspection. */
+export const aiUsageCounters = pgTable(
+  "ai_usage_counters",
+  {
+    scope: varchar("scope", { length: 160 }).notNull(),
+    period: varchar("period", { length: 16 }).notNull(),
+    used: integer("used").notNull().default(0),
+    updatedAt: timestamp("updated_at").notNull().defaultNow(),
+  },
+  (t) => [primaryKey({ columns: [t.scope, t.period] })],
 );
 
 export const billingReconciliationRuns = pgTable(

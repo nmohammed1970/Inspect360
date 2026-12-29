@@ -35,6 +35,7 @@ import {
 import { lockAttributionAtRegistration, recordReferralClick } from "./attributionService";
 import {
   approveBatch,
+  approveLedgerEntry,
   confirmItemPaid,
   createDraftPayoutBatch,
   listBatchItems,
@@ -404,6 +405,20 @@ export function registerPartnerProgrammeRoutes(app: Express) {
   );
 
   app.post(
+    "/api/admin/partner-programme/ledger/:id/approve",
+    isAdminAuthenticated,
+    requirePartnerEnabled,
+    requireAdminGrant(["finance_approver"]),
+    async (req: any, res) => {
+      try {
+        res.json(await approveLedgerEntry(String(req.params.id), adminId(req)!));
+      } catch (e: any) {
+        res.status(e.status || 500).json({ message: e.message || "Failed", code: e.code });
+      }
+    },
+  );
+
+  app.post(
     "/api/admin/partner-programme/ledger/:id/mark-paid",
     isAdminAuthenticated,
     requirePartnerEnabled,
@@ -416,11 +431,11 @@ export function registerPartnerProgrammeRoutes(app: Express) {
             proofUrl: req.body?.proofUrl,
             comment: req.body?.comment,
           },
-          adminId(req),
+          adminId(req)!,
         );
         res.json(updated);
       } catch (e: any) {
-        res.status(e.status || 500).json({ message: e.message || "Failed" });
+        res.status(e.status || 500).json({ message: e.message || "Failed", code: e.code });
       }
     },
   );

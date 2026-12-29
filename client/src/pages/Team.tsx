@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,7 +25,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2, Pencil, UserX, UserCheck } from "lucide-react";
+import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2, Pencil, UserX, UserCheck, MoreHorizontal } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { User, UserDocument } from "@shared/schema";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
@@ -933,8 +934,8 @@ export default function Team() {
                 data-testid={`card-team-member-${member.id}`}
                 onClick={() => setSelectedMemberId(member.id)}
               >
-                <CardContent className="p-5">
-                  <div className="flex items-start gap-4">
+                <CardContent className="relative p-5">
+                  <div className="flex flex-wrap items-start gap-4 sm:flex-nowrap">
                     <Avatar
                       className="h-14 w-14"
                       key={`avatar-${member.id}-${member.profileImageUrl || "no-image"}`}
@@ -947,7 +948,7 @@ export default function Team() {
                     </Avatar>
 
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <div className="flex items-center gap-2 mb-1.5 flex-wrap max-sm:pr-12">
                         <h3
                           className="text-lg font-semibold"
                           data-testid={`text-name-${member.id}`}
@@ -1006,60 +1007,48 @@ export default function Team() {
                       ) : null}
                     </div>
 
-                    <div
-                      className="flex flex-col gap-2 shrink-0 w-[9.75rem]"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Button
-                        variant="brand"
-                        size="sm"
-                        className="w-full justify-center shadow-sm hover:shadow-md"
-                        onClick={() => handleOpenEdit(member)}
-                        data-testid={`button-edit-${member.id}`}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Edit Profile
-                      </Button>
-                      <Button
-                        variant={member.isActive ? "outline" : "brand"}
-                        size="sm"
-                        className={cn(
-                          "w-full justify-center",
-                          member.isActive
-                            ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-300"
-                            : "shadow-sm hover:shadow-md",
-                        )}
-                        onClick={() =>
-                          toggleStatusMutation.mutate({
-                            userId: member.id,
-                            isActive: !member.isActive,
-                          })
-                        }
-                        disabled={
-                          toggleStatusMutation.isPending || currentUser?.id === member.id
-                        }
-                        data-testid={`button-toggle-status-${member.id}`}
-                      >
-                        {member.isActive ? (
-                          <UserX className="h-3.5 w-3.5" />
-                        ) : (
-                          <UserCheck className="h-3.5 w-3.5" />
-                        )}
-                        {member.isActive ? "Disable Account" : "Enable Account"}
-                      </Button>
-                      {currentUser?.id !== member.id ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="w-full justify-center text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                          onClick={() => setMemberPendingDelete(member)}
-                          disabled={deleteMutation.isPending}
-                          data-testid={`button-delete-${member.id}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Delete
-                        </Button>
-                      ) : null}
+                    <div className="shrink-0 max-sm:absolute max-sm:right-3 max-sm:top-3" onClick={(e) => e.stopPropagation()}>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label={`Actions for ${displayName}`}
+                            title="Actions"
+                            data-testid={`button-actions-${member.id}`}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuItem onSelect={() => handleOpenEdit(member)} data-testid={`button-edit-${member.id}`}>
+                            <Pencil className="mr-2 h-4 w-4" />
+                            Edit profile
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => toggleStatusMutation.mutate({ userId: member.id, isActive: !member.isActive })}
+                            disabled={toggleStatusMutation.isPending || currentUser?.id === member.id}
+                            data-testid={`button-toggle-status-${member.id}`}
+                          >
+                            {member.isActive ? <UserX className="mr-2 h-4 w-4" /> : <UserCheck className="mr-2 h-4 w-4" />}
+                            {member.isActive ? "Disable account" : "Enable account"}
+                          </DropdownMenuItem>
+                          {currentUser?.id !== member.id ? (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                onSelect={() => setMemberPendingDelete(member)}
+                                disabled={deleteMutation.isPending}
+                                data-testid={`button-delete-${member.id}`}
+                              >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                Delete
+                              </DropdownMenuItem>
+                            </>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </div>
                 </CardContent>

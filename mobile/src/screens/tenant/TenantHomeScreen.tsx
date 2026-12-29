@@ -81,14 +81,14 @@ export default function TenantHomeScreen() {
   const insets = useSafeAreaInsets();
   const { isSmall, getFontSize, moderateScale } = useResponsive();
   const flags = useTenantPortalFlags();
-  const { locked: entitlementLocked, code: entitlementCode } = useTenantEntitlement();
+  const { locked: entitlementLocked } = useTenantEntitlement();
   const navigation = useNavigation<NativeStackNavigationProp<TenantHomeStackParamList>>();
   const gridItemWidth = isSmall ? '100%' : '45%';
 
   const showLockedAlert = () => {
     Alert.alert(
-      entitlementCode === 'CREDITS_EXPIRED' ? 'Your credits have expired' : 'Your trial has ended',
-      'Please contact your administration (property manager) to buy credits and unlock the app again.',
+      'Not available right now',
+      'You can still report a repair. For anything else, please contact your property manager.',
     );
   };
 

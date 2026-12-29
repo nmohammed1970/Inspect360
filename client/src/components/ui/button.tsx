@@ -5,21 +5,18 @@ import { cva, type VariantProps } from "class-variance-authority"
 import { cn } from "@/lib/utils"
 
 const buttonVariants = cva(
-  "inline-flex items-center justify-center gap-2 whitespace-nowrap text-sm font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 transition-all duration-200 ease-out",
+  "inline-flex items-center justify-center gap-2 whitespace-nowrap text-[13px] font-medium focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0 transition-all duration-200 ease-out",
   {
     variants: {
       variant: {
         default:
-          "rounded-button bg-primary text-primary-foreground border border-primary-border shadow-xs hover:bg-primary/90 active:bg-primary/85",
+          "rounded-button bg-[#03B5AD] text-white font-semibold border border-[#03B5AD] hover:bg-[#029E97] hover:border-[#029E97] active:bg-[#028A84]",
         brand:
-          "rounded-button text-white font-semibold border-0 shadow-none " +
-          "bg-gradient-to-br from-[#2DE0C5] via-[#04C6BD] to-[#00A89A] " +
-          "hover:from-[#1FD4B8] hover:via-[#03B4AB] hover:to-[#009688] " +
-          "active:from-[#00A89A] active:via-[#009688] active:to-[#007F74]",
+          "rounded-button bg-[#03B5AD] text-white font-semibold border border-[#03B5AD] hover:bg-[#029E97] hover:border-[#029E97] active:bg-[#028A84]",
         destructive:
           "rounded-button bg-destructive text-destructive-foreground border border-destructive-border shadow-xs hover:bg-destructive/90 active:bg-destructive/85",
         outline:
-          "rounded-button border [border-color:var(--button-outline)] bg-background shadow-xs hover:bg-muted/60 active:bg-muted",
+          "rounded-button border border-input bg-white/70 dark:bg-background hover:bg-[#EFF4F8] dark:hover:bg-muted active:bg-muted",
         secondary:
           "rounded-button border bg-secondary text-secondary-foreground border-secondary-border hover:bg-secondary/80 active:bg-secondary/70",
         ghost: "rounded-button border border-transparent hover:bg-muted/60 active:bg-muted",

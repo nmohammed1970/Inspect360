@@ -103,4 +103,17 @@ function mustRefuse(msg: string, reasonIncludes?: string) {
   }
 }
 
+{
+  // Everyday questions about the portfolio
+  mustAllow("What changed since yesterday?");
+  mustAllow("Give me a summary");
+  mustAllow("Is Flat 1 occupied?");
+  mustAllow("Which tenants owe money?");
+  mustAllow("Any problems today?");
+  mustAllow("How are we doing?");
+  mustAllow("How many inspections did we complete this month?");
+  mustRefuse("What is the capital of France?");
+  mustRefuse("Summary of War and Peace");
+}
+
 console.log("askGuardrails.test.ts: all assertions passed");

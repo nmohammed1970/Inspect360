@@ -409,6 +409,19 @@ export function useNotifications() {
       notification.type?.startsWith("invoice_")
     ) {
       window.location.href = "/maintenance/finance";
+    } else if (
+      (notification.type === "maintenance_emergency" || notification.type === "maintenance_health_hazard") &&
+      notification.data?.maintenanceRequestId
+    ) {
+      window.location.href = `/maintenance/${notification.data.maintenanceRequestId}?emergency=1`;
+    } else if (notification.type === "maintenance_new_request" && notification.data?.maintenanceRequestId) {
+      window.location.href = `/maintenance/${notification.data.maintenanceRequestId}`;
+    } else if (notification.type === "job_offer_unanswered") {
+      const workOrderId = notification.data?.workOrderId;
+      window.location.href = workOrderId ? `/maintenance/work-orders/${workOrderId}` : "/maintenance?tab=work-orders";
+    } else if (notification.type === "certificate_reminder") {
+      const documentId = notification.data?.documentId;
+      window.location.href = documentId ? `/compliance?documentId=${documentId}` : "/compliance";
     } else if (notification.type === "maintenance_request_message") {
       if (user?.role === "tenant") {
         window.location.href = "/tenant/requests";

@@ -164,6 +164,7 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
   return (
     <TenantPage>
       <TenantPageHeader
+        icon={<ClipboardList className="h-5 w-5" />}
         title={communicationsEnabled ? "My Requests" : "My Maintenance Requests"}
         subtitle={
           communicationsEnabled
@@ -362,7 +363,7 @@ export default function TenantRequests({ openCreateOnMount = false }: TenantRequ
                     </div>
                   ) : null}
                   <div className="mt-3 flex flex-col gap-2 text-xs text-muted-foreground sm:flex-row sm:items-center sm:justify-between">
-                    <span>Submitted: {format(new Date(request.createdAt), "MMM dd, yyyy HH:mm")}</span>
+                    <span>Submitted: {format(new Date(request.createdAt), "d MMM yyyy, HH:mm")}</span>
                     <div className="flex items-center gap-2">
                       {request.assignedTo ? <span>Assigned to maintenance team</span> : null}
                       <Button

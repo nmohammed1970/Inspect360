@@ -38,11 +38,12 @@ import {
   summariseSourceDiff,
 } from "./regulatory";
 import { processQueuedRuleImpactRuns } from "./impactWorker";
+import { keepAiContext } from "../billing/aiLimits";
 
-const hmoUpload = multer({
+const hmoUpload = keepAiContext(multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: HMO_MAX_UPLOAD_BYTES },
-});
+}));
 
 function requireHmoPermission(permission: HmoPermission) {
   return (req: any, res: Response, next: NextFunction) => {
@@ -337,6 +338,7 @@ export function registerHmoRoutes(app: Express) {
         });
       } catch (error: any) {
         console.error("[hmo] upload failed:", error);
+        if (error?.name === "ObjectRequestError") return res.status(error.status).json({ message: error.message });
         if (String(error?.message || "").includes("MIME type not allowed")) {
           return res.status(400).json({ message: error.message });
         }

@@ -1,22 +1,24 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import { getUncachableStripeClient } from "../stripeClient";
 import {
-  billingOrgSettings,
-  billingPlanPrices,
-  billingPlans,
   billingSubscriptions,
   billingTopupPacks,
 } from "@shared/billingCatalogSchema";
 import { storage as appStorage } from "../storage";
 import * as catalog from "./catalogService";
 import { BillingError } from "./billingErrors";
+import { grantPdfCredits } from "./creditRules";
+import { stripeId } from "./managedUnitStripe";
 import {
-  grantPdfCredits,
-  grantPlanIncludedCredits,
-  planPeriodGrantKey,
-  expireTrialCredits,
-} from "./creditRules";
+  getPurchasablePlan,
+  partnerDiscounts,
+  planMetadata,
+  stripePriceForPlan,
+  syncPlanSubscription,
+  withOnlyOneCheckout,
+} from "./planSubscription";
+import { ensureCataloguePrice } from "./stripePrices";
 
 function requireUrl(url: string, label: string) {
   if (!url || !/^https?:\/\//i.test(url)) {
@@ -122,7 +124,8 @@ export async function ensureStripeCustomer(orgId: string, email: string): Promis
     metadata: { organizationId: orgId },
   });
 
-  await db
+  // If two requests got here together, both use whichever customer was saved first.
+  const [saved] = await db
     .insert(billingSubscriptions)
     .values({
       organizationId: orgId,
@@ -134,10 +137,14 @@ export async function ensureStripeCustomer(orgId: string, email: string): Promis
     })
     .onConflictDoUpdate({
       target: billingSubscriptions.organizationId,
-      set: { stripeCustomerId: customer.id, updatedAt: new Date() },
-    });
+      set: {
+        stripeCustomerId: sql`coalesce(${billingSubscriptions.stripeCustomerId}, ${customer.id})`,
+        updatedAt: new Date(),
+      },
+    })
+    .returning();
 
-  return customer.id;
+  return saved.stripeCustomerId!;
 }
 
 export async function createCheckoutSession(input: {
@@ -156,149 +163,37 @@ export async function createCheckoutSession(input: {
     err.status = 400;
     throw err;
   }
-  if (input.planCode.startsWith("ai_")) {
-    const [existingForAi] = await db
-      .select()
-      .from(billingSubscriptions)
-      .where(eq(billingSubscriptions.organizationId, input.organizationId))
-      .limit(1);
-    if (!existingForAi) {
-      await db.insert(billingSubscriptions).values({
-        organizationId: input.organizationId,
-        planCode: "pending",
-        cycle: input.cycle,
-        status: "incomplete",
-        pricingModel: "legacy",
-        customerSegment: "inspection_company",
-      });
-    }
-  }
-
-  // Existing paid/trial subscribers must change plan in-place — a second Checkout
-  // session creates a duplicate Stripe subscription and often fails payment.
-  const [existingSub] = await db
-    .select()
-    .from(billingSubscriptions)
-    .where(eq(billingSubscriptions.organizationId, input.organizationId))
-    .limit(1);
-  if (
-    existingSub?.stripeSubscriptionId &&
-    (existingSub.status === "active" || existingSub.status === "trialing") &&
-    existingSub.planCode &&
-    existingSub.planCode !== "pending"
-  ) {
-    const err: any = new Error(
-      "You already have an active subscription. Use change-plan to upgrade or downgrade.",
-    );
-    err.status = 409;
-    err.code = "USE_CHANGE_PLAN";
-    throw err;
-  }
-
-  const [plan] = await db
-    .select()
-    .from(billingPlans)
-    .where(eq(billingPlans.code, input.planCode))
-    .limit(1);
-  if (!plan || !plan.enabled) {
-    const err: any = new Error("Plan not found");
-    err.status = 404;
-    throw err;
-  }
-  if (plan.enquireOnly) {
-    const err: any = new Error("This plan requires an enquiry");
-    err.status = 400;
-    throw err;
-  }
-  if (plan.code === "ai_payg") {
-    const err: any = new Error("Use top-up checkout for Pay as you go packs");
-    err.status = 400;
-    throw err;
-  }
-
-  const published = await catalog.getPublishedVersion();
-  if (!published) {
-    const err: any = new Error("No published price version");
-    err.status = 400;
-    throw err;
-  }
-
-  const priceRows = await db
-    .select()
-    .from(billingPlanPrices)
-    .where(eq(billingPlanPrices.versionId, published.id));
-  const price = priceRows.find(
-    (r) => r.planCode === input.planCode && r.cycle === input.cycle,
-  );
-
-  if (!price || !price.stripeLookupKey) {
-    const err: any = new Error("Price or Stripe lookup key missing for plan");
-    err.status = 400;
-    throw err;
-  }
-
-  const stripe = await getUncachableStripeClient();
-  const prices = await stripe.prices.list({ lookup_keys: [price.stripeLookupKey], limit: 1 });
-  let stripePriceId = prices.data[0]?.id;
-  if (!stripePriceId) {
-    // Dev fallback: create product+price from catalog so checkout works without manual Stripe setup
-    const product = await stripe.products.create({
-      name: `${plan.name} (${input.cycle})`,
-      metadata: { planCode: plan.code, cycle: input.cycle },
-    });
-    const created = await stripe.prices.create({
-      product: product.id,
-      currency: "gbp",
-      unit_amount: price.amountMinor,
-      recurring: { interval: input.cycle === "yearly" ? "year" : "month" },
-      lookup_key: price.stripeLookupKey,
-      tax_behavior: "exclusive",
-      metadata: { planCode: plan.code, cycle: input.cycle, priceVersionId: published.id },
-    });
-    stripePriceId = created.id;
-  }
-
-  const customerId = await ensureStripeCustomer(input.organizationId, input.email);
-
-  // No purchase/subscribe trial — paid billing starts immediately (signup org trial is separate).
-  const sessionParams: Record<string, unknown> = {
-    mode: "subscription",
-    customer: customerId,
-    success_url: input.successUrl,
-    cancel_url: input.cancelUrl,
-    line_items: [{ price: stripePriceId, quantity: 1 }],
-    subscription_data: {
-      metadata: {
-        organizationId: input.organizationId,
-        planCode: input.planCode,
-        cycle: input.cycle,
-        priceVersionId: published.id,
-        amountMinor: String(price.amountMinor),
-        billingV2: "true",
-      },
-    },
-    metadata: {
+  const choice = { planCode: input.planCode, cycle: input.cycle };
+  const target = await getPurchasablePlan(choice);
+  await db
+    .insert(billingSubscriptions)
+    .values({
       organizationId: input.organizationId,
-      planCode: input.planCode,
+      planCode: "pending",
       cycle: input.cycle,
-      priceVersionId: published.id,
-      billingV2: "true",
-      purpose: "plan_subscribe",
-    },
-  };
+      status: "incomplete",
+      pricingModel: "legacy",
+      customerSegment: "inspection_company",
+    })
+    .onConflictDoNothing({ target: billingSubscriptions.organizationId });
+  const customerId = await ensureStripeCustomer(input.organizationId, input.email);
+  const metadata = planMetadata(input.organizationId, choice, target.priceVersionId);
+  const discounts = await partnerDiscounts(input.organizationId);
 
-  // Partner own-licence 20% discount (private coupon; never a public promo code).
-  try {
-    const { partnerOwnDiscountForOrg } = await import("../partnerProgramme/discountService");
-    const discount = await partnerOwnDiscountForOrg(input.organizationId);
-    if (discount?.coupon) {
-      sessionParams.discounts = [{ coupon: discount.coupon }];
-    }
-  } catch (e) {
-    console.warn("[billing] partner discount skipped:", e);
-  }
-
-  const session = await createCheckoutSessionWithOptionalTax(stripe, sessionParams);
+  const session = await withOnlyOneCheckout(input.organizationId, customerId, async (stripe) => {
+    const price = await stripePriceForPlan(stripe, choice, target);
+    // No purchase/subscribe trial — paid billing starts immediately (signup org trial is separate).
+    return createCheckoutSessionWithOptionalTax(stripe, {
+      mode: "subscription",
+      customer: customerId,
+      success_url: input.successUrl,
+      cancel_url: input.cancelUrl,
+      line_items: [{ price: price.id, quantity: 1 }],
+      subscription_data: { metadata },
+      metadata: { ...metadata, amountMinor: String(target.amountMinor), purpose: "plan_subscribe" },
+      ...discounts,
+    });
+  });
 
   await catalog.writeBillingAudit({
     actorType: "user",
@@ -349,25 +244,13 @@ export async function createTopupCheckout(input: {
   }
 
   const stripe = await getUncachableStripeClient();
-  let stripePriceId: string | undefined;
-  if (pack.stripeLookupKey) {
-    const prices = await stripe.prices.list({ lookup_keys: [pack.stripeLookupKey], limit: 1 });
-    stripePriceId = prices.data[0]?.id;
-  }
-  if (!stripePriceId) {
-    const product = await stripe.products.create({
-      name: pack.name,
-      metadata: { packCode: pack.code, kind: pack.kind },
-    });
-    const created = await stripe.prices.create({
-      product: product.id,
-      currency: "gbp",
-      unit_amount: pack.amountMinor,
-      lookup_key: pack.stripeLookupKey || undefined,
-      tax_behavior: "exclusive",
-    });
-    stripePriceId = created.id;
-  }
+  const price = await ensureCataloguePrice(stripe, {
+    lookupKey: pack.stripeLookupKey || pack.code,
+    amountMinor: pack.amountMinor,
+    cycle: null,
+    productName: pack.name,
+    metadata: { packCode: pack.code, kind: pack.kind },
+  });
 
   const customerId = await ensureStripeCustomer(input.organizationId, input.email);
   const session = await createCheckoutSessionWithOptionalTax(stripe, {
@@ -375,7 +258,7 @@ export async function createTopupCheckout(input: {
     customer: customerId,
     success_url: input.successUrl,
     cancel_url: input.cancelUrl,
-    line_items: [{ price: stripePriceId, quantity: 1 }],
+    line_items: [{ price: price.id, quantity: 1 }],
     metadata: {
       organizationId: input.organizationId,
       packCode: pack.code,
@@ -435,7 +318,7 @@ export async function confirmCheckoutSessionFromClient(input: {
     throw err;
   }
   const metaOrg = session.metadata?.organizationId;
-  if (metaOrg && metaOrg !== input.organizationId) {
+  if (metaOrg !== input.organizationId) {
     const err: any = new Error("Checkout session does not belong to this organization");
     err.status = 403;
     throw err;
@@ -453,6 +336,13 @@ export async function confirmCheckoutSessionFromClient(input: {
   }
 
   const result = await applyCheckoutCompletedFromStripe(session);
+  if (result.status === "incomplete") {
+    throw new BillingError(409, "This payment has not finished yet. Try again in a minute.");
+  }
+  if (result.status === "duplicate") {
+    throw new BillingError(409, "You already have a subscription. We have asked our team to review this second payment.");
+  }
+  if (result.status === "ended") throw new BillingError(409, "That subscription has ended.");
   return {
     ...result,
     sessionStatus: session.status,
@@ -461,7 +351,9 @@ export async function confirmCheckoutSessionFromClient(input: {
   };
 }
 
-export async function applyCheckoutCompletedFromStripe(session: any) {
+export async function applyCheckoutCompletedFromStripe(
+  session: any,
+): Promise<{ handled: boolean; type?: string; fulfilled?: boolean; status?: string }> {
   if (session?.metadata?.billingV2 !== "true") return { handled: false };
   const orgId = session.metadata.organizationId as string;
   if (!orgId) return { handled: false };
@@ -521,166 +413,40 @@ export async function applyCheckoutCompletedFromStripe(session: any) {
   }
 
   if (session.metadata.purpose === "plan_subscribe" || session.mode === "subscription") {
-    const planCode = session.metadata.planCode as string;
-    const cycle = (session.metadata.cycle || "yearly") as "monthly" | "yearly";
-    const priceVersionId = session.metadata.priceVersionId as string;
-    const amountMinor = Number(session.metadata.amountMinor || 0);
-
-    const stripeSubId =
-      typeof session.subscription === "string"
-        ? session.subscription
-        : session.subscription?.id || null;
-
-    let periodStart = new Date();
-    let periodEnd: Date | null = null;
-    let mappedStatus = "active";
-
-    if (stripeSubId) {
-      try {
-        const stripe = await getUncachableStripeClient();
-        let stripeSub: any = await stripe.subscriptions.retrieve(stripeSubId);
-        // End any Stripe-managed purchase trial immediately (legacy or misconfigured).
-        if (stripeSub.status === "trialing") {
-          stripeSub = await stripe.subscriptions.update(stripeSubId, { trial_end: "now" });
-        }
-        if (stripeSub.current_period_start) {
-          periodStart = new Date(stripeSub.current_period_start * 1000);
-        }
-        if (stripeSub.current_period_end) {
-          periodEnd = new Date(stripeSub.current_period_end * 1000);
-        }
-        if (stripeSub.status === "active") mappedStatus = "active";
-        else if (stripeSub.status === "past_due") mappedStatus = "past_due";
-        else if (stripeSub.status === "incomplete") mappedStatus = "incomplete";
-        else if (stripeSub.status === "canceled") mappedStatus = "canceled";
-        else mappedStatus = stripeSub.status === "trialing" ? "active" : mappedStatus;
-      } catch (e) {
-        console.warn("[billing] retrieve/end Stripe subscription after checkout failed:", e);
-      }
-    }
-
-    await db
-      .insert(billingSubscriptions)
-      .values({
-        organizationId: orgId,
-        planCode,
-        cycle,
-        priceVersionId,
-        status: mappedStatus,
-        trialEnd: null,
-        periodStart,
-        periodEnd,
-        stripeCustomerId:
-          typeof session.customer === "string" ? session.customer : session.customer?.id,
-        stripeSubscriptionId: stripeSubId,
-        amountMinorFrozen: amountMinor,
-        currency: "GBP",
-        pricingModel: "legacy",
-        customerSegment: String(planCode || "").startsWith("ai_") ? "inspection_company" : "operator",
-      })
-      .onConflictDoUpdate({
-        target: billingSubscriptions.organizationId,
-        set: {
-          planCode,
-          cycle,
-          priceVersionId,
-          status: mappedStatus,
-          trialEnd: null,
-          periodStart,
-          periodEnd,
-          stripeSubscriptionId: stripeSubId,
-          amountMinorFrozen: amountMinor,
-          pricingModel: "legacy",
-          customerSegment: String(planCode || "").startsWith("ai_") ? "inspection_company" : "operator",
-          updatedAt: new Date(),
-        },
-      });
-
-    // AI Inspections plans cannot use Property Internal Modules — force them OFF.
-    try {
-      const { enforceAiPlanCompanyModuleLocks } = await import("./companyModulePlanLocks");
-      await enforceAiPlanCompanyModuleLocks(orgId);
-    } catch (lockErr) {
-      console.error("[Checkout] AI plan company-module lock failed:", lockErr);
-    }
-
-    // Expire any leftover purchase-trial bonus batches, then grant plan inclusion.
-    await expireTrialCredits(orgId);
-    if (stripeSubId && planCode && planCode !== "pending" && mappedStatus === "active") {
-      const planCycle = (cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly";
-      const expiresAt =
-        planCycle === "yearly"
-          ? periodEnd
-          : (() => {
-              const d = new Date();
-              d.setMonth(d.getMonth() + 3);
-              return d;
-            })();
-      await grantPlanIncludedCredits({
-        organizationId: orgId,
-        planCode,
-        cycle: planCycle,
-        expiresAt: expiresAt || null,
-        grantKey: planPeriodGrantKey(stripeSubId, periodStart),
-      });
-    }
-
-    try {
-      const { applyPlanModulesToOrg } = await import("./planLimits");
-      await applyPlanModulesToOrg(orgId);
-    } catch (modErr) {
-      console.warn("[billing] applyPlanModulesToOrg failed:", modErr);
-    }
-
-    const moneyBackDays = Number(await catalog.getConfigValue("money_back_days", "30"));
-    const moneyBackEnabled = (await catalog.getConfigValue("money_back_enabled", "true")) === "true";
-    if (moneyBackEnabled) {
-      const until = new Date();
-      until.setDate(until.getDate() + moneyBackDays);
-      await db
-        .insert(billingOrgSettings)
-        .values({
-          organizationId: orgId,
-          moneyBackEligibleUntil: until,
-          updatedAt: new Date(),
-        })
-        .onConflictDoUpdate({
-          target: billingOrgSettings.organizationId,
-          set: { moneyBackEligibleUntil: until, updatedAt: new Date() },
-        });
-    }
-
-    // Retry partner commission after planCode is written — covers invoice.paid racing
-    // ahead while local billing_subscriptions.planCode was still "pending".
-    if (stripeSubId && planCode && planCode !== "pending") {
-      try {
-        const stripe = await getUncachableStripeClient();
-        const paidInvoices = await stripe.invoices.list({
-          subscription: stripeSubId,
-          status: "paid",
-          limit: 3,
-        });
-        const { tryAccruePartnerCommissionForPaidInvoice } = await import(
-          "../partnerProgramme/billingHooks"
-        );
-        for (const inv of paidInvoices.data || []) {
-          if (Number(inv.amount_paid || 0) <= 0) continue;
-          await tryAccruePartnerCommissionForPaidInvoice({
-            invoice: inv,
-            organizationId: orgId,
-            planCode,
-            cycle: cycle === "monthly" ? "monthly" : "yearly",
-            periodStart,
-            periodEnd,
-          });
-        }
-      } catch (e) {
-        console.warn("[billing] partner commission retry after checkout failed:", e);
-      }
-    }
-
-    return { handled: true, type: "subscribe" };
+    const stripeSubscriptionId = stripeId(session.subscription);
+    if (!stripeSubscriptionId) return { handled: true, type: "subscribe", status: "incomplete" };
+    const synced = await syncPlanSubscription(orgId, { stripeSubscriptionId });
+    if (!synced) return { handled: false };
+    if (synced.status === "synced") await accrueCommissionForPaidInvoices(orgId, stripeSubscriptionId);
+    return { handled: true, type: "subscribe", status: synced.status };
   }
 
   return { handled: false };
+}
+
+/** Covers an invoice.paid that arrived before the plan was known. Repeatable, and never blocks billing. */
+async function accrueCommissionForPaidInvoices(organizationId: string, stripeSubscriptionId: string) {
+  try {
+    const [sub] = await db
+      .select()
+      .from(billingSubscriptions)
+      .where(eq(billingSubscriptions.organizationId, organizationId))
+      .limit(1);
+    const stripe = await getUncachableStripeClient();
+    const paid = await stripe.invoices.list({ subscription: stripeSubscriptionId, status: "paid", limit: 3 });
+    const { tryAccruePartnerCommissionForPaidInvoice } = await import("../partnerProgramme/billingHooks");
+    for (const invoice of paid.data) {
+      if (invoice.amount_paid <= 0) continue;
+      await tryAccruePartnerCommissionForPaidInvoice({
+        invoice,
+        organizationId,
+        planCode: sub.planCode,
+        cycle: sub.cycle === "monthly" ? "monthly" : "yearly",
+        periodStart: sub.periodStart,
+        periodEnd: sub.periodEnd,
+      });
+    }
+  } catch (error) {
+    console.warn("[billing] partner commission retry after checkout failed:", error);
+  }
 }

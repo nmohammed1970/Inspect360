@@ -1,5 +1,8 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
+import { IvyPracticeNotice } from "@/components/ivy/IvyPracticeNotice";
+import { IvyStuckActions } from "@/components/ivy/IvyStuckActions";
 import { Link, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -149,23 +152,26 @@ export default function IvyDecisions() {
     <div className={cn("container mx-auto space-y-4", pagePad)} data-testid="ivy-decisions">
       <div className={cn(ivyShellCard)}>
         <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-3")}>
-          <div className="flex items-start gap-3 min-w-0">
+          <div className="flex min-w-0 items-start gap-3 lg:min-w-[380px] lg:flex-1">
             <IvyCharacter state={decisions.length ? "needs_decision" : "idle"} size="lg" />
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">Digital Employee</p>
               <PageHeader
                 icon={Scale}
                 title="Decision Centre"
-                description="Evidence, recommendation, and consequences — revalidated before execute"
+                description="Check the evidence and what will happen, then approve or reject"
               />
               <p className="text-[11px] text-muted-foreground -mt-1">Looking at: Decision Centre</p>
             </div>
           </div>
-          <Button variant="outline" className="rounded-full" asChild>
+          <Button variant="outline" asChild>
             <Link href="/ivy">Back to workspace</Link>
           </Button>
         </div>
       </div>
+
+      <IvyPracticeNotice />
+      <IvyStuckActions enabled={!!status?.enabled} />
 
       <div className="flex flex-wrap gap-2 items-center">
         {(
@@ -235,8 +241,8 @@ export default function IvyDecisions() {
           </CardContent>
         </Card>
       ) : (
-        <div className="grid gap-4 lg:grid-cols-5">
-          <Card className="lg:col-span-2">
+        <div className="grid grid-cols-1 gap-4 lg:grid-cols-5">
+          <Card className="min-w-0 lg:col-span-2">
             <CardHeader className="pb-2 space-y-2">
               <div className="flex items-start justify-between gap-2">
                 <div>
@@ -285,13 +291,13 @@ export default function IvyDecisions() {
                   <button type="button" className="min-w-0 flex-1 text-left" onClick={() => setSelectedId(d.id)}>
                     <div className="flex justify-between gap-2">
                       <span className="font-medium truncate">{d.title}</span>
-                      <Badge variant="outline" className="shrink-0 text-[10px]">
+                      <Badge variant="outline" className="shrink-0 text-[10px] capitalize">
                         {d.status}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground mt-0.5">
-                      {d.decisionType || "review"} · {d.severity || "medium"}
-                      {d.dueAt ? ` · due ${new Date(d.dueAt).toLocaleDateString("en-GB")}` : ""}
+                      {(d.decisionType || "review").replace(/_/g, " ").replace(/^./, (c: string) => c.toUpperCase())} · {d.severity || "medium"}
+                      {d.dueAt ? ` · due ${new Date(d.dueAt).toLocaleDateString("en-GB", SHORT_DATE)}` : ""}
                       {d.caseId ? ` · case ${String(d.caseId).slice(0, 8)}…` : ""}
                     </p>
                   </button>
@@ -306,9 +312,9 @@ export default function IvyDecisions() {
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div>
                     <CardTitle className="text-base">{selected.title}</CardTitle>
-                    <CardDescription>{selected.decisionType || "manual_review"}</CardDescription>
+                    <CardDescription>{(selected.decisionType || "manual_review").replace(/_/g, " ").replace(/^./, (c: string) => c.toUpperCase())}</CardDescription>
                   </div>
-                  <Badge>{selected.status}</Badge>
+                  <Badge className="capitalize">{selected.status?.replace(/_/g, " ")}</Badge>
                 </div>
               </CardHeader>
               <CardContent className="space-y-4 text-sm">
@@ -391,6 +397,7 @@ export default function IvyDecisions() {
                   {(["approve", "reject", "request_info", "refer"] as const).map((action) => (
                     <Button
                       key={action}
+                      className="capitalize"
                       size="sm"
                       variant={
                         action === "approve"

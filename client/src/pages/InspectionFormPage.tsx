@@ -576,8 +576,8 @@ function CreateInspectionForm() {
         navigate(backHref);
       }
     },
-    onError: () => {
-      toast({ title: "Error", description: "Failed to create inspection", variant: "destructive" });
+    onError: (error: Error) => {
+      toast({ title: "Error", description: error.message || "Failed to create inspection", variant: "destructive" });
     },
   });
 

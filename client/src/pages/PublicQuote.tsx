@@ -79,7 +79,7 @@ export default function PublicQuote() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center text-muted-foreground gap-2 bg-slate-100/80">
+      <div className="min-h-screen flex items-center justify-center text-muted-foreground gap-2 app-canvas">
         <Loader2 className="h-5 w-5 animate-spin" /> Loading quotation…
       </div>
     );
@@ -87,10 +87,13 @@ export default function PublicQuote() {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-100/80">
-        <p className="text-destructive">
-          {error instanceof Error ? error.message : "Quotation unavailable"}
-        </p>
+      <div className="min-h-screen flex items-center justify-center p-6 app-canvas">
+        <div className="surface-glass w-full max-w-md rounded-card p-8 text-center" role="alert">
+          <h1 className="text-xl font-semibold text-foreground">Quotation unavailable</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {error instanceof Error ? error.message : "This link is invalid or expired."}
+          </p>
+        </div>
       </div>
     );
   }
@@ -99,7 +102,7 @@ export default function PublicQuote() {
     const label =
       MAINTENANCE_QUOTE_STATUS_LABELS[done] || done.replace(/_/g, " ");
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 bg-slate-100/80">
+      <div className="min-h-screen flex items-center justify-center p-6 app-canvas">
         <Card className="max-w-md w-full shadow-sm">
           <CardHeader>
             <CardTitle>Thank you</CardTitle>

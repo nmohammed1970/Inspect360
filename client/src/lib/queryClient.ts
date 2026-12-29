@@ -15,6 +15,11 @@ export class ApiError extends Error {
   }
 }
 
+/** The server's "too many requests, try again in X minutes" message, or null for any other fault. */
+export function tooManyRequests(error: unknown): string | null {
+  return error instanceof ApiError && error.status === 429 ? error.message : null;
+}
+
 type LockCode = "TRIAL_EXPIRED" | "CREDITS_EXPIRED";
 type LockListener = (code: LockCode) => void;
 const lockListeners = new Set<LockListener>();
@@ -30,7 +35,7 @@ export function notifyEntitlementLock(code: LockCode) {
   lockListeners.forEach((listener) => listener(code));
 }
 
-async function throwIfResNotOk(res: Response) {
+export async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     let errorMessage = res.statusText;
     let code: string | undefined;

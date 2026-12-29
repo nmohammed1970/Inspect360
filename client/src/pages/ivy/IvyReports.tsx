@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
@@ -30,7 +31,7 @@ function formatMetricWindow(window?: { from: string; to: string }) {
   const from = new Date(window.from);
   const to = new Date(window.to);
   if (!Number.isFinite(from.getTime()) || !Number.isFinite(to.getTime())) return "";
-  return `${from.toLocaleDateString("en-GB")}–${to.toLocaleDateString("en-GB")}`;
+  return `${from.toLocaleDateString("en-GB", SHORT_DATE)}–${to.toLocaleDateString("en-GB", SHORT_DATE)}`;
 }
 
 export default function IvyReports() {
@@ -67,35 +68,35 @@ export default function IvyReports() {
     <div className={cn("container mx-auto space-y-4", pagePad)} data-testid="ivy-reports">
       <div className={cn(ivyShellCard)}>
         <div className={cn(ivyShellHeader, "flex flex-wrap items-start justify-between gap-3 px-4 py-3")}>
-          <div className="flex items-start gap-3 min-w-0">
+          <div className="flex min-w-0 items-start gap-3 lg:min-w-[380px] lg:flex-1">
             <IvyCharacter state="idle" size="md" />
-            <div>
+            <div className="min-w-0 flex-1">
               <p className="text-[10px] font-semibold uppercase tracking-wide text-primary">Digital Employee</p>
               <PageHeader
                 icon={FileBarChart}
                 title="IVY Reporting & ROI"
-                description="Every metric documents numerator, denominator, exclusions, and freshness"
+                description="What IVY has done for you, and how each figure is worked out"
               />
               <p className="text-[11px] text-muted-foreground -mt-1">Looking at: IVY Reports</p>
             </div>
           </div>
           <div className="flex items-center gap-2 flex-wrap">
-            <Button variant="outline" className="rounded-full" asChild>
+            <Button variant="outline" asChild>
               <a href="/api/ivy/reports.csv">
                 <Download className="h-4 w-4 mr-1" /> CSV
               </a>
             </Button>
-            <Button variant="outline" className="rounded-full" asChild>
+            <Button variant="outline" asChild>
               <a href="/api/ivy/reports/board.md">
                 <Download className="h-4 w-4 mr-1" /> Board MD
               </a>
             </Button>
-            <Button variant="outline" className="rounded-full" asChild>
+            <Button variant="outline" asChild>
               <a href="/api/ivy/reports/board.pdf" target="_blank" rel="noreferrer">
                 Board PDF
               </a>
             </Button>
-            <Button variant="outline" className="rounded-full" asChild>
+            <Button variant="outline" asChild>
               <Link href="/reports">All reports</Link>
             </Button>
           </div>
@@ -184,7 +185,7 @@ export default function IvyReports() {
       {report?.note ? <p className="text-xs text-muted-foreground">{report.note}</p> : null}
       {report?.generatedAt ? (
         <p className="text-xs text-muted-foreground">
-          Snapshot {new Date(report.generatedAt).toLocaleString("en-GB")} · export uses same snapshot
+          Snapshot {new Date(report.generatedAt).toLocaleString("en-GB", DATE_TIME)} · export uses same snapshot
         </p>
       ) : null}
     </div>

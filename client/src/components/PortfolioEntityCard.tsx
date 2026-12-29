@@ -23,8 +23,6 @@ const PASTEL_THEMES = [
     iconWrap: "bg-white/70 text-teal-700 ring-1 ring-teal-200/60",
     chip: "bg-teal-500/10 text-teal-800 ring-teal-500/20",
     accent: "bg-teal-500",
-    ring: "stroke-teal-500",
-    ringTrack: "stroke-teal-200/70",
   },
   {
     key: "peach",
@@ -32,8 +30,6 @@ const PASTEL_THEMES = [
     iconWrap: "bg-white/70 text-amber-700 ring-1 ring-amber-200/60",
     chip: "bg-amber-500/10 text-amber-900 ring-amber-500/20",
     accent: "bg-amber-500",
-    ring: "stroke-amber-500",
-    ringTrack: "stroke-amber-200/70",
   },
   {
     key: "sky",
@@ -41,8 +37,6 @@ const PASTEL_THEMES = [
     iconWrap: "bg-white/70 text-sky-700 ring-1 ring-sky-200/60",
     chip: "bg-sky-500/10 text-sky-900 ring-sky-500/20",
     accent: "bg-sky-500",
-    ring: "stroke-sky-500",
-    ringTrack: "stroke-sky-200/70",
   },
   {
     key: "sand",
@@ -50,8 +44,6 @@ const PASTEL_THEMES = [
     iconWrap: "bg-white/70 text-stone-700 ring-1 ring-stone-200/70",
     chip: "bg-rose-500/10 text-rose-900 ring-rose-500/20",
     accent: "bg-rose-400",
-    ring: "stroke-rose-400",
-    ringTrack: "stroke-rose-200/70",
   },
 ] as const;
 
@@ -61,24 +53,24 @@ function themeForId(id: string) {
   return PASTEL_THEMES[hash % PASTEL_THEMES.length];
 }
 
-function ProgressRing({
-  value,
-  ringClass,
-  trackClass,
-}: {
-  value: number;
-  ringClass: string;
-  trackClass: string;
-}) {
+function ProgressRing({ value, label }: { value: number; label: string }) {
   const size = 44;
   const stroke = 3.5;
   const radius = (size - stroke) / 2;
   const circumference = 2 * Math.PI * radius;
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
   const offset = circumference - (clamped / 100) * circumference;
+  // Same bands as the block health labels: under 70 at risk, under 90 watch.
+  const [ringClass, trackClass] =
+    clamped < 70
+      ? ["stroke-[#EC6A6F]", "stroke-[#FCDDDF]"]
+      : clamped < 90
+        ? ["stroke-[#F5B13D]", "stroke-[#FFEBC7]"]
+        : ["stroke-[#3FA968]", "stroke-[#E6F6EC]"];
 
   return (
-    <div className="relative h-11 w-11 shrink-0" aria-label={`${clamped}%`}>
+    <div className="flex shrink-0 flex-col items-center gap-0.5" role="img" aria-label={`${label} ${clamped}%`}>
+    <div className="relative h-11 w-11">
       <svg width={size} height={size} className="-rotate-90">
         <circle
           cx={size / 2}
@@ -104,6 +96,8 @@ function ProgressRing({
         {clamped}%
       </span>
     </div>
+      <span className="text-[11px] leading-tight text-muted-foreground">{label}</span>
+    </div>
   );
 }
 
@@ -122,6 +116,8 @@ type PortfolioEntityCardProps = {
   /** Cover / exterior photo — falls back to pastel placeholder icon when missing. */
   imageUrl?: string | null;
   progressPercent?: number | null;
+  /** What the ring measures; shown under it. */
+  progressLabel?: string;
   /** Replaces the progress ring when provided (e.g. status badge). */
   titleAside?: ReactNode;
   rating?: string | number | null;
@@ -145,6 +141,7 @@ export function PortfolioEntityCard({
   cover,
   imageUrl,
   progressPercent,
+  progressLabel = "Compliance",
   titleAside,
   rating,
   metrics = [],
@@ -167,6 +164,13 @@ export function PortfolioEntityCard({
     progressPercent !== undefined &&
     !Number.isNaN(Number(progressPercent));
 
+  // The ring has no room beside the title on phones, so its number joins the row of figures.
+  const ringAsFigure = coverMode === "media" && showProgress && metrics.length > 0;
+  const ringFigure: PortfolioCardMetric | null = ringAsFigure
+    ? { label: progressLabel, value: `${Math.round(Number(progressPercent))}%`, emphasize: Number(progressPercent) < 70 }
+    : null;
+  const figures = [...metrics.slice(0, 3), ...(ringFigure ? [ringFigure] : [])];
+
   return (
     <MotionLift
       layout
@@ -184,16 +188,18 @@ export function PortfolioEntityCard({
           <div className={cn("absolute inset-y-0 left-0 w-1", theme.accent)} aria-hidden />
         ) : null}
 
+        {coverMode === "media" && headerActions ? (
+          <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5">{headerActions}</div>
+        ) : null}
+
+        {/* Phones: a small picture beside the title, so more cards fit on screen. */}
         {coverMode === "media" ? (
           <div
             className={cn(
-              "relative h-36 w-full overflow-hidden sm:h-40",
+              "relative h-40 w-full overflow-hidden max-sm:absolute max-sm:left-3 max-sm:top-3 max-sm:h-12 max-sm:w-12 max-sm:rounded-xl",
               !showPhoto && theme.header,
             )}
           >
-            <div className="absolute right-2 top-2 z-10 flex items-center gap-0.5">
-              {headerActions}
-            </div>
             <ContextualLink href={href} fromLabel={fromLabel} className="block h-full w-full">
               {showPhoto ? (
                 <img
@@ -211,17 +217,17 @@ export function PortfolioEntityCard({
                 >
                   <div
                     className={cn(
-                      "flex h-16 w-16 items-center justify-center rounded-2xl shadow-sm backdrop-blur-sm",
+                      "flex h-16 w-16 items-center justify-center rounded-2xl shadow-sm backdrop-blur-sm max-sm:h-full max-sm:w-full max-sm:rounded-none",
                       theme.iconWrap,
                     )}
                   >
-                    <Icon className="h-8 w-8" strokeWidth={1.5} />
+                    <Icon className="h-8 w-8 max-sm:h-6 max-sm:w-6" strokeWidth={1.5} />
                   </div>
                 </div>
               )}
             </ContextualLink>
             {showPhoto ? (
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/25 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-10 bg-gradient-to-t from-black/25 to-transparent max-sm:hidden" />
             ) : null}
           </div>
         ) : null}
@@ -229,14 +235,18 @@ export function PortfolioEntityCard({
         <div
           className={cn(
             "flex flex-1 flex-col px-4 pb-4 pt-3",
-            coverMode === "compact" && "pl-5",
+            coverMode === "compact" ? "pl-5" : "max-sm:px-3 max-sm:pb-2",
           )}
         >
           {coverMode === "compact" && headerActions ? (
             <div className="mb-2 flex justify-end gap-0.5">{headerActions}</div>
           ) : null}
 
-          <ContextualLink href={href} fromLabel={fromLabel} className="min-w-0">
+          <ContextualLink
+            href={href}
+            fromLabel={fromLabel}
+            className={cn("min-w-0", coverMode === "media" && "max-sm:min-h-12 max-sm:pl-[3.75rem]", coverMode === "media" && headerActions && "max-sm:pr-[4.5rem]")}
+          >
             <div className="flex items-start justify-between gap-3">
               <div className="flex min-w-0 items-start gap-3">
                 {coverMode === "compact" ? (
@@ -261,20 +271,24 @@ export function PortfolioEntityCard({
               {titleAside ? (
                 <div className="shrink-0">{titleAside}</div>
               ) : showProgress ? (
-                <ProgressRing
-                  value={Number(progressPercent)}
-                  ringClass={theme.ring}
-                  trackClass={theme.ringTrack}
-                />
+                <div className={cn(coverMode === "media" && "max-sm:hidden")}>
+                  <ProgressRing value={Number(progressPercent)} label={progressLabel} />
+                </div>
               ) : null}
             </div>
           </ContextualLink>
 
-          {metrics.length > 0 ? (
-            <div className="mt-4 grid grid-cols-3 gap-2 border-t border-border/50 pt-3">
-              {metrics.slice(0, 3).map((metric) => (
-                <div key={metric.label} className="min-w-0 text-center">
-                  <p className="text-[10px] font-medium uppercase tracking-wide text-muted-foreground">
+          {figures.length > 0 ? (
+            <div
+              className={cn(
+                "mt-4 grid grid-cols-3 gap-2 border-t border-border/50 pt-3",
+                coverMode === "media" && "max-sm:mt-2.5 max-sm:pt-2",
+                ringAsFigure && "max-sm:grid-cols-4",
+              )}
+            >
+              {figures.map((metric) => (
+                <div key={metric.label} className={cn("min-w-0 text-center", metric === ringFigure && "sm:hidden")}>
+                  <p className="text-xs font-medium text-muted-foreground">
                     {metric.label}
                   </p>
                   <p
@@ -322,7 +336,7 @@ export function PortfolioEntityCard({
 
           {body ? <div className="mt-3 space-y-2">{body}</div> : null}
 
-          {footer ? <div className="mt-auto border-t border-border/50 pt-3">{footer}</div> : null}
+          {footer ? <div className={cn("mt-auto border-t border-border/50 pt-3", coverMode === "media" && "max-sm:mt-2 max-sm:pt-1")}>{footer}</div> : null}
         </div>
       </div>
     </MotionLift>

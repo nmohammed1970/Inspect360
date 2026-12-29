@@ -1,4 +1,17 @@
 @import "./styles/tenant-portal.css";
+@import "./styles/portal-page.css";
+@import "./styles/asset-inventory.css";
+@import "./styles/inspections.css";
+@import "./styles/rent.css";
+@import "./styles/stock.css";
+@import "./styles/comms-analytics.css";
+@import "./styles/comms-settings.css";
+@import "./styles/feedback.css";
+@import "./styles/comms-inbox.css";
+@import "./styles/maintenance-feedback.css";
+@import "./styles/quotes.css";
+@import "./styles/app-glass.css";
+@import "./styles/header-art.css";
 
 @tailwind base;
 @tailwind components;
@@ -29,15 +42,15 @@
 
   /* Main backgrounds — White + Deep Navy text */
   --background: 0 0% 100%;
-  --foreground: 207 93% 11%; /* Deep Navy */
+  --foreground: 208 98% 20%; /* Inspect Navy */
 
   /* Borders — Mist-adjacent */
-  --border: 190 18% 88%;
+  --border: 211 27% 89%;
 
   /* Cards - clean white */
   --card: 0 0% 100%;
-  --card-foreground: 207 93% 11%;
-  --card-border: 190 18% 90%;
+  --card-foreground: 208 98% 20%;
+  --card-border: 211 27% 91%;
 
   /* Sidebar - structure via navy accents, light surface */
   --sidebar: 0 0% 100%;
@@ -51,24 +64,24 @@
 
   /* Popovers */
   --popover: 0 0% 100%;
-  --popover-foreground: 207 93% 11%;
-  --popover-border: 190 18% 88%;
+  --popover-foreground: 208 98% 20%;
+  --popover-border: 211 27% 89%;
 
   /* Primary action — Signal Teal #04C6BD (not body text) */
-  --primary: 177 96% 40%;
+  --primary: 177 97% 36%;
   --primary-foreground: 0 0% 100%;
-  --primary-hover: 177 96% 36%;
-  --primary-active: 177 90% 32%;
+  --primary-hover: 177 97% 32%;
+  --primary-active: 177 97% 28%;
   --brand-teal-bright: #2DE0C5;
   --brand-teal-deep: #009688;
 
   /* Secondary — System Mist */
-  --secondary: 190 27% 96%;
+  --secondary: 212 30% 95%;
   --secondary-foreground: 207 98% 20%;
 
   /* Muted — Mist / Slate */
-  --muted: 190 27% 96%;
-  --muted-foreground: 206 27% 35%; /* Operational Slate */
+  --muted: 212 33% 95%;
+  --muted-foreground: 214 22% 38%; /* same grey as portal-page.css */
 
   /* Accent — Inspect Navy for structure */
   --accent: 207 98% 20%;
@@ -85,7 +98,7 @@
   --info-foreground: 0 0% 100%;
 
   /* Input & Ring */
-  --input: 190 18% 86%;
+  --input: 211 27% 83%;
   --ring: 177 96% 40%;
 
   /* Charts — brand-aligned */
@@ -95,18 +108,17 @@
   --chart-4: 40 87% 62%; /* Warning */
   --chart-5: 207 55% 45%; /* Info */
 
-  /* Typography — Poppins headings, Inter UI/body (self-hosted) */
+  /* Typography — Inter throughout (self-hosted) */
   --font-sans: 'Inter', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, Arial, sans-serif;
-  --font-heading: 'Poppins', 'Inter', system-ui, Arial, sans-serif;
+  --font-heading: var(--font-sans);
   --font-serif: Georgia, 'Times New Roman', serif;
   --font-mono: ui-monospace, 'SF Mono', Menlo, Monaco, Consolas, 'Courier New', monospace;
 
   /* Border Radius — softly rounded digital layouts */
-  /* Workspace radii — soft 6–8px ops console (template) */
-  --radius: 0.5rem; /* 8px */
-  --radius-button: 0.5rem; /* 8px */
-  --radius-card: 0.5rem; /* 8px */
-  --radius-input: 0.5rem; /* 8px */
+  --radius: 0.625rem;
+  --radius-button: 0.625rem;
+  --radius-card: 0.875rem;
+  --radius-input: 0.625rem;
 
   /* Soft Shadows */
   --shadow-2xs: 0 1px 2px 0 rgb(0 0 0 / 0.02);
@@ -117,21 +129,21 @@
   --shadow-lg: 0 8px 20px -4px rgb(0 0 0 / 0.10), 0 4px 8px -4px rgb(0 0 0 / 0.05);
   --shadow-xl: 0 12px 28px -6px rgb(0 0 0 / 0.12), 0 6px 12px -6px rgb(0 0 0 / 0.06);
   --shadow-2xl: 0 20px 40px -8px rgb(0 0 0 / 0.14), 0 8px 16px -8px rgb(0 0 0 / 0.07);
-  --shadow-card: 0 2px 8px 0 rgb(1 55 101 / 0.06);
-  --shadow-card-hover: 0 8px 20px -4px rgb(1 55 101 / 0.10);
-  --shadow-dialog: 0 16px 40px -8px rgb(1 55 101 / 0.16);
+  --shadow-card: 0 14px 32px -22px rgb(1 55 101 / 0.36), 0 0 0 1px rgb(1 55 101 / 0.06), inset 0 1px 0 #fff;
+  --shadow-card-hover: 0 18px 36px -20px rgb(1 55 101 / 0.42), 0 0 0 1px rgb(1 55 101 / 0.09), inset 0 1px 0 #fff;
+  --shadow-dialog: 0 28px 60px -20px rgb(1 55 101 / 0.42), 0 0 0 1px rgb(1 55 101 / 0.07), inset 0 1px 0 #fff;
   --shadow-brand-cta: none;
   --shadow-brand-cta-hover: none;
   --shadow-brand-cta-active: none;
 
   /* Soft-glass surfaces (PortfolioEntityCard language) */
-  --surface-glass: hsl(0 0% 100% / 0.82);
-  --surface-glass-strong: hsl(0 0% 100% / 0.92);
-  --surface-glass-border: hsl(190 18% 88% / 0.70);
-  --surface-glass-blur: 12px;
-  --surface-glass-wash: hsl(190 27% 96% / 0.55);
-  --motion-lift-entity: -4px;
-  --motion-lift-panel: -2px;
+  --surface-glass: hsl(0 0% 100% / 0.62);
+  --surface-glass-strong: hsl(0 0% 100% / 0.93);
+  --surface-glass-border: hsl(0 0% 100% / 0.85);
+  --surface-glass-blur: 16px;
+  --surface-glass-wash: hsl(0 0% 100% / 0.66);
+  --motion-lift-entity: -3px;
+  --motion-lift-panel: 0px;
   --motion-lift-row: -1px;
   --motion-duration: 200ms;
   --motion-ease: cubic-bezier(0.22, 1, 0.36, 1);
@@ -410,7 +422,7 @@
     border-color: var(--surface-glass-border) !important;
     border-width: 1px;
     border-style: solid;
-    border-radius: 0.75rem; /* rounded-xl */
+    border-radius: 0.875rem;
     box-shadow: var(--shadow-card);
     backdrop-filter: blur(var(--surface-glass-blur));
     -webkit-backdrop-filter: blur(var(--surface-glass-blur));
@@ -418,7 +430,7 @@
 
   .surface-glass-row {
     background-color: var(--surface-glass-wash);
-    border: 1px solid var(--surface-glass-border);
+    border: 1px solid hsl(var(--border));
     border-radius: 0.75rem;
     transition:
       background-color var(--motion-duration) var(--motion-ease),
@@ -474,18 +486,6 @@
     overflow-x: clip;
   }
 
-  .billing-page::before {
-    content: "";
-    pointer-events: none;
-    position: absolute;
-    inset: 0 0 auto;
-    height: 22rem;
-    z-index: 0;
-    background:
-      radial-gradient(ellipse 70% 80% at 12% 0%, hsl(177 96% 40% / 0.16), transparent 62%),
-      radial-gradient(ellipse 55% 70% at 92% 8%, hsl(207 98% 28% / 0.1), transparent 58%);
-  }
-
   .billing-page > * {
     position: relative;
     z-index: 1;
@@ -493,24 +493,20 @@
 
   .billing-glass-hero,
   .billing-glass-card,
-  .billing-glass-banner,
-  .billing-glass-header {
+  .billing-glass-banner {
     position: relative;
     overflow: hidden;
-    border: 1px solid hsl(190 18% 68% / 0.9);
+    border: 1px solid var(--surface-glass-border);
     background:
       linear-gradient(145deg, hsl(0 0% 100% / 0.78) 0%, hsl(177 42% 97% / 0.42) 48%, hsl(0 0% 100% / 0.58) 100%);
-    box-shadow:
-      0 18px 40px -24px rgb(1 55 101 / 0.28),
-      inset 0 1px 0 hsl(0 0% 100% / 0.72);
+    box-shadow: var(--shadow-card);
     backdrop-filter: blur(18px) saturate(1.25);
     -webkit-backdrop-filter: blur(18px) saturate(1.25);
   }
 
   .dark .billing-glass-hero,
   .dark .billing-glass-card,
-  .dark .billing-glass-banner,
-  .dark .billing-glass-header {
+  .dark .billing-glass-banner {
     border-color: hsl(207 28% 42% / 0.9);
     background:
       linear-gradient(145deg, hsl(207 55% 16% / 0.78) 0%, hsl(177 40% 14% / 0.42) 50%, hsl(207 50% 12% / 0.62) 100%);
@@ -520,26 +516,20 @@
   }
 
   .billing-glass-hero {
-    border-radius: 1.35rem;
+    border-radius: var(--radius-card);
     padding: 1.25rem;
   }
 
   .billing-glass-card {
-    border-radius: 1.15rem;
+    border-radius: var(--radius-card);
   }
 
   .billing-glass-banner {
     border-radius: 1rem;
   }
 
-  .billing-glass-header {
-    border-radius: 1.15rem;
-    padding: 1rem 1.15rem;
-  }
-
   .billing-glass-hero::before,
-  .billing-glass-card::before,
-  .billing-glass-header::before {
+  .billing-glass-card::before {
     content: "";
     position: absolute;
     inset: 0;
@@ -548,27 +538,21 @@
   }
 
   .dark .billing-glass-hero::before,
-  .dark .billing-glass-card::before,
-  .dark .billing-glass-header::before {
+  .dark .billing-glass-card::before {
     background: linear-gradient(115deg, hsl(0 0% 100% / 0.08), transparent 40%);
   }
 
   .billing-glass-card > *,
-  .billing-glass-hero > *,
-  .billing-glass-header > * {
+  .billing-glass-hero > * {
     position: relative;
     z-index: 1;
-  }
-
-  .billing-section-title {
-    letter-spacing: -0.02em;
   }
 
   .billing-metric {
     position: relative;
     z-index: 1;
-    border-radius: 1rem;
-    border: 1px solid hsl(190 16% 64% / 0.95);
+    border-radius: 0.75rem;
+    border: 1px solid hsl(var(--input));
     background: hsl(0 0% 100% / 0.72);
     padding: 0.9rem 1rem;
     box-shadow: inset 0 1px 0 hsl(0 0% 100% / 0.55);
@@ -644,9 +628,10 @@
   .app-canvas {
     background-color: var(--brand-mist);
     background-image:
-      radial-gradient(ellipse 90% 55% at 0% -10%, hsl(177 96% 40% / 0.07), transparent 55%),
-      radial-gradient(ellipse 70% 45% at 100% 0%, hsl(207 98% 20% / 0.05), transparent 50%),
-      linear-gradient(180deg, hsl(190 27% 97%) 0%, var(--brand-mist) 40%, hsl(190 20% 95%) 100%);
+      radial-gradient(520px 420px at 6% 60px, rgba(4, 198, 189, 0.24), transparent 70%),
+      radial-gradient(620px 460px at 96% 120px, rgba(1, 55, 101, 0.17), transparent 70%),
+      radial-gradient(560px 520px at 60% 620px, rgba(4, 198, 189, 0.14), transparent 70%),
+      radial-gradient(720px 620px at 10% 1200px, rgba(95, 130, 179, 0.18), transparent 70%);
   }
 
   .dark .app-canvas {

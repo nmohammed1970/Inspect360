@@ -49,7 +49,7 @@ function formatShortDate(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export default function LegalPage() {
@@ -207,7 +207,7 @@ export default function LegalPage() {
     <BmSection
       icon={Scale}
       title="Lease & legal"
-      description="Case routing and lease register metadata. No automated legal conclusions."
+      description="Legal cases and lease details for your blocks. The system never gives legal conclusions."
       testId="page-bm-legal"
     >
       <BmPanel title="Block filter">
@@ -305,7 +305,7 @@ export default function LegalPage() {
             </div>
           </BmPanel>
           {cases.length === 0 ? (
-            <BmEmptyState icon={Scale} title="No legal cases" description="Create a typed case against a block." />
+            <BmEmptyState icon={Scale} title="No legal cases" description="Create the first case for a block." />
           ) : (
             <BmListSection title="Cases" count={cases.length}>
               {cases.map((c) => {
@@ -348,7 +348,7 @@ export default function LegalPage() {
         </TabsContent>
 
         <TabsContent value="transfers" className="space-y-3">
-          <BmPanel title="Ownership transfer" description="Updates stakeholder roles and revokes former portal access.">
+          <BmPanel title="Ownership transfer" description="Updates who owns what and removes the former owner’s portal access.">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4 items-end">
               <BmContactSelect
                 label="From contact *"
@@ -372,7 +372,7 @@ export default function LegalPage() {
               </Button>
             </div>
           </BmPanel>
-          <BmPanel title="Export sales pack" description="Restricted/private docs redacted unless authorised.">
+          <BmPanel title="Export sales pack" description="Private documents are hidden unless you’re authorised to include them.">
             <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3 items-end">
               <div className="space-y-2">
                 <Label>Title</Label>
@@ -430,7 +430,7 @@ export default function LegalPage() {
         </TabsContent>
 
         <TabsContent value="cosec" className="space-y-3">
-          <BmPanel title="Board / filing tracker" description="Track actions — does not auto-submit filings.">
+          <BmPanel title="Board / filing tracker" description="Track what needs doing. Nothing is filed automatically.">
             <div className="flex gap-2">
               <Input
                 value={coSecTitle}
@@ -456,7 +456,7 @@ export default function LegalPage() {
         </TabsContent>
 
         <TabsContent value="kyc" className="space-y-3">
-          <BmPanel title="Ownership / KYC review" description="Identity docs stay restricted.">
+          <BmPanel title="Ownership and identity checks" description="Identity documents stay restricted.">
             <div className="flex flex-col gap-3 sm:flex-row sm:items-end">
               <div className="min-w-0 flex-1">
                 <BmContactSelect

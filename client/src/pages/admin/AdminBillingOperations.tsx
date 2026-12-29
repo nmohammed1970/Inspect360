@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Loader2, ShieldCheck } from "lucide-react";
@@ -14,6 +15,7 @@ import { formatCount, formatDate, formatGbp, plural, postJson, readable } from "
 import { queryClient, type ApiError } from "@/lib/queryClient";
 import { pagePad, tabsListScroll } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
+import { BillingInvoicesTab } from "./BillingInvoicesTab";
 
 const BASE = "/api/admin/billing";
 
@@ -21,21 +23,25 @@ export default function AdminBillingOperations() {
   const { data: me } = useQuery<{ canManagePricing: boolean }>({ queryKey: ["/api/admin/me"] });
   if (!me) return null;
   return (
-    <div className={cn("mx-auto min-w-0 max-w-6xl space-y-6", pagePad)}>
+    <div className={cn("min-w-0 space-y-6", pagePad)}>
       <PageHeader icon={ShieldCheck} title="Billing operations" description="Problems to review, what customers cost to serve, and who changed what." />
       {me.canManagePricing ? (
         <Tabs defaultValue="exceptions">
           <TabsList className={tabsListScroll}>
             <TabsTrigger value="exceptions">To review</TabsTrigger>
+            <TabsTrigger value="invoices">Invoices</TabsTrigger>
             <TabsTrigger value="margin">Margin</TabsTrigger>
             <TabsTrigger value="reconcile">Reconcile</TabsTrigger>
             <TabsTrigger value="costs">Costs</TabsTrigger>
+            <TabsTrigger value="ai-limits">AI limits</TabsTrigger>
             <TabsTrigger value="audit">Audit</TabsTrigger>
           </TabsList>
           <TabsContent value="exceptions" className="mt-4"><Exceptions /></TabsContent>
+          <TabsContent value="invoices" className="mt-4"><BillingInvoicesTab /></TabsContent>
           <TabsContent value="margin" className="mt-4"><Margin /></TabsContent>
           <TabsContent value="reconcile" className="mt-4"><Reconcile /></TabsContent>
           <TabsContent value="costs" className="mt-4"><CostEvents /></TabsContent>
+          <TabsContent value="ai-limits" className="mt-4"><AiLimitsTab /></TabsContent>
           <TabsContent value="audit" className="mt-4"><Audit /></TabsContent>
         </Tabs>
       ) : (
@@ -218,13 +224,33 @@ function AssumptionsForm({ assumptions }: { assumptions: Assumptions }) {
 
 type Finding = { type: string; organizationId?: string; [key: string]: unknown };
 
+const FINDING_NAMES: Record<string, string> = {
+  payment_not_recorded: "Paid in Stripe but not recorded here",
+  refund_not_recorded: "Refunded in Stripe but not recorded here",
+  several_subscriptions: "More than one running subscription in Stripe",
+  check_incomplete: "Too many payments or refunds to check them all",
+};
+
+function FindingDetails({ details }: { details: Record<string, unknown> }) {
+  if (typeof details.amountMinor !== "number") {
+    return <span className="block text-muted-foreground">{Object.entries(details).map(([k, v]) => `${k}: ${String(v)}`).join(", ")}</span>;
+  }
+  const { amountMinor, currency, date, url, invoice, charge } = details as Record<string, any>;
+  return (
+    <span className="block text-muted-foreground">
+      {formatGbp(amountMinor, currency)} on {formatDate(date)}, {invoice ? `invoice ${invoice}` : `payment ${charge}`}
+      {url ? <> · <a href={url} target="_blank" rel="noopener noreferrer" className="text-primary underline underline-offset-2">{invoice ? "Open invoice" : "Open receipt"}</a></> : null}
+    </span>
+  );
+}
+
 function Reconcile() {
   const run = useMutation<{ checked: number; mismatchCount: number; findings: Finding[] }, ApiError, boolean>({
     mutationFn: (compareWithStripe) => postJson(`${BASE}/reconcile`, { compareWithStripe }),
   });
   return (
     <div className="space-y-4 text-sm">
-      <p className="text-muted-foreground">Compares what we hold with what customers use and pay for. It reports differences and never changes anything.</p>
+      <p className="text-muted-foreground">Compares what we hold with what customers use and pay for. It reports differences and never changes anything. Checking against Stripe also looks for payments and refunds of the last 90 days that were not recorded here, and can take a few minutes.</p>
       <div className="flex flex-wrap gap-2">
         <Button disabled={run.isPending} onClick={() => run.mutate(false)}>Check our records</Button>
         <Button variant="outline" disabled={run.isPending} onClick={() => run.mutate(true)}>Check against Stripe</Button>
@@ -235,11 +261,11 @@ function Reconcile() {
         <div className="space-y-3" role="status">
           <p>{plural(run.data.checked, "subscription")} checked, {plural(run.data.mismatchCount, "difference")} found.</p>
           <ul className="space-y-2">
-            {run.data.findings.map(({ type, organizationId, ...details }, i) => (
+            {run.data.findings.map(({ type, organizationId, organizationName, ...details }, i) => (
               <li key={i} className="break-words rounded-md border p-3">
-                <span className="font-medium">{readable(type)}</span>
-                {organizationId ? <span className="block text-xs text-muted-foreground">Organisation {organizationId}</span> : null}
-                <span className="block text-muted-foreground">{Object.entries(details).map(([k, v]) => `${k}: ${String(v)}`).join(", ")}</span>
+                <span className="font-medium">{FINDING_NAMES[type] ?? readable(type)}</span>
+                {organizationId ? <span className="block text-xs text-muted-foreground">{organizationName ? `${organizationName}, ` : ""}organisation {organizationId}</span> : null}
+                <FindingDetails details={details} />
               </li>
             ))}
           </ul>
@@ -279,6 +305,82 @@ function CostEvents() {
   );
 }
 
+type AiLimits = { companyDailyRequests: number; overallDailyRequests: number; analysesPerInspection: number };
+type AiUsage = { day: string; limits: AiLimits; overallUsed: number; companies: Array<{ organizationId: string; name: string; used: number }> };
+const AI_LIMIT_FIELDS = [
+  ["companyDailyRequests", "One company, requests per day"],
+  ["overallDailyRequests", "All companies together, requests per day"],
+  ["analysesPerInspection", "Full AI analyses of one inspection"],
+] as const;
+
+function AiLimitsTab() {
+  const { data, notice } = useList<AiUsage>(`${BASE}/ai-limits`);
+  if (!data) return notice;
+  return (
+    <div className="space-y-6">
+      <AiLimitsForm limits={data.limits} />
+      <Card className="shadow-none">
+        <CardHeader>
+          <CardTitle className="text-lg">Used today</CardTitle>
+          <CardDescription>{formatCount(data.overallUsed)} of {formatCount(data.limits.overallDailyRequests)} requests across all companies. The count starts again at midnight (UTC).</CardDescription>
+        </CardHeader>
+        <CardContent>
+          {data.companies.length === 0 ? <Empty>No company has used AI today.</Empty> : (
+            <Table>
+              <TableHeader><TableRow><TableHead>Company</TableHead><TableHead className="text-right">Requests</TableHead></TableRow></TableHeader>
+              <TableBody>
+                {data.companies.map((c) => (
+                  <TableRow key={c.organizationId}>
+                    <TableCell>{c.name}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatCount(c.used)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          )}
+        </CardContent>
+      </Card>
+    </div>
+  );
+}
+
+function AiLimitsForm({ limits }: { limits: AiLimits }) {
+  const { toast } = useToast();
+  const [form, setForm] = useState<Record<string, string>>({});
+  useEffect(() => {
+    setForm(Object.fromEntries(AI_LIMIT_FIELDS.map(([key]) => [key, String(limits[key])])));
+  }, [limits]);
+  const values = Object.fromEntries(AI_LIMIT_FIELDS.map(([key]) => [key, /^\d{1,7}$/.test(form[key] ?? "") ? Number(form[key]) : null]));
+  const valid = Object.values(values).every((v) => v !== null);
+  const save = useMutation<unknown, ApiError>({
+    mutationFn: () => postJson(`${BASE}/ai-limits`, values, "PUT"),
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: [`${BASE}/ai-limits`] });
+      toast({ title: "AI limits saved" });
+    },
+  });
+  return (
+    <Card className="shadow-none">
+      <CardHeader>
+        <CardTitle className="text-lg">AI limits</CardTitle>
+        <CardDescription>One request is one inspection point, chat message or document. A generated picture counts as ten. At 80% of a daily limit you get an entry under To review. 0 switches AI off.</CardDescription>
+      </CardHeader>
+      <CardContent className="space-y-4">
+        <div className="grid items-end gap-4 sm:grid-cols-3">
+          {AI_LIMIT_FIELDS.map(([key, label]) => (
+            <div key={key} className="space-y-1.5">
+              <Label htmlFor={`ai-${key}`}>{label}</Label>
+              <Input id={`ai-${key}`} inputMode="numeric" value={form[key] ?? ""} onChange={(e) => setForm((f) => ({ ...f, [key]: e.target.value }))} />
+            </div>
+          ))}
+        </div>
+        {save.isError ? <p role="alert" className="text-sm text-destructive">{save.error.message}</p> : null}
+        <Button disabled={!valid || save.isPending} onClick={() => save.mutate()}>Save limits</Button>
+      </CardContent>
+    </Card>
+  );
+}
+
 type AuditEntry = { id: string; actorType: string; actorId: string | null; organizationId: string | null; action: string; beforeJson: unknown; afterJson: unknown; createdAt: string };
 
 function Audit() {
@@ -292,7 +394,7 @@ function Audit() {
           <li key={a.id} className="rounded-md border p-3 text-sm">
             <div className="flex flex-wrap justify-between gap-2">
               <span className="font-medium">{readable(a.action)}</span>
-              <span className="text-muted-foreground">{new Date(a.createdAt).toLocaleString("en-GB")}</span>
+              <span className="text-muted-foreground">{new Date(a.createdAt).toLocaleString("en-GB", DATE_TIME)}</span>
             </div>
             <p className="break-all text-xs text-muted-foreground">
               {readable(a.actorType)}{a.actorId ? ` ${a.actorId}` : ""}{a.organizationId ? `, organisation ${a.organizationId}` : ""}

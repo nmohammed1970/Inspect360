@@ -5,6 +5,7 @@ import {
   accrueCommissionFromCollection,
   estimateEligibleLicenceMinorFromInvoice,
 } from "./commissionEngine";
+import { invoiceSubscriptionId } from "../billing/managedUnitStripe";
 
 /**
  * Accrue Partner Programme commission for a paid Stripe subscription invoice.
@@ -83,7 +84,7 @@ export async function tryAccruePartnerCommissionForPaidInvoice(input: {
       ? new Date(invoice.lines.data[0].period.end * 1000)
       : null);
 
-  const eligible = await estimateEligibleLicenceMinorFromInvoice(invoice, planCode);
+  const eligible = await estimateEligibleLicenceMinorFromInvoice(invoice);
   const result = await accrueCommissionFromCollection({
     customerOrganizationId: input.organizationId,
     providerInvoiceId: String(invoice.id),
@@ -135,10 +136,7 @@ async function resolvePlanCodeFromStripeInvoice(
   const invMeta = fromMeta(invoice.metadata);
   if (invMeta.planCode) return invMeta;
 
-  const subId =
-    typeof invoice.subscription === "string"
-      ? invoice.subscription
-      : invoice.subscription?.id || null;
+  const subId = invoiceSubscriptionId(invoice);
   if (!subId) return { planCode: null, cycle: null };
 
   try {

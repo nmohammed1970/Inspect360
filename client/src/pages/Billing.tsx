@@ -30,6 +30,7 @@ import {
   type CompanyModuleKey,
 } from "@shared/companyModules";
 import { ManagedUnitBillingPanel, useManagedOverview } from "@/components/ManagedUnitBillingPanel";
+import { formatBillingDateUtcLocale } from "@shared/billingClock";
 import { AutoTopupCard } from "@/components/billing/AutoTopupCard";
 import { formatGbp, refreshBilling, usePublicPricing } from "@/lib/billing";
 import { useAuth } from "@/hooks/useAuth";
@@ -47,6 +48,7 @@ const PLAN_LABELS: Record<string, string> = {
 
 /** Operators are priced by managed unit; only inspection companies choose a plan here. */
 const PLAN_TAB = "ai_inspections";
+const PAYG_PLAN = "ai_payg";
 
 /** Same order as Settings → Internal Modules. */
 const PLAN_CARD_MODULE_ORDER: CompanyModuleKey[] = [
@@ -116,6 +118,12 @@ function planLabel(code?: string | null, fallbackName?: string | null) {
   return PLAN_LABELS[code] || code.replace(/^pm_|^ai_/, "").replace(/_/g, " ");
 }
 
+const PAYMENT_ISSUE_STATUSES = new Set(["past_due", "unpaid", "grace", "grace_expired", "read_only"]);
+
+/** Billing periods are exact instants, so show the same calendar day to everyone. */
+const billingDate = (value?: string | null) =>
+  value ? formatBillingDateUtcLocale(value, "en-GB").replace(" UTC", "") : null;
+
 function statusMeta(status?: string | null) {
   const s = (status || "unknown").toLowerCase();
   // Legacy "trialing" (purchase trial removed) is shown as Active.
@@ -131,9 +139,9 @@ function statusMeta(status?: string | null) {
       className: "bg-amber-500/15 text-amber-800 border-amber-500/30 dark:text-amber-400",
     };
   }
-  if (s === "past_due" || s === "read_only" || s === "unpaid") {
+  if (PAYMENT_ISSUE_STATUSES.has(s)) {
     return {
-      label: s === "read_only" ? "Read-only" : "Payment issue",
+      label: s === "read_only" || s === "grace_expired" ? "Read-only" : "Payment issue",
       className: "bg-destructive/15 text-destructive border-destructive/30",
     };
   }
@@ -158,6 +166,7 @@ export default function Billing() {
   const [topupBusy, setTopupBusy] = useState<string | null>(null);
   const [billingCycle, setBillingCycle] = useState<"monthly" | "yearly">("monthly");
   const [cycleTouched, setCycleTouched] = useState(false);
+  const [keepPlanBusy, setKeepPlanBusy] = useState(false);
 
   const {
     data: balance,
@@ -365,6 +374,12 @@ export default function Billing() {
 
   async function startCheckout(planCode: string) {
     setCheckoutBusy(planCode);
+    if (planCode === PAYG_PLAN) {
+      // A one-off pack, not a subscription.
+      await startTopup("payg_10");
+      setCheckoutBusy(null);
+      return;
+    }
     try {
       // Existing subscribers change in-place (proration). New Checkout would fail / duplicate.
       const canChangeInPlace =
@@ -392,8 +407,10 @@ export default function Billing() {
           toast({
             title: "Plan upgraded",
             description:
-              "Your plan and included modules are active now. Any charge due was completed (or deferred to after trial).",
+              "Your new plan and its extra credits are active now. The charge is in your invoices below.",
           });
+        } else if (data.mode === "downgrade_canceled") {
+          toast({ title: "Plan change cancelled", description: "You are staying on your current plan." });
         } else if (data.mode === "upgrade_pending_payment") {
           toast({
             title: "Upgrade payment processing",
@@ -403,7 +420,9 @@ export default function Billing() {
         } else if (data.mode === "downgrade_scheduled") {
           toast({
             title: "Downgrade scheduled",
-            description: "Your new plan takes effect at the end of the current billing period.",
+            description: data.effectiveAt
+              ? `Your new plan and price start on ${billingDate(data.effectiveAt)}. Nothing changes before then.`
+              : "Your new plan takes effect at the end of the current billing period.",
           });
         } else {
           toast({ title: "Plan updated" });
@@ -428,6 +447,19 @@ export default function Billing() {
       });
     } finally {
       setCheckoutBusy(null);
+    }
+  }
+
+  async function keepCurrentPlan() {
+    setKeepPlanBusy(true);
+    try {
+      await apiRequest("POST", "/api/billing/v2/change-plan/cancel-scheduled");
+      await refreshBilling();
+      toast({ title: "Plan change cancelled", description: "You are staying on your current plan." });
+    } catch (e: any) {
+      toast({ title: "Could not cancel the change", description: e.message, variant: "destructive" });
+    } finally {
+      setKeepPlanBusy(false);
     }
   }
 
@@ -508,6 +540,9 @@ export default function Billing() {
   const pendingPlanCode = (v2?.subscription?.pendingPlanCode as string | undefined) || null;
   const pendingCycle = (v2?.subscription?.pendingCycle as string | undefined) || null;
   const hasPendingUpgrade = Boolean(pendingPlanCode);
+  const scheduledPlanCode = (v2?.subscription?.scheduledPlanCode as string | undefined) || null;
+  const scheduledCycle = (v2?.subscription?.scheduledCycle as string | undefined) || v2?.subscription?.cycle || null;
+  const periodEndDate = billingDate(v2?.subscription?.periodEnd);
 
   if (isLoading) {
     return (
@@ -528,7 +563,6 @@ export default function Billing() {
   return (
     <div className={cn("billing-page container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
         <PageHeader
-          className="billing-glass-header"
           icon={CreditCard}
           title="Billing & subscription"
           titleTestId="text-page-title"
@@ -653,10 +687,31 @@ export default function Billing() {
               </div>
                     {v2?.subscription?.cancelAtPeriodEnd ? (
                       <p className="text-sm text-amber-700 dark:text-amber-400">
-                        Cancels at the end of the current billing period.
+                        Cancels {periodEndDate ? `on ${periodEndDate}` : "at the end of the current billing period"}.
                       </p>
                     ) : null}
-                    {(subStatus === "past_due" || subStatus === "read_only") && (
+                    {scheduledPlanCode ? (
+                      <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5" data-testid="notice-scheduled-plan">
+                        <p className="text-sm text-amber-700 dark:text-amber-400">
+                          Changes to {planLabel(scheduledPlanCode)}
+                          {scheduledCycle ? ` (${scheduledCycle})` : ""}{" "}
+                          {periodEndDate ? `on ${periodEndDate}` : "at the end of the current billing period"}. You keep
+                          your current plan until then.
+                        </p>
+                        {isOwner ? (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={keepCurrentPlan}
+                            disabled={keepPlanBusy}
+                            data-testid="button-keep-current-plan"
+                          >
+                            {keepPlanBusy ? <Loader2 className="h-4 w-4 animate-spin" /> : "Keep my current plan"}
+                          </Button>
+                        ) : null}
+                      </div>
+                    ) : null}
+                    {PAYMENT_ISSUE_STATUSES.has(subStatus || "") && (
                       <p className="text-sm text-destructive font-medium">
                         Payment issue — update your payment method in Manage billing.
                       </p>
@@ -831,7 +886,7 @@ export default function Billing() {
           <div className="space-y-3">
             <div className="flex flex-col gap-2 sm:flex-row sm:items-end sm:justify-between">
               <div className="space-y-1">
-                <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   Account settings
                 </p>
                 <h2 className="billing-section-title text-xl md:text-2xl font-bold tracking-tight">
@@ -896,8 +951,10 @@ export default function Billing() {
                   const isCurrentCycle = isSamePlan && (subCycle || billingCycle) === billingCycle;
                   const isCycleChange = isSamePlan && !isCurrentCycle;
                   const isPendingTarget = pendingPlanCode === plan.code;
+                  const isScheduledTarget = scheduledPlanCode === plan.code && scheduledCycle === billingCycle;
                   const planCta = (() => {
                     if (isCurrentCycle) return "Current plan";
+                    if (isScheduledTarget) return periodEndDate ? `Starts ${periodEndDate}` : "Starts next period";
                     if (isPendingTarget || hasPendingUpgrade) {
                       return isPendingTarget ? "Payment pending" : "Upgrade pending";
                     }
@@ -931,8 +988,7 @@ export default function Billing() {
                             {isSamePlan ? <Badge variant="secondary">Current</Badge> : null}
                             {isPendingTarget ? (
                               <Badge
-                                variant="outline"
-                                className="border-amber-500/40 text-amber-800 dark:text-amber-400"
+                                variant="warning"
                               >
                                 Pending
                               </Badge>
@@ -956,7 +1012,7 @@ export default function Billing() {
                                 {formatGbp(discountedMinor(amount))}
                               </span>
                               <span className="text-sm font-normal text-muted-foreground">
-                                /{billingCycle === "yearly" ? "year" : "month"}
+                                {plan.code === PAYG_PLAN ? " for 10" : billingCycle === "yearly" ? "/year" : "/month"}
                               </span>
                             </div>
                             <p className="text-xs font-medium text-teal-800 dark:text-teal-300">
@@ -967,7 +1023,7 @@ export default function Billing() {
                           <p className="text-3xl font-bold tracking-tight">
                             {formatGbp(amount)}
                             <span className="text-sm font-normal text-muted-foreground">
-                              /{billingCycle === "yearly" ? "year" : "month"}
+                              {plan.code === PAYG_PLAN ? " for 10" : billingCycle === "yearly" ? "/year" : "/month"}
                             </span>
                           </p>
                         )}
@@ -1047,7 +1103,7 @@ export default function Billing() {
                                   : "outline"
                             }
                             disabled={
-                              checkoutBusy === plan.code || isCurrentCycle || hasPendingUpgrade
+                              checkoutBusy === plan.code || isCurrentCycle || isScheduledTarget || hasPendingUpgrade
                             }
                             onClick={() => startCheckout(plan.code)}
                           >
@@ -1230,7 +1286,7 @@ export default function Billing() {
                           </Badge>
                         </div>
                         <p className="text-xs text-muted-foreground mt-1">
-                          {format(new Date(inv.created * 1000), "dd MMM yyyy")}
+                          {format(new Date(inv.created * 1000), "d MMM yyyy")}
                         </p>
                       </div>
                       <p className="text-sm font-semibold tabular-nums shrink-0">

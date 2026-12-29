@@ -4,15 +4,12 @@ import { loadScanContext } from "./scanContext";
 import { scanBlockManagement } from "./rules/blockManagement";
 import { scanCommunications, scanHmo, scanMessages } from "./rules/commsHmo";
 import { scanAssets, scanQuotesAndInvoices, scanRent } from "./rules/financeAssets";
+import { scanInventory } from "./rules/inventory";
 import { scanManagement } from "./rules/management";
 import { scanCompliance } from "./rules/compliance";
 import { scanInspections, scanMaintenance, scanWorkOrders } from "./rules/operations";
 import { scanComparisons, scanPortfolio } from "./rules/portfolio";
 
-/**
- * Assist Inventory is not applicable: this codebase has no stock, reorder,
- * or inventory-request model. Do not emit stock alerts.
- */
 export async function collectRegistryCandidates(
   organizationId: string,
 ): Promise<MonitorCandidate[]> {
@@ -32,6 +29,7 @@ export async function collectRegistryCandidates(
     safeScan("hmo", () => scanHmo(ctx)),
     safeScan("block_management", () => scanBlockManagement(ctx)),
     safeScan("management", () => scanManagement(ctx)),
+    safeScan("inventory", () => scanInventory(ctx)),
   ]);
   return batches.flat();
 }

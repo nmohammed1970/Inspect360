@@ -1,3 +1,5 @@
+import { HeaderArt } from "@/components/HeaderArt";
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { PreviewableImage } from "@/components/ImagePreview";
 import {
   PropertyDepositPanel,
@@ -106,6 +108,8 @@ interface Property {
   address: string;
   blockId: string | null;
   blockName?: string;
+  /** Homes in an archived building can be viewed but not edited or inspected. */
+  blockArchived?: boolean;
   notes?: string | null;
   organizationId: string;
   imageUrl?: string | null;
@@ -199,6 +203,11 @@ interface ComplianceDoc {
   propertyId?: string | null;
   blockId?: string | null;
   sourceWorkOrderId?: string | null;
+  uploadedBy?: string | null;
+  evidenceReviewStatus?: string | null;
+  reviewedBy?: string | null;
+  reviewNotes?: string | null;
+  responsibleUserId?: string | null;
 }
 
 interface MaintenanceRequest {
@@ -781,13 +790,14 @@ export default function PropertyDetail() {
               <p className="text-xs text-muted-foreground" data-testid="text-reapit-source">
                 Source: Reapit
                 {reapitMapping.lastSyncedAt
-                  ? ` · last synced ${new Date(reapitMapping.lastSyncedAt).toLocaleString()}`
+                  ? ` · last synced ${new Date(reapitMapping.lastSyncedAt).toLocaleString("en-GB", DATE_TIME)}`
                   : ""}
               </p>
             )}
           </div>
         </div>
 
+        <HeaderArt />
         <div className="flex flex-wrap items-center gap-2 shrink-0 sm:pt-1">
           <Link href={`/reports/property-history?propertyId=${property.id}`}>
             <Button variant="outline" className="gap-2" data-testid="button-property-history-report">
@@ -804,12 +814,19 @@ export default function PropertyDetail() {
         </div>
       </div>
 
+      {property.blockArchived && (
+        <p role="status" className="rounded-xl border bg-card p-3 text-sm" data-testid="notice-building-archived">
+          This home is in an archived building, so it can only be viewed. To edit or inspect it, restore the building or
+          move the home out of it.
+        </p>
+      )}
+
       {/* Stats — left icon chips, theme colors only */}
-      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+      <div className="grid grid-cols-2 gap-2 sm:gap-3 xl:grid-cols-4">
         {tenanciesEnabled && (
           <Card className={cn(overviewCardClass, "h-full")}>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-4">
+              <span className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <Users className="h-4 w-4" />
               </span>
               <div className="min-w-0">
@@ -822,8 +839,8 @@ export default function PropertyDetail() {
 
         {complianceEnabled && (
           <Card className={cn(overviewCardClass, "h-full")}>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-4">
+              <span className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <CheckCircle2 className="h-4 w-4" />
               </span>
               <div className="min-w-0">
@@ -835,8 +852,8 @@ export default function PropertyDetail() {
         )}
 
         <Card className={cn(overviewCardClass, "h-full")}>
-          <CardContent className="flex items-center gap-3 p-4">
-            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+          <CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-4">
+            <span className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
               <ClipboardCheck className="h-4 w-4" />
             </span>
             <div className="min-w-0">
@@ -848,8 +865,8 @@ export default function PropertyDetail() {
 
         {maintenanceEnabled && (
           <Card className={cn(overviewCardClass, "h-full")}>
-            <CardContent className="flex items-center gap-3 p-4">
-              <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
+            <CardContent className="flex items-center gap-2.5 p-3 sm:gap-3 sm:p-4">
+              <span className="flex h-8 w-8 sm:h-10 sm:w-10 shrink-0 items-center justify-center rounded-xl bg-primary/10 text-primary">
                 <Wrench className="h-4 w-4" />
               </span>
               <div className="min-w-0">
@@ -881,11 +898,7 @@ export default function PropertyDetail() {
       >
         <TabsList
           id="property-detail-tabs"
-          className={cn(
-            tabsListScroll,
-            "h-auto max-w-full gap-0 rounded-none border-0 border-b border-border bg-transparent p-0",
-            "overflow-x-auto overscroll-x-contain",
-          )}
+          className={cn(tabsListScroll, "h-auto")}
         >
           {(
             [
@@ -909,12 +922,7 @@ export default function PropertyDetail() {
                 key={t.value}
                 value={t.value}
                 data-testid={t.testId}
-                className={cn(
-                  tabTriggerResponsive,
-                  "rounded-none border-0 border-b-2 border-transparent bg-transparent px-3 py-2.5 shadow-none ring-0",
-                  "data-[state=active]:border-primary data-[state=active]:bg-transparent data-[state=active]:text-primary data-[state=active]:shadow-none data-[state=active]:ring-0",
-                  "data-[state=inactive]:hover:bg-transparent data-[state=inactive]:hover:text-foreground",
-                )}
+                className={tabTriggerResponsive}
               >
                 <t.icon className="h-4 w-4 shrink-0" />
                 <span className="tab-label">{t.label}</span>
@@ -942,7 +950,7 @@ export default function PropertyDetail() {
                 canSeeReapitSource && reapitMapping
                   ? `Reapit${
                       reapitMapping.lastSyncedAt
-                        ? ` · last synced ${new Date(reapitMapping.lastSyncedAt).toLocaleString()}`
+                        ? ` · last synced ${new Date(reapitMapping.lastSyncedAt).toLocaleString("en-GB", DATE_TIME)}`
                         : ""
                     }`
                   : null
@@ -1048,7 +1056,7 @@ export default function PropertyDetail() {
                           <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
                             <div className="flex items-center gap-1">
                               <Calendar className="h-3 w-3" />
-                              <span>{new Date(inspection.scheduledDate).toLocaleDateString()}</span>
+                              <span>{new Date(inspection.scheduledDate).toLocaleDateString("en-GB", SHORT_DATE)}</span>
                             </div>
                             {inspection.inspectorName && (
                               <div className="flex items-center gap-1">
@@ -1136,7 +1144,7 @@ export default function PropertyDetail() {
         {/* Inventory Tab */}
         <TabsContent value="inventory" className="space-y-4">
           <div className="flex justify-between items-center">
-            <h2 className="text-xl font-semibold">Asset Inventory</h2>
+            <h2 className="text-xl font-semibold">Internal Inventory</h2>
             <Link href={`/asset-inventory?propertyId=${propertyId}`}>
               <Button data-testid="button-new-inventory" size="sm" className="text-xs md:text-sm h-8 md:h-10 px-2 md:px-4">
                 <Package className="mr-1 md:mr-2 h-3 w-3 md:h-4 md:w-4" />
@@ -1197,7 +1205,7 @@ export default function PropertyDetail() {
                         <CardDescription className="line-clamp-1">{item.description || item.category}</CardDescription>
                         <div className="flex flex-wrap gap-3 text-xs text-muted-foreground">
                           {item.datePurchased && (
-                            <span>Purchased: {new Date(item.datePurchased).toLocaleDateString()}</span>
+                            <span>Purchased: {new Date(item.datePurchased).toLocaleDateString("en-GB", SHORT_DATE)}</span>
                           )}
                           {item.expectedLifespanYears && (
                             <span>Lifespan: {item.expectedLifespanYears} years</span>
@@ -1279,6 +1287,11 @@ export default function PropertyDetail() {
                     propertyId: doc.propertyId ?? propertyId,
                     blockId: doc.blockId,
                     sourceWorkOrderId: doc.sourceWorkOrderId,
+                    uploadedBy: doc.uploadedBy,
+                    evidenceReviewStatus: doc.evidenceReviewStatus,
+                    reviewedBy: doc.reviewedBy,
+                    reviewNotes: doc.reviewNotes,
+                    responsibleUserId: doc.responsibleUserId,
                     createdAt: doc.createdAt || doc.uploadedAt,
                   }}
                   hideEntityChips
@@ -1338,7 +1351,7 @@ export default function PropertyDetail() {
                           <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground">
                             <div className="flex items-center gap-1">
                               <Calendar className="h-3 w-3" />
-                              <span>{new Date(request.createdAt).toLocaleDateString()}</span>
+                              <span>{new Date(request.createdAt).toLocaleDateString("en-GB", SHORT_DATE)}</span>
                             </div>
                             {request.reportedByName && (
                               <span>Reported by: {request.reportedByName}</span>
@@ -1439,13 +1452,13 @@ export default function PropertyDetail() {
                     </div>
                   )}
                   {selectedInventoryItem.location && (
-                    <div className="col-span-2">
+                    <div className="col-span-full">
                       <Label className="text-muted-foreground">Location</Label>
                       <p className="font-medium">{selectedInventoryItem.location}</p>
                     </div>
                   )}
                   {selectedInventoryItem.description && (
-                    <div className="col-span-2">
+                    <div className="col-span-full">
                       <Label className="text-muted-foreground">Description</Label>
                       <p className="font-medium">{selectedInventoryItem.description}</p>
                     </div>
@@ -1461,7 +1474,7 @@ export default function PropertyDetail() {
                     {selectedInventoryItem.datePurchased && (
                       <div>
                         <Label className="text-muted-foreground">Date Purchased</Label>
-                        <p className="font-medium">{new Date(selectedInventoryItem.datePurchased).toLocaleDateString()}</p>
+                        <p className="font-medium">{new Date(selectedInventoryItem.datePurchased).toLocaleDateString("en-GB", SHORT_DATE)}</p>
                       </div>
                     )}
                     {selectedInventoryItem.purchasePrice && (
@@ -1518,7 +1531,7 @@ export default function PropertyDetail() {
                     {selectedInventoryItem.warrantyExpiryDate && (
                       <div>
                         <Label className="text-muted-foreground">Warranty Expiry</Label>
-                        <p className="font-medium">{new Date(selectedInventoryItem.warrantyExpiryDate).toLocaleDateString()}</p>
+                        <p className="font-medium">{new Date(selectedInventoryItem.warrantyExpiryDate).toLocaleDateString("en-GB", SHORT_DATE)}</p>
                       </div>
                     )}
                   </div>
@@ -1533,17 +1546,17 @@ export default function PropertyDetail() {
                     {selectedInventoryItem.lastMaintenanceDate && (
                       <div>
                         <Label className="text-muted-foreground">Last Maintenance</Label>
-                        <p className="font-medium">{new Date(selectedInventoryItem.lastMaintenanceDate).toLocaleDateString()}</p>
+                        <p className="font-medium">{new Date(selectedInventoryItem.lastMaintenanceDate).toLocaleDateString("en-GB", SHORT_DATE)}</p>
                       </div>
                     )}
                     {selectedInventoryItem.nextMaintenanceDate && (
                       <div>
                         <Label className="text-muted-foreground">Next Maintenance</Label>
-                        <p className="font-medium">{new Date(selectedInventoryItem.nextMaintenanceDate).toLocaleDateString()}</p>
+                        <p className="font-medium">{new Date(selectedInventoryItem.nextMaintenanceDate).toLocaleDateString("en-GB", SHORT_DATE)}</p>
                       </div>
                     )}
                     {selectedInventoryItem.maintenanceNotes && (
-                      <div className="col-span-2">
+                      <div className="col-span-full">
                         <Label className="text-muted-foreground">Maintenance Notes</Label>
                         <p className="font-medium whitespace-pre-wrap">{selectedInventoryItem.maintenanceNotes}</p>
                       </div>

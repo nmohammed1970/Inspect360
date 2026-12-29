@@ -2,6 +2,7 @@ import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useRoute, Link, useLocation } from "wouter";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Badge } from "@/components/ui/badge";
@@ -228,9 +229,9 @@ export default function PropertyTenants() {
               <div>
                 <div className="text-muted-foreground text-xs">Lease Period</div>
                 <div>
-                  {leaseStartDate && locale.formatDate(leaseStartDate, "PPP")}
+                  {leaseStartDate && locale.formatDate(leaseStartDate, "d MMM yyyy")}
                   {leaseStartDate && leaseEndDate && " - "}
-                  {leaseEndDate && locale.formatDate(leaseEndDate, "PPP")}
+                  {leaseEndDate && locale.formatDate(leaseEndDate, "d MMM yyyy")}
                 </div>
               </div>
             </div>
@@ -288,33 +289,27 @@ export default function PropertyTenants() {
   return (
     <div className="container mx-auto p-6 space-y-6">
       {/* Header */}
-      <div>
-        <Link href="/properties">
-          <Button variant="ghost" className="mb-4" data-testid="button-back-to-properties">
-            <ArrowLeft className="mr-2 h-4 w-4" />
-            Back to Properties
+      <PageHeader
+        icon={Users}
+        leading={
+          <Button asChild variant="ghost" size="sm" data-testid="button-back-to-properties">
+            <Link href="/properties">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Properties
+            </Link>
           </Button>
-        </Link>
-
-        <div className="flex items-start justify-between">
-          <div>
-            <h1 className="text-3xl font-bold flex items-center gap-2">
-              <Users className="h-8 w-8 text-primary" />
-              Tenant Management
-            </h1>
-            <p className="text-muted-foreground mt-2">
-              {property.name} - {property.address}
-            </p>
-          </div>
-
+        }
+        title="Tenant Management"
+        description={`${property.name} - ${property.address}`}
+        actions={
           <AddTenantDialog propertyId={propertyId!}>
             <Button data-testid="button-add-tenant">
               <Plus className="h-4 w-4 mr-2" />
               Add Tenant
             </Button>
           </AddTenantDialog>
-        </div>
-      </div>
+        }
+      />
 
       {/* Stats Summary */}
       <div className="grid gap-4 md:grid-cols-3">

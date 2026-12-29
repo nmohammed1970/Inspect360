@@ -656,7 +656,7 @@ export default function Profile() {
                           {getDocumentTypeLabel(doc.documentType)}
                         </Badge>
                         {doc.expiryDate && (
-                          <span>Expires: {format(new Date(doc.expiryDate), "PP")}</span>
+                          <span>Expires: {format(new Date(doc.expiryDate), "d MMM yyyy")}</span>
                         )}
                       </div>
                     </div>

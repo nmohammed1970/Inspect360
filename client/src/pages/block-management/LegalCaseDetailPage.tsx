@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { useState } from "react";
@@ -70,7 +71,7 @@ export default function LegalCaseDetailPage() {
     <BmSection
       icon={Scale}
       title={<span className="capitalize">{String(c.caseType).replace(/_/g, " ")}</span>}
-      description="No automated legal conclusions — record professional review and approved responses only."
+      description="Record professional advice and approved replies here. The system never gives legal conclusions."
     >
       <div className="flex flex-wrap gap-2 text-sm">
         <ContextualLink
@@ -95,12 +96,13 @@ export default function LegalCaseDetailPage() {
               { href: "/block-management/legal", label: "Lease & legal" },
             ]}
           >
-            Hub case
+            Inbox case
           </ContextualLink>
         ) : null}
       </div>
 
       <BmPanel title="Checklist">
+        {!(c.checklistJson as any[])?.length && <p className="text-sm text-muted-foreground">Nothing here yet.</p>}
         <ul className="space-y-2 text-sm">
           {((c.checklistJson as any[]) || []).map((item, i) => (
             <li key={i} className="flex items-center gap-2">
@@ -181,10 +183,11 @@ export default function LegalCaseDetailPage() {
       </BmPanel>
 
       <BmPanel title="Timeline">
+        {!(c.timelineJson as any[])?.length && <p className="text-sm text-muted-foreground">Nothing here yet.</p>}
         <div className="space-y-2">
           {((c.timelineJson as any[]) || []).map((t, i) => (
             <BmMetaChip key={i}>
-              {t.at ? new Date(t.at).toLocaleString() : ""} · {t.event || t.status}
+              {t.at ? new Date(t.at).toLocaleString("en-GB", DATE_TIME) : ""} · {t.event || t.status}
             </BmMetaChip>
           ))}
         </div>

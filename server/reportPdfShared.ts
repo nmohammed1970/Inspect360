@@ -6,6 +6,7 @@
 import fs from "fs/promises";
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 import { ObjectStorageService } from "./objectStorage";
+import { REPORT_LINK_MS, signObjectUrl } from "./objectAccess";
 import { formatCurrency } from "@shared/countryUtils";
 import { resolveReportLogoUrl, REPORT_LOGO_ON_DARK, REPORT_LOGO_ON_LIGHT } from "./reportLogo";
 import {
@@ -61,13 +62,13 @@ export function sanitizeReportUrl(url: string, baseUrl?: string): string {
   const safeData = ["data:image/png", "data:image/jpeg", "data:image/jpg", "data:image/gif", "data:image/webp"];
   if (safeData.some((p) => lower.startsWith(p))) return trimmed;
   if (trimmed.startsWith("/") && baseUrl) {
-    return escapeHtml(`${baseUrl}${trimmed}`);
+    return escapeHtml(signObjectUrl(`${baseUrl}${trimmed}`, REPORT_LINK_MS, baseUrl));
   }
   const safeProtocols = ["https://", "http://"];
   if (!safeProtocols.some((p) => lower.startsWith(p))) {
     return "";
   }
-  return escapeHtml(trimmed);
+  return escapeHtml(signObjectUrl(trimmed, REPORT_LINK_MS, baseUrl));
 }
 
 const SAFE_DATA_IMAGE_PREFIXES = [
@@ -127,7 +128,7 @@ export async function resolveReportImageToDataUrl(
       return null;
     }
 
-    const response = await fetch(absoluteUrl, { headers: { Accept: "image/*" } });
+    const response = await fetch(signObjectUrl(absoluteUrl, REPORT_LINK_MS, baseUrl), { headers: { Accept: "image/*" } });
     if (!response.ok) {
       console.warn(`[Report PDF] Image fetch failed (${response.status}): ${absoluteUrl.substring(0, 120)}`);
       return null;
@@ -1030,7 +1031,7 @@ export async function logoToDataUrl(
     if (url.startsWith("/") && baseUrl) {
       absoluteUrl = `${baseUrl}${url}`;
     }
-    const response = await fetch(absoluteUrl, { headers: { Accept: "image/*" } });
+    const response = await fetch(signObjectUrl(absoluteUrl, REPORT_LINK_MS, baseUrl), { headers: { Accept: "image/*" } });
     if (!response.ok) {
       if (logoUrl) {
         return logoToDataUrl(null, baseUrl, variant);

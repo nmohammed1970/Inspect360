@@ -361,10 +361,12 @@ export function registerIvyRoutes(app: Express) {
     requireRole(...ivyRoles),
     requireIvyUser,
     async (req: any, res) => {
-      const messages = await listConversationMessages(
-        String(req.params.id),
-        req.ivyUser.organizationId,
-      );
+      const messages = await listConversationMessages({
+        conversationId: String(req.params.id),
+        organizationId: req.ivyUser.organizationId,
+        userId: req.ivyUser.id,
+      });
+      if (!messages) return res.status(404).json({ message: "Conversation not found" });
       res.json(messages);
     },
   );
@@ -542,6 +544,10 @@ export function registerIvyRoutes(app: Express) {
     requireRole(...ivyRoles),
     requireIvyUser,
     async (req: any, res) => {
+      if (req.query.stuck === "1") {
+        const { listStuckActJobs } = await import("./jobWorker");
+        return res.json(await listStuckActJobs(req.ivyUser.organizationId));
+      }
       const rows = await db
         .select()
         .from(ivyJobs)

@@ -62,7 +62,7 @@ export default function NewCase() {
           </Button>
         }
       />
-      <div className="rounded-lg border border-border/80 bg-card p-4 space-y-4">
+      <div className="surface-glass rounded-card p-4 space-y-4">
         <div className="space-y-2">
           <Label>Subject</Label>
           <Input value={subject} onChange={(e) => setSubject(e.target.value)} />

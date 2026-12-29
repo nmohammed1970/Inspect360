@@ -28,7 +28,7 @@ export function AdminLayout({ children }: AdminLayoutProps) {
             </div>
             <AdminProfileMenu />
           </header>
-          <main className="flex-1 overflow-auto bg-mist/40 dark:bg-background min-w-0">
+          <main className="flex-1 overflow-auto app-canvas min-w-0">
             {children}
           </main>
         </div>

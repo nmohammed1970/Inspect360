@@ -11,6 +11,7 @@ type ContextualLinkProps = {
   trail?: NavTrailEntry[];
   children: ReactNode;
   className?: string;
+  "data-testid"?: string;
   onClick?: (e: MouseEvent<HTMLAnchorElement>) => void;
 };
 
@@ -24,6 +25,7 @@ export function ContextualLink({
   onClick,
   children,
   className,
+  "data-testid": testId,
 }: ContextualLinkProps) {
   const [location] = useLocation();
 
@@ -38,7 +40,7 @@ export function ContextualLink({
   };
 
   return (
-    <Link href={href} onClick={handleClick} className={className}>
+    <Link href={href} onClick={handleClick} className={className} data-testid={testId}>
       {children as any}
     </Link>
   );

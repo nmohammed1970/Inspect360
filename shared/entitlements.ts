@@ -34,6 +34,7 @@ export const LOCKED_API_PREFIXES = [
   "/api/tenant/maintenance-requests",
   "/api/community",
   "/api/reapit",
+  "/api/imports",
 ] as const;
 
 /** App routes for the same modules, including tenant equivalents. */
@@ -45,11 +46,7 @@ export const LOCKED_APP_PATHS = [
   "/comparisons",
   "/maintenance",
   "/analytics",
-  "/disputes",
   "/community-moderation",
-  "/tenant/maintenance",
-  "/tenant/log-request",
-  "/tenant/requests",
   "/tenant/comparison-reports",
   "/tenant/inspection-review",
   "/tenant/check-in-review",
@@ -157,12 +154,45 @@ export function isCaptureAllowedWhenCreditsExpired(method: string, path: string)
   return false;
 }
 
+const OBJECT_UPLOAD_STEPS = ["POST /api/objects/upload", "PUT /api/objects/upload-direct", "PUT /api/objects/set-acl"];
+
+/**
+ * Stays open however the company's account stands (trial over, no credits, unpaid):
+ * a tenant can always report a repair and follow it, and staff can always answer an emergency.
+ * AI help is not included.
+ */
+export function isSafetyOpenPath(role: string | null | undefined, method: string, path: string): boolean {
+  const verb = method.toUpperCase() === "HEAD" ? "GET" : method.toUpperCase();
+  const call = `${verb} ${path.split("?")[0].replace(/\/+$/, "")}`;
+  if (role === "tenant") {
+    return (
+      /^(GET|POST) \/api\/tenant\/maintenance-requests(\/[^/]+\/messages)?$/.test(call) ||
+      call === "GET /api/tenant/maintenance-categories" ||
+      call === "POST /api/maintenance/quick" ||
+      call === "POST /api/communications/tenant/cases" ||
+      OBJECT_UPLOAD_STEPS.includes(call)
+    );
+  }
+  if (role === "owner" || role === "compliance" || role === "maintenance_admin") {
+    return (
+      call === "GET /api/maintenance/emergencies" ||
+      /^POST \/api\/maintenance\/emergencies\/[^/]+\/acknowledge$/.test(call)
+    );
+  }
+  return false;
+}
+
+/** What a tenant sees instead of anything about trials, credits or payment. */
+export const TENANT_LOCK_MESSAGE =
+  "This isn't available right now. You can still report a repair. For anything else, please contact your property manager.";
+
 export function isLockedAppPath(path: string): boolean {
   const bare = path.split("?")[0];
   return LOCKED_APP_PATHS.some((prefix) => bare === prefix || bare.startsWith(`${prefix}/`));
 }
 
-export function lockPayload(code: LockCode): { code: LockCode; message: string } {
+export function lockPayload(code: LockCode, role?: string | null): { code: LockCode; message: string } {
+  if (role === "tenant") return { code, message: TENANT_LOCK_MESSAGE };
   if (code === "CREDITS_EXPIRED") {
     return { code, message: "Your credits have expired." };
   }

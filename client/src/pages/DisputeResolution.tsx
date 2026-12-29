@@ -1,5 +1,6 @@
 import { useModules } from "@/hooks/use-modules";
 import { Button } from "@/components/ui/button";
+import { PageHeader } from "@/components/PageHeader";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { ShieldAlert, Gavel, Scale } from "lucide-react";
 import { cn } from "@/lib/utils";
@@ -32,10 +33,11 @@ export default function DisputeResolution() {
 
     return (
         <div className={cn("container mx-auto min-w-0 space-y-6", pagePad)}>
-            <div className="flex flex-col gap-2 min-w-0">
-                <h1 className="text-2xl sm:text-3xl font-bold break-words">Dispute Resolution Portal</h1>
-                <p className="text-muted-foreground break-words">Manage and resolve tenancy deposit disputes.</p>
-            </div>
+            <PageHeader
+                icon={ShieldAlert}
+                title="Dispute Resolution Portal"
+                description="Manage and resolve tenancy deposit disputes."
+            />
 
             <div className="grid gap-4 sm:gap-6 grid-cols-1 md:grid-cols-3">
                 <Card className="min-w-0">

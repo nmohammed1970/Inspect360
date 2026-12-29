@@ -26,6 +26,8 @@ function idempotencyKey(parts: string[]) {
   return createHash("sha256").update(parts.join("|")).digest("hex").slice(0, 48);
 }
 
+const DECISION_WINDOW_MS = 48 * 60 * 60 * 1000;
+
 function riskFlagsFor(actionType: string): string[] {
   const risk = getActionRisk(actionType);
   return risk === "low" ? [] : [risk];
@@ -70,12 +72,13 @@ async function persistProposal(input: {
     input.actionType,
     estimatedCostMinor,
   );
-  const key = idempotencyKey([
+  const keyParts = [
     input.organizationId,
     input.actionType,
     JSON.stringify(input.params),
     String(input.affected.map((a) => a.id).sort().join(",")),
-  ]);
+  ];
+  let key = idempotencyKey(keyParts);
 
   const [existing] = await db
     .select()
@@ -87,7 +90,18 @@ async function persistProposal(input: {
       ),
     )
     .limit(1);
-  if (existing) {
+  if (existing?.status === "approved") {
+    const err: any = new Error("That change is already approved and waiting to run.");
+    err.status = 409;
+    throw err;
+  }
+  const reusable =
+    !!existing &&
+    (existing.status === "pending" || existing.status === "draft") &&
+    (!existing.expiresAt || existing.expiresAt.getTime() > Date.now());
+  // Done, rejected, failed or expired: the same request is a new one now.
+  if (existing && !reusable) key = idempotencyKey([...keyParts, existing.id, String(Date.now())]);
+  if (existing && reusable) {
     return {
       proposal: existing,
       policy: {
@@ -125,21 +139,7 @@ async function persistProposal(input: {
     })
     .returning();
 
-  if (requiresApproval) {
-    await db.insert(ivyDecisions).values({
-      organizationId: input.organizationId,
-      proposalId: proposal.id,
-      title: `Approve: ${input.title}`,
-      decisionType: "manual_review",
-      status: "pending",
-      severity: riskFlagsFor(input.actionType)[0] === "safety" ? "critical" : "medium",
-      rationale: proposal.rationale,
-      evidenceJson: input.affected.slice(0, 20),
-      amountMinor: 0,
-      policyVersionId: policy.id,
-      dueAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
-    });
-  }
+  // The decision is created when the person confirms; a preview alone needs no approval.
 
   await writeIvyAudit({
     organizationId: input.organizationId,
@@ -266,6 +266,17 @@ async function confirmProposalInternal(input: {
     throw err;
   }
 
+  const [waitingJob] = await db
+    .select({ id: ivyJobs.id })
+    .from(ivyJobs)
+    .where(and(eq(ivyJobs.proposalId, proposal.id), eq(ivyJobs.status, "waiting_approval")))
+    .limit(1);
+  if (waitingJob) {
+    const err: any = new Error("That change is already waiting for approval in Decision Centre.");
+    err.status = 409;
+    throw err;
+  }
+
   const policy = await getCurrentPolicy(input.organizationId);
   if (!isActionPermitted(policy, proposal.actionType)) {
     const err: any = new Error(`Action ${proposal.actionType} is not permitted by policy`);
@@ -283,6 +294,8 @@ async function confirmProposalInternal(input: {
     .set({
       status: requiresApproval ? "pending" : "approved",
       requiresApproval,
+      // Stay valid for as long as the decision may wait.
+      ...(requiresApproval ? { expiresAt: new Date(Date.now() + DECISION_WINDOW_MS) } : {}),
       updatedAt: new Date(),
     })
     .where(eq(ivyActionProposals.id, proposal.id))
@@ -341,12 +354,12 @@ async function confirmProposalInternal(input: {
         title: `Approve: ${proposal.title}`,
         decisionType: "manual_review",
         status: "pending",
-        severity: "medium",
+        severity: riskFlagsFor(proposal.actionType)[0] === "safety" ? "critical" : "medium",
         rationale: proposal.rationale,
         evidenceJson: proposal.affectedRecordsJson || [],
         amountMinor: 0,
         policyVersionId: policy.id,
-        dueAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
+        dueAt: new Date(Date.now() + DECISION_WINDOW_MS),
       });
     }
   }

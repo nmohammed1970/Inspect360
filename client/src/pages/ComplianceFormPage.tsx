@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
+import { useCompliancePeople } from "@/components/CertificateReview";
 import { FormPageLayout } from "@/components/FormPageLayout";
 import { FormSection } from "@/components/FormSection";
 import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
@@ -36,6 +37,7 @@ const uploadSchema = z
     blockId: z.string().optional(),
     validFrom: z.string().min(1, "Valid from date is required"),
     expiryDate: z.string().min(1, "Expiry date is required"),
+    responsibleUserId: z.string().optional(),
   })
   .superRefine((data, ctx) => {
     if (!data.propertyId && !data.blockId) {
@@ -84,8 +86,10 @@ export default function ComplianceFormPage() {
       blockId: prefillBlockId,
       validFrom: new Date().toISOString().split("T")[0],
       expiryDate: "",
+      responsibleUserId: "",
     },
   });
+  const { people } = useCompliancePeople();
 
   const watchedBlockId = form.watch("blockId");
   const watchedType = form.watch("documentType");
@@ -141,6 +145,7 @@ export default function ComplianceFormPage() {
       expiryDate: existing.expiryDate
         ? new Date(existing.expiryDate as any).toISOString().split("T")[0]
         : "",
+      responsibleUserId: existing.responsibleUserId || "",
     });
     if (existing.documentUrl) setDocumentUrls([existing.documentUrl]);
   }, [existing, form]);
@@ -163,7 +168,9 @@ export default function ComplianceFormPage() {
         blockId: data.blockId || null,
         validFrom: data.validFrom || null,
         expiryDate: data.expiryDate || null,
-        documentUrl: documentUrls[0] || existing?.documentUrl,
+        responsibleUserId: data.responsibleUserId || null,
+        // When editing, the last file added replaces the one on record.
+        documentUrl: (docId ? documentUrls[documentUrls.length - 1] : documentUrls[0]) || existing?.documentUrl,
         documentUrls: documentUrls.length ? documentUrls : undefined,
         propertyIds:
           !docId && selectedPropertyIds.length > 0 ? selectedPropertyIds : undefined,
@@ -344,6 +351,28 @@ export default function ComplianceFormPage() {
                 {form.formState.errors.expiryDate.message}
               </p>
             ) : null}
+          </div>
+          <div>
+            <Label>Responsible person</Label>
+            <Select
+              value={people.some((person) => person.id === form.watch("responsibleUserId")) ? form.watch("responsibleUserId") : "everyone"}
+              onValueChange={(v) => form.setValue("responsibleUserId", v === "everyone" ? "" : v)}
+            >
+              <SelectTrigger data-testid="select-responsible-person">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="everyone">All owners and compliance staff</SelectItem>
+                {people.map((person) => (
+                  <SelectItem key={person.id} value={person.id}>
+                    {person.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Gets a reminder 60, 30 and 7 days before the certificate expires, and once it has expired.
+            </p>
           </div>
           <div className="md:col-span-2 space-y-2">
             <Label required={!docId}>File{docId ? " (optional replacement)" : ""}</Label>

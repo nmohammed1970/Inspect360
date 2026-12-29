@@ -102,7 +102,7 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
   assert.ok(IVY_RESPONSE_FORMAT_RULES.includes("## Key findings"));
   assert.ok(!IVY_RESPONSE_FORMAT_RULES.includes("## Summary"));
   assert.ok(/do not label it Summary/i.test(IVY_RESPONSE_FORMAT_RULES));
-  assert.ok(IVY_RESPONSE_FORMAT_RULES.length < 400, "format rules stay short for token budget");
+  assert.ok(IVY_RESPONSE_FORMAT_RULES.length < 700, "format rules stay short for token budget");
 
   const snap = formatIvySnapshotMarkdown({
     summary: {

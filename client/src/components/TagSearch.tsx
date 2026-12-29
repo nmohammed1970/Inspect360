@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Search, Building, Home, Users, FileText, Package, Wrench, Tag as TagIcon, X } from "lucide-react";
@@ -116,8 +117,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                   variant={selectedTags.find(t => t.id === tag.id) ? "default" : "outline"}
                   className="cursor-pointer gap-1"
                   style={{
-                    backgroundColor: selectedTags.find(t => t.id === tag.id) ? tag.color || undefined : undefined,
-                    borderColor: tag.color || undefined,
+                    backgroundColor: selectedTags.find(t => t.id === tag.id) ? tag.color || undefined : tag.color ? `${tag.color}26` : undefined,
                   }}
                   onClick={() => handleTagSelect(tag)}
                   data-testid={`tag-filter-${tag.id}`}
@@ -242,7 +242,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                             <div>
                               <p className="font-medium">{doc.documentType}</p>
                               <p className="text-sm text-muted-foreground">
-                                {doc.issueDate && new Date(doc.issueDate).toLocaleDateString()}
+                                {doc.issueDate && new Date(doc.issueDate).toLocaleDateString("en-GB", SHORT_DATE)}
                               </p>
                             </div>
                           </button>
@@ -251,12 +251,12 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                     </div>
                   )}
 
-                  {/* Asset Inventory */}
+                  {/* Internal Inventory */}
                   {searchResults.assetInventory.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                         <Package className="h-4 w-4" />
-                        Asset Inventory ({searchResults.assetInventory.length})
+                        Internal Inventory ({searchResults.assetInventory.length})
                       </div>
                       <div className="space-y-1">
                         {searchResults.assetInventory.map(asset => (

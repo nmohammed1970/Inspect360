@@ -43,7 +43,7 @@ export const SEGMENT_LABELS: Record<string, string> = {
   feedback: "Feedback",
   analytics: "Work orders",
   reports: "Reports",
-  "asset-inventory": "Asset Inventory",
+  "asset-inventory": "Internal Inventory",
   "community-moderation": "Community",
   billing: "Billing",
   contacts: "Contacts",
@@ -63,7 +63,6 @@ export const SEGMENT_LABELS: Record<string, string> = {
   broadcast: "Broadcast",
   "price-book": "Price book",
   "completion-checklists": "Completion checklists",
-  disputes: "Disputes",
   marketplace: "Marketplace",
   pricing: "Pricing",
   "my-feedback": "My feedback",
@@ -242,6 +241,16 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/block-management/reports", shell: "staff" },
   { pattern: "/block-management/packs", shell: "staff" },
   { pattern: "/block-management/finance", shell: "staff" },
+  { pattern: "/block-management/inventory/items/:itemId", shell: "staff" },
+  { pattern: "/block-management/inventory/locations/:locationId", shell: "staff" },
+  { pattern: "/block-management/inventory/locations", shell: "staff" },
+  { pattern: "/block-management/inventory/movements", shell: "staff" },
+  { pattern: "/block-management/inventory/replenishment", shell: "staff" },
+  { pattern: "/block-management/inventory/stocktakes", shell: "staff" },
+  { pattern: "/block-management/inventory/reports", shell: "staff" },
+  { pattern: "/block-management/inventory/settings", shell: "staff" },
+  { pattern: "/block-management/inventory/scan", shell: "staff" },
+  { pattern: "/block-management/inventory", shell: "staff" },
   { pattern: "/block-management/blocks/:id", shell: "staff" },
   { pattern: "/block-management", shell: "staff" },
   { pattern: "/communications/cases/new", shell: "staff" },
@@ -264,12 +273,12 @@ const ROUTE_PATTERNS: Array<{ pattern: string; shell: ShellKind }> = [
   { pattern: "/compliance/new", shell: "staff" },
   { pattern: "/compliance/:id/edit", shell: "staff" },
   { pattern: "/community-moderation/new", shell: "staff" },
+  { pattern: "/settings/import", shell: "staff" },
   { pattern: "/settings", shell: "staff" },
   { pattern: "/billing", shell: "staff" },
   { pattern: "/credits", shell: "staff" },
   { pattern: "/profile", shell: "staff" },
   { pattern: "/community-moderation", shell: "staff" },
-  { pattern: "/disputes", shell: "staff" },
   { pattern: "/marketplace", shell: "staff" },
   { pattern: "/inspection-templates/new", shell: "staff" },
   { pattern: "/inspection-templates/:id/edit", shell: "staff" },
@@ -510,6 +519,11 @@ function buildStaffHierarchy(
     });
     return finalizeCurrent(crumbs);
   }
+  if (path === "/settings/import") {
+    crumbs.push({ label: "Settings", href: "/settings" });
+    crumbs.push({ label: "Import", current: true });
+    return finalizeCurrent(crumbs);
+  }
   if (path === "/completion-checklists/new" || path.match(/^\/completion-checklists\/[^/]+\/edit$/)) {
     crumbs.push({ label: "Settings", href: "/settings" });
     crumbs.push({
@@ -558,6 +572,13 @@ function buildStaffHierarchy(
       compliance: "Compliance & Safety",
       assets: "Assets & plant",
       blocks: "Block",
+      inventory: "External Inventory",
+      locations: "Stores",
+      movements: "Movements",
+      replenishment: "Replenishment",
+      stocktakes: "Stocktakes",
+      settings: "Setup",
+      scan: "Scan",
     };
     crumbs.push({
       label: "Block Management",
@@ -566,6 +587,8 @@ function buildStaffHierarchy(
     });
     const rest = path.slice("/block-management".length).split("/").filter(Boolean);
     rest.forEach((seg, i) => {
+      // Items are listed on the External Inventory page itself, so /items isn't a page.
+      if (seg === "items" && rest[i - 1] === "inventory") return;
       const isLast = i === rest.length - 1;
       const href = "/block-management/" + rest.slice(0, i + 1).join("/");
       const prev = rest[i - 1];
@@ -575,6 +598,8 @@ function buildStaffHierarchy(
         else if (prev === "people") label = "Stakeholder";
         else if (prev === "mobilisation") label = "Plan";
         else if (prev === "assets") label = "Asset";
+        else if (prev === "items") label = "Item";
+        else if (prev === "locations") label = "Store";
         else if (prev === "documents") label = "Document";
         else if (prev === "reports" || prev === "packs") label = "Report";
         else label = "Details";
@@ -769,6 +794,9 @@ export function resourceKeyFromPath(pathname: string): string | null {
   // Block Management section pages (hub → section trail)
   if (matched.pattern.startsWith("/block-management")) {
     if (matched.pattern === "/block-management") return "bm:hub";
+    if (p.itemId) return `bm-stock-item:${p.itemId}`;
+    if (p.locationId) return `bm-stock-store:${p.locationId}`;
+    if (matched.pattern.startsWith("/block-management/inventory/")) return `bm-stock:${matched.pattern.split("/")[3]}`;
     if (p.planId) return `bm-mobilisation:${p.planId}`;
     if (p.stakeholderId && matched.pattern === "/block-management/people/:stakeholderId") {
       return `bm-stakeholder:${p.stakeholderId}`;

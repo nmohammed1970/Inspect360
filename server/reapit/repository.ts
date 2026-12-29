@@ -189,7 +189,8 @@ export async function mappingCounts(organizationId: string): Promise<Record<stri
   return out;
 }
 
-export async function insertWebhookEvent(input: {
+/** Records a Reapit update and queues its job together, so an update can never be stored without being handled. */
+export async function receiveWebhookEvent(input: {
   eventId: string;
   topicId: string;
   organizationId?: string | null;
@@ -197,23 +198,35 @@ export async function insertWebhookEvent(input: {
   reapitCustomerId?: string | null;
   payloadJson?: unknown;
 }): Promise<{ inserted: boolean }> {
-  try {
-    await db.insert(reapitWebhookEvents).values({
-      eventId: input.eventId,
-      topicId: input.topicId,
+  return db.transaction(async (tx) => {
+    const [event] = await tx
+      .insert(reapitWebhookEvents)
+      .values({
+        eventId: input.eventId,
+        topicId: input.topicId,
+        organizationId: input.organizationId ?? null,
+        reapitEntityId: input.reapitEntityId ?? null,
+        reapitCustomerId: input.reapitCustomerId ?? null,
+        payloadJson: input.payloadJson as any,
+        status: "pending",
+      })
+      .onConflictDoNothing({ target: reapitWebhookEvents.eventId })
+      .returning({ id: reapitWebhookEvents.id });
+    if (!event) return { inserted: false };
+    await tx.insert(reapitJobs).values({
       organizationId: input.organizationId ?? null,
-      reapitEntityId: input.reapitEntityId ?? null,
-      reapitCustomerId: input.reapitCustomerId ?? null,
-      payloadJson: input.payloadJson as any,
-      status: "pending",
+      kind: "webhook",
+      payloadJson: {
+        eventId: input.eventId,
+        topicId: input.topicId,
+        customerId: input.reapitCustomerId,
+        entityId: input.reapitEntityId,
+      },
+      runAfter: new Date(),
+      status: "queued",
     });
     return { inserted: true };
-  } catch (error: any) {
-    if (String(error.message || "").includes("reapit_webhook_events_event_id") || error.code === "23505") {
-      return { inserted: false };
-    }
-    throw error;
-  }
+  });
 }
 
 export async function markWebhookEvent(eventId: string, status: string, errorMessage?: string | null) {

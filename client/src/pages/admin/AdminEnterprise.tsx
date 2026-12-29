@@ -74,7 +74,7 @@ export default function AdminEnterprise() {
   if (!me) return null;
   const current = tab ?? (me.canManageSales ? "enquiries" : "contracts");
   return (
-    <div className={cn("mx-auto min-w-0 max-w-6xl space-y-6", pagePad)}>
+    <div className={cn("min-w-0 space-y-6", pagePad)}>
       <PageHeader icon={Building2} title="Enterprise" description="Enquiries from larger portfolios, and the contracts agreed with them." />
       {!me.canManageSales && !me.canManagePricing ? (
         <p className="text-sm text-muted-foreground">You need sales or pricing access to see this page. Ask an admin with pricing access to add it on the Team page.</p>

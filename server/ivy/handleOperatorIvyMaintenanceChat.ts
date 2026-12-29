@@ -85,19 +85,7 @@ async function createOperatorMaintenanceRequest(input: {
     source: "ivy",
   } as any);
 
-  void import("../maintenance/notifyMaintenanceAdmins").then(({ notifyMaintenanceAdminsOfNewRequest }) =>
-    notifyMaintenanceAdminsOfNewRequest({
-      organizationId: request.organizationId,
-      requestId: request.id,
-      title: request.title,
-      priority: request.priority,
-      description: request.description,
-      propertyId: request.propertyId,
-      blockId: request.blockId,
-      reportedByUserId: request.reportedBy,
-      source: request.source,
-    }),
-  );
+  void import("../maintenance/safetyAlerts").then(({ announceNewRepair }) => announceNewRepair(request, { fromTenant: false }));
   void import("../messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
     scheduleEnsureMaintenanceDiscussion({
       organizationId: request.organizationId,

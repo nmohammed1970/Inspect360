@@ -214,12 +214,23 @@ const RULES: Rule[] = [
     }),
   },
   {
+    test: (p) => p.startsWith("/block-management/inventory"),
+    resolve: (p) => ({
+      key: "bm_inventory",
+      label: "External Inventory",
+      contextType: "blocks",
+      purpose: "External Inventory: stock levels, reorder warnings, material shortages on jobs, orders and stocktakes for block stores.",
+      chips: [...chips.explain, "What stock is running low?"],
+      path: p,
+    }),
+  },
+  {
     test: (p) => p.startsWith("/block-management/assets"),
     resolve: (p) => ({
       key: "bm_assets",
       label: "Block assets",
       contextType: "assets",
-      purpose: "Block management asset inventory for managed buildings.",
+      purpose: "Internal Inventory: installed assets and plant for managed buildings.",
       chips: [...chips.explain],
       path: p,
     }),
@@ -453,9 +464,9 @@ const RULES: Rule[] = [
     test: (p) => p.startsWith("/asset-inventory"),
     resolve: (p) => ({
       key: "assets",
-      label: "Asset inventory",
+      label: "Internal Inventory",
       contextType: "assets",
-      purpose: "Asset inventory — tracked assets across this organisation’s portfolio.",
+      purpose: "Internal Inventory — tracked assets across this organisation’s portfolio.",
       chips: [...chips.explain],
       path: p,
     }),

@@ -4,6 +4,7 @@ import { organizations } from "@shared/schema";
 import { isAuthenticated, requireRole } from "../auth";
 import { db } from "../db";
 import { adminIdOf, requireAdminPermission } from "./adminPermissions";
+import { getAiUsageToday, updateAiLimits } from "./aiLimits";
 import { sendBillingError } from "./billingErrors";
 import { listBillingExceptions, resolveBillingException } from "./billingExceptions";
 import * as catalog from "./catalogService";
@@ -12,6 +13,7 @@ import * as packs from "./creditPacks";
 import * as contracts from "./enterpriseContracts";
 import * as enquiries from "./enterpriseEnquiries";
 import * as quotes from "./managedUnitQuotes";
+import { listInvoiceHistory } from "./invoiceHistory";
 import * as managed from "./managedUnitService";
 import { cancelPendingPayment, cancelScheduledChange } from "./managedUnitSubscription";
 import { getActivePricing, createPricingDraft, listPricingVersions, activatePricingVersion, updatePricingDraft } from "./pricingVersions";
@@ -285,6 +287,13 @@ function registerAdminRoutes(app: Express) {
     ),
   );
   app.get(
+    `${base}/invoices`,
+    pricing,
+    reply("The invoices could not be loaded from Stripe", (req) =>
+      listInvoiceHistory(typeof req.query.month === "string" ? req.query.month : undefined),
+    ),
+  );
+  app.get(
     `${base}/margin`,
     pricing,
     reply("The margin report failed", (req) =>
@@ -295,6 +304,12 @@ function registerAdminRoutes(app: Express) {
     `${base}/cost-assumptions`,
     pricing,
     reply("The assumptions could not be saved", (req) => updateCostAssumptions(req.body || {}, adminIdOf(req))),
+  );
+  app.get(`${base}/ai-limits`, pricing, reply("Failed to load the AI limits", getAiUsageToday));
+  app.put(
+    `${base}/ai-limits`,
+    pricing,
+    reply("The AI limits could not be saved", (req) => updateAiLimits(req.body || {}, adminIdOf(req))),
   );
   app.get(`${base}/cost-events`, pricing, reply("Failed to load cost events", listRecentCostEvents));
   app.get(

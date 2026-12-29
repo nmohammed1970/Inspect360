@@ -240,7 +240,7 @@ export default function AdminFeedbackInbox() {
                         <FeedbackStatusBadge status={row.status} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-                        {row.updatedAt ? format(new Date(row.updatedAt), "dd MMM yyyy") : "—"}
+                        {row.updatedAt ? format(new Date(row.updatedAt), "d MMM yyyy") : "—"}
                       </TableCell>
                     </TableRow>
                   ))}

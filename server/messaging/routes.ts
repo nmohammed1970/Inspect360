@@ -2,7 +2,7 @@ import type { Express, Response } from "express";
 import multer from "multer";
 import { createHash } from "crypto";
 import { isAuthenticated } from "../auth";
-import { ObjectStorageService } from "../objectStorage";
+import { ObjectRequestError, ObjectStorageService } from "../objectStorage";
 import {
   createConversationBodySchema,
   editMessageBodySchema,
@@ -24,14 +24,15 @@ import {
   takeRateLimit,
 } from "./rateLimit";
 import * as messaging from "./service";
+import { keepAiContext } from "../billing/aiLimits";
 
-const upload = multer({
+const upload = keepAiContext(multer({
   storage: multer.memoryStorage(),
   limits: { fileSize: MESSAGING_FILE_MAX_BYTES, files: MESSAGING_MAX_ATTACHMENTS },
-});
+}));
 
 function handleError(res: Response, error: unknown, fallback: string) {
-  if (error instanceof MessagingHttpError) {
+  if (error instanceof MessagingHttpError || error instanceof ObjectRequestError) {
     return res.status(error.status).json({ message: error.message });
   }
   console.error(`[messaging] ${fallback}:`, error);
@@ -53,7 +54,7 @@ export function registerMessagingRoutes(app: Express) {
     try {
       const user = await requireMessagingUser(req.user.id);
       const q = typeof req.query.q === "string" ? req.query.q : undefined;
-      const people = await messaging.getDirectory(user.organizationId, user.id, q);
+      const people = await messaging.getDirectory(user.organizationId, user, q);
       res.json(people);
     } catch (error) {
       handleError(res, error, "Failed to load directory");
@@ -114,7 +115,7 @@ export function registerMessagingRoutes(app: Express) {
       }
       const conversation = await messaging.createOrGetConversation({
         organizationId: user.organizationId,
-        createdById: user.id,
+        createdBy: user,
         participantIds: parsed.data.participantIds,
         title: parsed.data.title,
       });
@@ -166,7 +167,7 @@ export function registerMessagingRoutes(app: Express) {
     async (req: any, res) => {
       try {
         const user = await requireMessagingUser(req.user.id);
-        const limit = takeRateLimit(
+        const limit = await takeRateLimit(
           `send:${user.id}`,
           MESSAGING_SEND_LIMIT,
           MESSAGING_SEND_WINDOW_MS,
@@ -346,7 +347,7 @@ export function registerMessagingRoutes(app: Express) {
     async (req: any, res) => {
       try {
         const user = await requireMessagingUser(req.user.id);
-        const limit = takeRateLimit(
+        const limit = await takeRateLimit(
           `upload:${user.id}`,
           MESSAGING_UPLOAD_LIMIT,
           MESSAGING_UPLOAD_WINDOW_MS,

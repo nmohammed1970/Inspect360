@@ -53,7 +53,7 @@ function formatShortDate(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 export default function RiskPage() {
@@ -189,7 +189,7 @@ export default function RiskPage() {
     <BmSection
       icon={ShieldAlert}
       title="Insurance & risk"
-      description="Policies, incidents, claims, and risk register. Claims stay open independently of linked Maintenance jobs."
+      description="Policies, incidents, claims and hazards. A claim stays open even when its repair job is closed."
       testId="page-bm-risk"
     >
       <BmPanel
@@ -271,7 +271,7 @@ export default function RiskPage() {
             )}
           </BmPanel>
           {policies.length === 0 ? (
-            <BmEmptyState icon={FileText} title="No policies yet" description="Save a policy reference." />
+            <BmEmptyState icon={FileText} title="No policies yet" description="Add the first policy." />
           ) : (
             <BmListSection title="Policies" count={policies.length}>
               {policies.map((p) => {
@@ -349,7 +349,7 @@ export default function RiskPage() {
         </TabsContent>
 
         <TabsContent value="claims" className="space-y-3">
-          <BmPanel title="Open claim" description="Independent of job close state.">
+          <BmPanel title="Open claim" description="A claim stays open even when its repair job is closed.">
             {blockId ? (
               <div className="space-y-3">
                 <div className={formGrid2}>
@@ -420,7 +420,7 @@ export default function RiskPage() {
         </TabsContent>
 
         <TabsContent value="risk" className="space-y-3">
-          <BmPanel title="Risk register" description="5×5 methodology with residual risk.">
+          <BmPanel title="Risk register" description="Score each hazard from 1 to 5 for likelihood and impact, before and after controls.">
             {blockId ? (
               <div className="space-y-3">
                 <div className="space-y-2">

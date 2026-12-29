@@ -17,6 +17,7 @@ import {
   requireWorkOrderInOrg,
 } from "./orgGuard";
 import type { ActionDefinition } from "./types";
+import { BillingError } from "../../billing/billingErrors";
 import { validateInspectionAssignee } from "../../inspectionAssignee";
 import { withTemplateAiMeta } from "@shared/inspectionNoteSections";
 import { buildCompletionChecklistSnapshot } from "@shared/completionChecklist";
@@ -30,6 +31,25 @@ import {
 } from "@shared/ivyInspectionCarryOut";
 
 const SAFE_MAINT_STATUSES = ["open", "in_progress", "completed", "closed"] as const;
+
+/** A job can't be closed while materials taken for it are unaccounted for. */
+async function requireMaterialsReconciled(workOrder: { id: string; organizationId: string }) {
+  const { completionBlock } = await import("../../stock/jobs");
+  const block = await completionBlock(workOrder);
+  if (block) throw new ActionDeniedError(block.message, 409);
+}
+
+type UnitRules = typeof import("../../billing/managedUnitService");
+
+/** Applies the unit limit and archived-building rules, with their reason as the reply. */
+async function withinUnits(check: (units: UnitRules) => Promise<void>) {
+  const units = await import("../../billing/managedUnitService");
+  try {
+    await check(units);
+  } catch (error) {
+    throw error instanceof BillingError ? new ActionDeniedError(error.message, error.status) : error;
+  }
+}
 
 export const actionDefinitions: ActionDefinition[] = [
   // ── Pilot / core ──────────────────────────────────────────────
@@ -483,6 +503,7 @@ export const actionDefinitions: ActionDefinition[] = [
       if (p.scheduledAt) updates.scheduledAt = new Date(p.scheduledAt);
       if (p.arrivedAt) updates.arrivedAt = new Date(p.arrivedAt);
       if (p.status) updates.status = p.status;
+      if (p.status === "completed") await requireMaterialsReconciled(wo);
       const updated = await storage.updateWorkOrder(wo.id, updates as any);
       return {
         ok: true,
@@ -504,6 +525,7 @@ export const actionDefinitions: ActionDefinition[] = [
     execute: async (ctx) => {
       const p = ctx.params as { workOrderId: string; status: string };
       const wo = await requireWorkOrderInOrg(p.workOrderId, ctx.organizationId);
+      if (p.status === "completed") await requireMaterialsReconciled(wo);
       const updated = await storage.updateWorkOrderStatus(wo.id, p.status);
       return {
         ok: true,
@@ -634,10 +656,12 @@ export const actionDefinitions: ActionDefinition[] = [
         expiryDate?: string;
       };
       const doc = await requireComplianceInOrg(p.documentId, ctx.organizationId);
-      const updates: Record<string, unknown> = {};
+      const changes: Record<string, unknown> = {};
+      if (p.issuer !== undefined) changes.issuer = p.issuer;
+      if (p.expiryDate) changes.expiryDate = new Date(p.expiryDate);
+      const { editOf } = await import("../../complianceReview");
+      const updates = editOf(doc, changes, ctx.userId);
       if (p.reviewNotes !== undefined) updates.reviewNotes = p.reviewNotes;
-      if (p.issuer !== undefined) updates.issuer = p.issuer;
-      if (p.expiryDate) updates.expiryDate = new Date(p.expiryDate);
       const updated = await storage.updateComplianceDocument(doc.id, updates as any);
       return {
         ok: true,
@@ -658,6 +682,10 @@ export const actionDefinitions: ActionDefinition[] = [
     execute: async (ctx) => {
       const p = ctx.params as { documentId: string; reviewNotes?: string };
       const doc = await requireComplianceInOrg(p.documentId, ctx.organizationId);
+      const { assertCanApprove } = await import("../../complianceReview");
+      await assertCanApprove(doc, ctx.userId).catch((error) => {
+        throw new ActionDeniedError(error.message, error.status);
+      });
       const updated = await storage.updateComplianceDocument(doc.id, {
         evidenceReviewStatus: "approved",
         reviewedAt: new Date(),
@@ -1022,7 +1050,7 @@ export const actionDefinitions: ActionDefinition[] = [
         await requireBlockInOrg(p.blockId, ctx.organizationId);
       }
       const { assertCanAddProperty } = await import("../../billing/planLimits");
-      const limit = await assertCanAddProperty(ctx.organizationId);
+      const limit = await assertCanAddProperty(ctx.organizationId, p.blockId);
       if (!limit.ok) {
         throw new ActionDeniedError(limit.message || "Property limit reached", 403);
       }
@@ -1194,8 +1222,14 @@ export const actionDefinitions: ActionDefinition[] = [
         blockId?: string | null;
         notes?: string | null;
       };
-      await requirePropertyInOrg(p.propertyId, ctx.organizationId);
+      const home = await requirePropertyInOrg(p.propertyId, ctx.organizationId);
       if (p.blockId) await requireBlockInOrg(p.blockId, ctx.organizationId);
+      await withinUnits(async (units) => {
+        const movingOut =
+          p.blockId !== undefined && p.blockId !== home.blockId && !(await units.isBlockArchived(p.blockId));
+        if (!movingOut) return units.assertHomeNotArchived(home);
+        await units.assertUnitChange(ctx.organizationId, { property: { id: home.id, blockId: p.blockId } });
+      });
       const updateData: Record<string, unknown> = {};
       if (p.name !== undefined) updateData.name = p.name.trim();
       if (p.address !== undefined) updateData.address = p.address.trim();
@@ -1371,6 +1405,8 @@ export const actionDefinitions: ActionDefinition[] = [
         dueDate: p.dueDate ? new Date(p.dueDate) : null,
         source: "ivy",
       } as any);
+      const { announceNewRepair } = await import("../../maintenance/safetyAlerts");
+      void announceNewRepair(request, { fromTenant: false });
       return {
         ok: true,
         message: `Created maintenance “${request.title}”`,
@@ -1425,7 +1461,10 @@ export const actionDefinitions: ActionDefinition[] = [
       if ((!p.propertyId && !p.blockId) || (p.propertyId && p.blockId)) {
         throw new ActionDeniedError("Inspection needs either a property/unit or a block (not both)", 400);
       }
-      if (p.propertyId) await requirePropertyInOrg(p.propertyId, ctx.organizationId);
+      if (p.propertyId) {
+        const home = await requirePropertyInOrg(p.propertyId, ctx.organizationId);
+        await withinUnits((units) => units.assertHomeNotArchived(home));
+      }
       if (p.blockId) await requireBlockInOrg(p.blockId, ctx.organizationId);
       const scheduledDate = inspectionDateKey(p.scheduledDate);
       if (!scheduledDate) {

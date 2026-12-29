@@ -54,6 +54,11 @@ export function detectSafetyKeywords(text: string): string[] {
   return SAFETY_KEYWORDS.filter((kw) => lower.includes(kw));
 }
 
+/** Damp and mould: a health risk to deal with quickly, but not an emergency call-out. */
+export function detectHealthHazards(text: string): string[] {
+  return [...new Set((text || "").toLowerCase().match(/\b(damp|mould|mold)(?=y?\b)/g) || [])];
+}
+
 /** Rule-based triage fallback when AI is unavailable. */
 export function ruleBasedTriage(input: {
   subject: string;
@@ -81,6 +86,10 @@ export function ruleBasedTriage(input: {
   ) {
     categoryKey = "maintenance";
     priority = /\burgent|emergency|asap\b/.test(text) ? "high" : "medium";
+    if (detectHealthHazards(text).length) {
+      priority = "high";
+      riskFlags.push("health:damp_mould");
+    }
     intents = ["maintenance_repair"];
     confidence = 0.7;
   } else if (/\b(rent|arrears|payment|direct debit|invoice)\b/.test(text)) {
@@ -234,6 +243,10 @@ export async function generateTriageSuggestion(input: {
 
   const llm = await llmTriageSuggestion(input);
   if (llm) {
+    if (detectHealthHazards(text).length) {
+      if (llm.priority !== "urgent") llm.priority = "high";
+      llm.riskFlags = [...new Set([...llm.riskFlags, "health:damp_mould"])];
+    }
     if (shouldForceHumanTriage(llm)) {
       return {
         ...llm,

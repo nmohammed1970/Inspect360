@@ -19,7 +19,7 @@ export function IvyLinkedLiveFlow({ caseId, className }: Props) {
 
   return (
     <div className={className} data-testid="ivy-linked-liveflow">
-      <p className="text-xs font-medium text-muted-foreground mb-2">LiveFlow</p>
+      <p className="text-xs font-medium text-muted-foreground mb-2">Progress</p>
       <LiveFlow
         stages={(data.stages || []).map((s: any) => ({
           key: s.stageKey || s.key,

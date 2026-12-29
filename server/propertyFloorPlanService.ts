@@ -16,7 +16,7 @@ import { db } from "./db";
 import { properties, type Property } from "@shared/schema";
 import { ObjectStorageService } from "./objectStorage";
 import { toFloorPlanImageDataUrl } from "./imageForAi";
-import { getFloorPlanModel, wrapOpenAIClient } from "./aiModels";
+import { AiTimeoutError, getFloorPlanModel, wrapOpenAIClient } from "./aiModels";
 import { extractTextFromFile } from "./documentProcessor";
 import {
   FLOOR_PLAN_MAX_BYTES,
@@ -314,21 +314,16 @@ async function createFloorPlanCompletion(
   if (!usesFixedDefaultTemperature(model)) {
     params.temperature = 0;
   }
-  const response = await Promise.race([
-    client.chat.completions.create(params),
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () =>
-          reject(
-            httpError(
-              `Floor plan AI timed out after 90s (model=${model}). Try again or use a smaller image.`,
-              504,
-            ),
-          ),
-        90_000,
-      ),
-    ),
-  ]);
+  // The time limit cancels the request itself, so a slow one stops costing.
+  const response = await client.chat.completions.create(params, { timeout: 90_000 }).catch((error: unknown) => {
+    if (error instanceof AiTimeoutError) {
+      throw httpError(
+        `Floor plan AI timed out after 90s (model=${model}). Try again or use a smaller image.`,
+        504,
+      );
+    }
+    throw error;
+  });
   const content = response.choices[0]?.message?.content || "{}";
   if (!content.trim() || content.trim() === "{}") {
     throw httpError(
@@ -403,6 +398,25 @@ export async function assertPropertyAccess(
   return property;
 }
 
+async function assertPropertyEditable(propertyId: string, organizationId: string): Promise<Property> {
+  const property = await assertPropertyAccess(propertyId, organizationId);
+  const { assertHomeNotArchived } = await import("./billing/managedUnitService");
+  await assertHomeNotArchived(property);
+  return property;
+}
+
+/** The bedrooms found by AI, unless saving them would pass the unit limit. Applying the rooms explains why. */
+async function bedroomsWithinLimit(property: Property, found: number): Promise<number> {
+  const { assertUnitChange } = await import("./billing/managedUnitService");
+  try {
+    await assertUnitChange(property.organizationId, { property: { id: property.id, bedrooms: found } });
+    return found;
+  } catch (error: any) {
+    if (error?.status !== 403) throw error;
+    return property.bedrooms ?? 1;
+  }
+}
+
 export async function attachFloorPlan(input: {
   propertyId: string;
   organizationId: string;
@@ -410,7 +424,7 @@ export async function attachFloorPlan(input: {
   fileName?: string | null;
   mimeType?: string | null;
 }): Promise<Property> {
-  await assertPropertyAccess(input.propertyId, input.organizationId);
+  await assertPropertyEditable(input.propertyId, input.organizationId);
   const path = normalizeObjectPath(input.documentUrl);
   const mime = (input.mimeType || "").toLowerCase().split(";")[0].trim();
   if (mime && !isAllowedFloorPlanMime(mime)) {
@@ -448,7 +462,7 @@ export async function removeFloorPlan(input: {
   propertyId: string;
   organizationId: string;
 }): Promise<Property> {
-  await assertPropertyAccess(input.propertyId, input.organizationId);
+  await assertPropertyEditable(input.propertyId, input.organizationId);
   const [updated] = await db
     .update(properties)
     .set({
@@ -561,7 +575,7 @@ export async function analyseFloorPlan(input: {
   propertyId: string;
   organizationId: string;
 }): Promise<Property> {
-  const property = await assertPropertyAccess(input.propertyId, input.organizationId);
+  const property = await assertPropertyEditable(input.propertyId, input.organizationId);
   if (!property.floorPlanUrl) {
     throw httpError("Upload a floor plan before analysing", 400);
   }
@@ -585,7 +599,7 @@ export async function analyseFloorPlan(input: {
     const [updated] = await db
       .update(properties)
       .set({
-        bedrooms: suggestion.bedrooms,
+        bedrooms: await bedroomsWithinLimit(property, suggestion.bedrooms),
         kitchens: suggestion.kitchens,
         bathrooms: suggestion.bathrooms,
         livingRooms: suggestion.livingRooms,

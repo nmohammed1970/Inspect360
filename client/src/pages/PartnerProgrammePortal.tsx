@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { FormPageLayout } from "@/components/FormPageLayout";
 import { Button } from "@/components/ui/button";
@@ -57,7 +58,7 @@ function CommissionPaymentRows({ rows }: { rows: any[] }) {
                 {row.personName ? `Contact: ${row.personName}` : "Contact: —"}
                 {" · "}
                 Signed up{" "}
-                {row.signedUpAt ? new Date(row.signedUpAt).toLocaleDateString() : "—"}
+                {row.signedUpAt ? new Date(row.signedUpAt).toLocaleDateString("en-GB", SHORT_DATE) : "—"}
               </p>
             </div>
             <Badge
@@ -262,7 +263,7 @@ export default function PartnerProgrammePortal() {
                   <p>
                     <span className="text-muted-foreground">Submitted:</span>{" "}
                     {application?.createdAt
-                      ? new Date(application.createdAt).toLocaleString("en-GB")
+                      ? new Date(application.createdAt).toLocaleString("en-GB", DATE_TIME)
                       : "—"}
                   </p>
                   <p>
@@ -413,7 +414,7 @@ export default function PartnerProgrammePortal() {
                   r.organizationName ||
                   `Organisation ${String(r.customerOrganizationId || "").slice(0, 8)}…`;
                 const signedUp = r.registeredAt
-                  ? new Date(r.registeredAt).toLocaleDateString()
+                  ? new Date(r.registeredAt).toLocaleDateString("en-GB", SHORT_DATE)
                   : "—";
                 const eligibility = String(r.eligibilityStatus || "unknown");
                 const purchased = !!r.hasPurchasedPlan;
@@ -613,7 +614,7 @@ export default function PartnerProgrammePortal() {
                             ) : null}
                             {row.paidAt ? (
                               <p className="text-muted-foreground">
-                                Paid {new Date(row.paidAt).toLocaleDateString()}
+                                Paid {new Date(row.paidAt).toLocaleDateString("en-GB", SHORT_DATE)}
                               </p>
                             ) : null}
                             {!row.payoutComment && !row.payoutProofUrl ? (

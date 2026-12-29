@@ -1,7 +1,9 @@
+import { PageHeader } from "@/components/PageHeader";
 import { Switch, Route, Redirect, useLocation } from "wouter";
 import { queryClient } from "./lib/queryClient";
 import { ImagePreviewProvider } from "@/components/ImagePreview";
 import { EntitlementLockHost } from "@/components/EntitlementLockHost";
+import { UnsentWork } from "@/components/UnsentWork";
 import { QueryClientProvider, useQuery } from "@tanstack/react-query";
 import { Toaster } from "@/components/ui/toaster";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -133,7 +135,6 @@ import AdminFeedbackDetail from "@/pages/admin/AdminFeedbackDetail";
 import AdminFeatureRequests from "@/pages/admin/AdminFeatureRequests";
 import AdminFeedbackTeam from "@/pages/admin/AdminFeedbackTeam";
 import BulkImport from "@/pages/BulkImport";
-import DisputeResolution from "@/pages/DisputeResolution";
 import HmoDashboard from "@/pages/HmoDashboard";
 import HmoRulesReview from "@/pages/HmoRulesReview";
 import CommunicationsInbox from "@/pages/communications/CommunicationsInbox";
@@ -145,7 +146,7 @@ import TenantCaseDetail from "@/pages/communications/TenantCaseDetail";
 import TenantNewRequest from "@/pages/communications/TenantNewRequest";
 import RentManagement from "@/pages/rent/RentManagement";
 import TenantMyRent from "@/pages/rent/TenantMyRent";
-import { Loader2 } from "lucide-react";
+import { Blocks as BlocksIcon, ClipboardList, FileText, Loader2 } from "lucide-react";
 import { UserProfileMenu } from "@/components/UserProfileMenu";
 import { AppBreadcrumbs } from "@/navigation";
 import { HeaderNotifications } from "@/components/workspace/HeaderNotifications";
@@ -163,6 +164,15 @@ import { Onboarding } from "@/components/Onboarding";
 import { useState, useEffect, useLayoutEffect } from "react";
 import { useNotifications } from "@/hooks/useNotifications";
 import { NotificationPopup } from "@/components/NotificationPopup";
+import StockOverviewPage from "@/pages/block-management/inventory/StockOverviewPage";
+import StockItemPage from "@/pages/block-management/inventory/StockItemPage";
+import { StorePage, StoresPage } from "@/pages/block-management/inventory/StoresPage";
+import MovementsPage from "@/pages/block-management/inventory/MovementsPage";
+import ReplenishmentPage from "@/pages/block-management/inventory/ReplenishmentPage";
+import StocktakesPage from "@/pages/block-management/inventory/StocktakesPage";
+import StockReportsPage from "@/pages/block-management/inventory/ReportsPage";
+import StockSetupPage from "@/pages/block-management/inventory/SetupPage";
+import ScanPage from "@/pages/block-management/inventory/ScanPage";
 import { CompanyModuleRoute } from "@/components/CompanyModuleRoute";
 import { isCompanyModuleEnabled } from "@shared/companyModules";
 
@@ -330,10 +340,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Extensive Inspections</h1>
-                    <p className="text-muted-foreground">Manage extensive inspection types and pricing</p>
-                  </div>
+                  <PageHeader icon={ClipboardList} title="Extensive Inspections" description="Manage extensive inspection types and pricing" className="mb-6" />
                   <ExtensiveInspectionManagement />
                 </div>
               </AdminPageWrapper>
@@ -343,10 +350,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Modules</h1>
-                    <p className="text-muted-foreground">Manage modules</p>
-                  </div>
+                  <PageHeader icon={BlocksIcon} title="Modules" description="Manage modules" className="mb-6" />
                   <ModuleManagement />
                 </div>
               </AdminPageWrapper>
@@ -405,10 +409,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Quotations</h1>
-                    <p className="text-muted-foreground">Manage quotation requests and quotes</p>
-                  </div>
+                  <PageHeader icon={FileText} title="Quotations" description="Manage quotation requests and quotes" className="mb-6" />
                   <QuotationsManagement />
                 </div>
               </AdminPageWrapper>
@@ -444,7 +445,7 @@ function AppContent() {
           </Route>
           <Route path="*">
             {() => (
-              <div className="flex items-center justify-center h-screen">
+              <div className="app-canvas flex items-center justify-center h-screen">
                 <Loader2 className="w-8 h-8 animate-spin text-primary" />
               </div>
             )}
@@ -458,7 +459,7 @@ function AppContent() {
   // If unauthorized and trying to access protected route, show loading while redirecting
   if (!isLoading && !isAuthenticated && isProtectedRoute) {
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="app-canvas flex items-center justify-center h-screen">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
@@ -528,10 +529,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Extensive Inspections</h1>
-                    <p className="text-muted-foreground">Manage extensive inspection types and pricing</p>
-                  </div>
+                  <PageHeader icon={ClipboardList} title="Extensive Inspections" description="Manage extensive inspection types and pricing" className="mb-6" />
                   <ExtensiveInspectionManagement />
                 </div>
               </AdminPageWrapper>
@@ -541,10 +539,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Modules</h1>
-                    <p className="text-muted-foreground">Manage modules</p>
-                  </div>
+                  <PageHeader icon={BlocksIcon} title="Modules" description="Manage modules" className="mb-6" />
                   <ModuleManagement />
                 </div>
               </AdminPageWrapper>
@@ -603,10 +598,7 @@ function AppContent() {
             {() => (
               <AdminPageWrapper>
                 <div className="container mx-auto max-w-7xl min-w-0 p-4 md:p-6">
-                  <div className="mb-6 min-w-0">
-                    <h1 className="text-2xl md:text-3xl font-bold mb-2">Quotations</h1>
-                    <p className="text-muted-foreground">Manage quotation requests and quotes</p>
-                  </div>
+                  <PageHeader icon={FileText} title="Quotations" description="Manage quotation requests and quotes" className="mb-6" />
                   <QuotationsManagement />
                 </div>
               </AdminPageWrapper>
@@ -640,9 +632,25 @@ function AppContent() {
               </AdminPageWrapper>
             )}
           </Route>
-          <Route path="/pricing" component={Pricing} />
+          <Route path="/pricing">
+            {() => (
+              <div className="app-canvas min-h-screen">
+                <Pricing />
+              </div>
+            )}
+          </Route>
+          <Route path="/public/quotes/:token" component={PublicQuote} />
+          <Route path="/public/invoices/:token" component={PublicInvoice} />
+          <Route path="/public/work-orders/accept/:token" component={PublicWorkOrderAccept} />
+          <Route path="/maintenance-feedback/:token" component={MaintenanceJobFeedbackPublic} />
           <Route path="/tenant/login" component={TenantLogin} />
-          <Route component={NotFound} />
+          <Route>
+            {() => (
+              <div className="[&>div]:min-h-screen">
+                <NotFound />
+              </div>
+            )}
+          </Route>
         </Switch>
         <Toaster />
       </TooltipProvider>
@@ -652,7 +660,7 @@ function AppContent() {
   // Show loading while checking authentication status
   if (isLoading) {
     return (
-      <div className="flex items-center justify-center h-screen">
+      <div className="app-canvas flex items-center justify-center h-screen">
         <Loader2 className="w-8 h-8 animate-spin text-primary" />
       </div>
     );
@@ -768,7 +776,7 @@ function AppContent() {
     } else {
       // Not on admin route, show loading while redirecting
       return (
-        <div className="flex items-center justify-center h-screen">
+        <div className="app-canvas flex items-center justify-center h-screen">
           <Loader2 className="w-8 h-8 animate-spin text-primary" />
         </div>
       );
@@ -868,6 +876,12 @@ function AppContent() {
                       {() => <FieldRoleRedirect to="/inspections" />}
                     </Route>
                     <Route path="/settings">
+                      {() => <FieldRoleRedirect to="/inspections" />}
+                    </Route>
+                    <Route path="/hmo/rules">
+                      {() => <FieldRoleRedirect to="/inspections" />}
+                    </Route>
+                    <Route path="/hmo">
                       {() => <FieldRoleRedirect to="/inspections" />}
                     </Route>
                     <Route path="/billing">
@@ -1051,6 +1065,76 @@ function AppContent() {
                   {() => (
                     <CompanyModuleRoute module="block_management">
                       <FinancePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/items/:itemId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StockItemPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/locations/:locationId">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StorePage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/locations">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StoresPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/movements">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <MovementsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/replenishment">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ReplenishmentPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/stocktakes">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StocktakesPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/reports">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StockReportsPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/settings">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StockSetupPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory/scan">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <ScanPage />
+                    </CompanyModuleRoute>
+                  )}
+                </Route>
+                <Route path="/block-management/inventory">
+                  {() => (
+                    <CompanyModuleRoute module="block_management">
+                      <StockOverviewPage />
                     </CompanyModuleRoute>
                   )}
                 </Route>
@@ -1318,6 +1402,7 @@ function AppContent() {
                 <Route path="/comparisons" component={ComparisonReports} />
                 <Route path="/messages/:conversationId" component={MessagesPage} />
                 <Route path="/messages" component={MessagesPage} />
+                {["owner", "clerk"].includes(user?.role ?? "") && <Route path="/settings/import" component={BulkImport} />}
                 <Route path="/team/new" component={TeamMemberFormPage} />
                 <Route path="/team/:id/edit" component={TeamMemberFormPage} />
                 <Route path="/team" component={Team} />
@@ -1355,7 +1440,6 @@ function AppContent() {
                     </CompanyModuleRoute>
                   )}
                 </Route>
-                <Route path="/disputes" component={DisputeResolution} />
                 <Route path="/feedback/:id" component={FeedbackDetailPage} />
                 <Route path="/feedback" component={FeedbackPage} />
                 <Route path="/my-feedback" component={MyFeedback} />
@@ -1409,6 +1493,7 @@ export default function App() {
         <ImagePreviewProvider>
           <EntitlementLockHost />
           <AppContent />
+          <UnsentWork />
         </ImagePreviewProvider>
       </LocaleProvider>
     </QueryClientProvider>

@@ -1,0 +1,85 @@
+/* Quotes & invoicing: what portal-page.css, rent.css, comms-*.css and feedback.css don't already cover.
+   Sizes and colours match Requirements/inspector-portal-handoff/css/pages/quotes.css. */
+
+.pp .qi-kpis { margin-top: 20px; }
+.qi-kpis .rent-kpi { color: var(--pp-navy); text-align: left; transition: border-color 0.26s ease, box-shadow 0.26s ease; }
+.qi-kpis .rent-kpi:hover { box-shadow: 0 10px 22px -12px rgba(1, 55, 101, 0.4), inset 0 1px 0 #fff; }
+.qi-kpis .rent-kpi:focus-visible { outline: 2px solid var(--pp-teal); outline-offset: 2px; }
+.qi-card { margin-top: 18px; }
+.qi-panel { display: flex; flex-direction: column; gap: 22px; padding: 18px; }
+.qi-panel .pp-empty { padding: 26px 12px 22px; border: 0; background: none; box-shadow: none; }
+.qi-panel .pp-empty + .qi-section { padding-top: 20px; border-top: 1px solid #ecf0f4; }
+
+.qi-section { border-radius: 12px; outline: 3px solid transparent; outline-offset: 6px; scroll-margin-top: 80px; transition: outline-color 0.6s ease; }
+.qi-section.is-flash { outline-color: rgba(4, 198, 189, 0.35); }
+.qi-section-head { display: flex; align-items: center; gap: 12px; margin-bottom: 10px; }
+.qi-section-head .pp-tile-icon { flex: none; }
+.qi-section-title { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--pp-navy); font-family: var(--font-sans); font-size: 15.5px; font-weight: 700; line-height: 1.35; }
+.qi-section-title b { display: inline-flex; flex: none; align-items: center; justify-content: center; min-width: 22px; height: 20px; padding: 0 6px; border-radius: 999px; background: #e3e8ef; color: #3e5372; font-size: 11.5px; }
+.qi-none { display: flex; align-items: center; gap: 8px; padding: 12px 14px; border: 1.5px dashed #d3dce6; border-radius: 12px; color: var(--pp-muted); font-size: 13.5px; }
+.qi-none svg { width: 17px; height: 17px; color: #8496ac; }
+
+.qi-table { width: 100%; overflow: hidden; border-collapse: separate; border-spacing: 0; border: 1px solid #e1e8ef; border-radius: 12px; background: rgba(255, 255, 255, 0.6); font-size: 13.5px; table-layout: fixed; }
+.qi-table th { padding: 10px; border-bottom: 1px solid #e1e8ef; background: rgba(251, 252, 253, 0.85); color: var(--pp-muted); font-size: 12px; font-weight: 600; text-align: left; white-space: nowrap; }
+.qi-table th:nth-child(1) { width: 19.5%; }
+.qi-table th:nth-child(2) { width: 16%; }
+.qi-table th:nth-child(3) { width: 17.5%; }
+.qi-table th:nth-child(4) { width: 10%; text-align: right; }
+.qi-table th:nth-child(5) { width: 11%; }
+.qi-table th:last-child { text-align: right; }
+.qi-table td { padding: 12px 10px; border-bottom: 1px solid #ecf0f4; vertical-align: middle; overflow-wrap: anywhere; }
+.qi-table tbody tr:last-child td { border-bottom: 0; }
+.qi-table tbody tr:hover { background: rgba(247, 251, 251, 0.95); }
+.qi-ref { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; color: #3e5372; font-size: 13px; font-weight: 700; letter-spacing: 0.02em; }
+.qi-ref .pp-pill { background: #e3e8ef; color: #3e5372; }
+.qi-job,
+.qi-place { margin-top: 2px !important; color: var(--pp-muted); font-size: 12.5px; font-weight: 400; }
+.qi-to { font-weight: 600; }
+.qi-to svg { display: none; }
+.qi-amount { font-weight: 700; font-variant-numeric: tabular-nums; text-align: right; }
+.qi-paid { color: var(--pp-muted); font-weight: 500; }
+.qi-date { color: #3e5372; }
+.qi-date.rent-late { color: #b91c22; }
+.qi-date > span { display: none; }
+.qi-actions > div { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 6px; }
+.qi-actions .pp-btn { white-space: nowrap; }
+
+/* The price book keeps its own table and forms; only its colours follow the page. */
+.qi-book h2 { color: var(--pp-navy); font-family: var(--font-sans); font-size: 15.5px; font-weight: 700; }
+.qi-book div:has(> div > table) { border-color: #e1e8ef; border-radius: 12px; background: rgba(255, 255, 255, 0.6); }
+.qi-book thead { background: rgba(251, 252, 253, 0.85); }
+.qi-book th { height: 40px; color: var(--pp-muted); font-size: 12px; font-weight: 600; white-space: nowrap; }
+.qi-book td { color: var(--pp-navy); font-size: 13.5px; }
+
+/* Cards instead of table rows when there isn't room */
+@container (max-width: 1000px) {
+  .qi-table { display: block; border: 0; border-radius: 0; background: none; }
+  .qi-table thead { display: none; }
+  .qi-table tbody { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  .qi-table tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto auto auto 1fr; gap: 10px; min-width: 0; padding: 14px; border: 1.5px solid #e1e8ef; border-radius: 12px; background: rgba(255, 255, 255, 0.8); }
+  .qi-table td { padding: 0; border: 0; }
+  .qi-main { grid-area: 1 / 1; }
+  .qi-job { margin-top: 3px !important; color: var(--pp-navy); font-size: 15px; font-weight: 600; }
+  .qi-amount { grid-area: 1 / 2; font-size: 17px; white-space: nowrap; }
+  .qi-paid { display: block; font-size: 12.5px; }
+  .qi-status { grid-area: 2 / 1 / auto / span 2; }
+  .qi-to { display: flex; grid-area: 3 / 1 / auto / span 2; gap: 6px; font-size: 13px; }
+  .qi-to svg { display: block; flex: none; width: 15px; height: 15px; margin-top: 2px; color: var(--pp-muted); }
+  .qi-to p { display: inline; }
+  .qi-place::before { content: "\00a0· "; }
+  .qi-date { grid-area: 4 / 1 / auto / span 2; color: var(--pp-muted); font-size: 12.5px; }
+  .qi-date > span { display: inline; }
+  .qi-actions { grid-area: 5 / 1 / auto / span 2; align-self: end; }
+  .qi-actions > div { justify-content: flex-start; }
+}
+@container (max-width: 620px) {
+  .pp .qi-kpis { margin-top: 16px; }
+  .qi-kpis .rent-kpi { padding: 12px; }
+  .qi-panel { padding: 14px 12px; }
+  .qi-panel .pp-empty .pp-btn { min-height: 44px; }
+  .qi-section { outline-offset: 4px; }
+  .qi-table tbody { grid-template-columns: minmax(0, 1fr); }
+  .qi-table tr { grid-template-rows: none; }
+  .qi-actions > div { display: grid; grid-auto-columns: 1fr; grid-auto-flow: column; }
+  .qi-actions .pp-btn { justify-content: center; width: 100%; min-height: 44px; }
+}

@@ -1,3 +1,4 @@
+import { DATE_TIME, SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
@@ -21,6 +22,8 @@ import {
   Check,
   X,
 } from "lucide-react";
+import { pagePad } from "@/lib/responsive";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -134,11 +137,11 @@ function ReferredCustomerCell({
   return (
     <div className="min-w-[14rem] max-w-[18rem] space-y-1.5 py-0.5">
       <div>
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Organisation</p>
+        <p className="text-xs text-muted-foreground">Organisation</p>
         <p className="font-medium leading-snug text-foreground break-words">{orgName}</p>
       </div>
       <div>
-        <p className="text-[11px] uppercase tracking-wide text-muted-foreground">Contact</p>
+        <p className="text-xs text-muted-foreground">Contact</p>
         <p className="text-sm leading-snug">
           {contactName || "—"}
           {contactEmail ? (
@@ -219,6 +222,11 @@ function auditActionLabel(action?: string | null) {
       title: "Commission earned",
       detail: "Commission posted from a paid customer invoice",
       tone: "bg-emerald-600/15 text-emerald-800 border-emerald-600/20",
+    },
+    "commission.approved": {
+      title: "Commission approved for payment",
+      detail: "One admin approved it; a different admin marks it as paid",
+      tone: "bg-sky-500/15 text-sky-900 border-sky-500/25",
     },
     "payout_batch.created": {
       title: "Payout batch created",
@@ -327,6 +335,8 @@ export default function AdminPartnerProgramme() {
   const [applicationFilter, setApplicationFilter] = useState<"pending" | "all">("pending");
   const [selectedApplicationId, setSelectedApplicationId] = useState<string | null>(null);
   const [reviewNote, setReviewNote] = useState("");
+
+  const { data: me } = useQuery<{ id: string }>({ queryKey: ["/api/admin/me"] });
 
   const { data: status } = useQuery<{ enabled: boolean }>({
     queryKey: ["/api/admin/partner-programme/status"],
@@ -617,6 +627,17 @@ export default function AdminPartnerProgramme() {
     },
   });
 
+  const approvePayment = useMutation({
+    mutationFn: async (id: string) =>
+      (await apiRequest("POST", `/api/admin/partner-programme/ledger/${id}/approve`)).json(),
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/pending-payouts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/admin/partner-programme/audit"] });
+      toast({ title: "Approved", description: "A different admin can now pay it and mark it as paid." });
+    },
+    onError: (e: Error) => toast({ title: "Error", description: e.message, variant: "destructive" }),
+  });
+
   const markPaid = useMutation({
     mutationFn: async () => {
       if (!selectedPendingId) throw new Error("No commission selected");
@@ -724,21 +745,13 @@ export default function AdminPartnerProgramme() {
   ];
 
   return (
-    <div className="space-y-6 p-4 md:p-6" data-testid="admin-partner-programme">
-      <div className="rounded-2xl border bg-gradient-to-br from-teal-50 via-background to-sky-50 p-5 md:p-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div className="space-y-2">
-            <div className="inline-flex items-center gap-2 rounded-full border bg-background/80 px-3 py-1 text-xs font-medium text-teal-800">
-              <Handshake className="h-3.5 w-3.5" />
-              Partner Programme
-            </div>
-            <h1 className="text-2xl md:text-3xl font-bold tracking-tight">Overview & partners</h1>
-            <p className="text-sm text-muted-foreground max-w-2xl">
-              Enrol organisations, monitor commission, and run maker-checker payouts — all behind the
-              programme feature flag.
-            </p>
-          </div>
-          <div className="flex items-center gap-3 surface-glass-row px-4 py-3">
+    <div className={cn("space-y-6 min-w-0", pagePad)} data-testid="admin-partner-programme">
+      <PageHeader
+        icon={Handshake}
+        title="Partner Programme"
+        description="Enrol organisations, monitor commission, and run maker-checker payouts — all behind the programme feature flag."
+        actions={
+          <div className="flex items-center gap-3 surface-glass-row px-4 py-2">
             <div>
               <p className="text-xs text-muted-foreground">Programme</p>
               <p className="text-sm font-semibold">{status?.enabled ? "Enabled" : "Disabled"}</p>
@@ -750,8 +763,8 @@ export default function AdminPartnerProgramme() {
               data-testid="toggle-partner-programme"
             />
           </div>
-        </div>
-      </div>
+        }
+      />
 
       {!status?.enabled ? (
         <Card className="border-dashed">
@@ -765,12 +778,12 @@ export default function AdminPartnerProgramme() {
         </Card>
       ) : (
         <Tabs defaultValue="overview" className="space-y-4">
-          <TabsList className="h-auto flex-wrap gap-1 bg-muted/60 p-1">
+          <TabsList>
             <TabsTrigger value="overview">Overview</TabsTrigger>
             <TabsTrigger value="requests" className="gap-1.5">
               Requests
               {pendingApplicationCount > 0 ? (
-                <Badge className="h-5 min-w-5 justify-center rounded-full px-1.5 text-[10px] bg-amber-500 text-white hover:bg-amber-500">
+                <Badge className="h-5 min-w-5 justify-center rounded-full px-1.5" variant="warning">
                   {pendingApplicationCount}
                 </Badge>
               ) : null}
@@ -789,7 +802,7 @@ export default function AdminPartnerProgramme() {
                     <CardContent className="pt-5">
                       <div className="flex items-start justify-between gap-3">
                         <div>
-                          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
+                          <p className="text-xs font-medium text-muted-foreground">
                             {s.label}
                           </p>
                           <p className="mt-1 text-2xl font-semibold tracking-tight">{s.value}</p>
@@ -1061,7 +1074,7 @@ export default function AdminPartnerProgramme() {
                               </TableCell>
                               <TableCell className="text-sm text-muted-foreground">
                                 {app.createdAt
-                                  ? new Date(app.createdAt).toLocaleString("en-GB")
+                                  ? new Date(app.createdAt).toLocaleString("en-GB", DATE_TIME)
                                   : "—"}
                               </TableCell>
                               <TableCell>
@@ -1087,7 +1100,7 @@ export default function AdminPartnerProgramme() {
                                   >
                                     <Button
                                       size="sm"
-                                      className="bg-emerald-700 hover:bg-emerald-800"
+                                      
                                       disabled={
                                         rowBusy ||
                                         acceptApplication.isPending ||
@@ -1347,7 +1360,7 @@ export default function AdminPartnerProgramme() {
                   <CardHeader className="pb-3">
                     <CardTitle className="text-lg">Awaiting payout</CardTitle>
                     <CardDescription>
-                      Open a row to check bank details, pay the partner, then mark as paid
+                      One admin approves a commission. A different admin pays it and marks it as paid
                       {pendingLoading ? " · loading…" : ""}
                     </CardDescription>
                   </CardHeader>
@@ -1376,11 +1389,15 @@ export default function AdminPartnerProgramme() {
                             </TableRow>
                           ) : pendingPayouts.length ? (
                             pendingPayouts.map((row) => {
-                              const alloc = allocationLabel(row.allocationStatus);
+                              const alloc =
+                                row.allocationStatus === "open" && row.payoutApprovedByAdminId
+                                  ? { label: "Approved", className: "bg-sky-500/15 text-sky-900 border-sky-500/25" }
+                                  : allocationLabel(row.allocationStatus);
                               return (
                                 <TableRow
                                   key={row.id}
                                   className="cursor-pointer hover:bg-muted/50"
+                                  data-testid={`row-pending-${row.id}`}
                                   onClick={() => {
                                     setSelectedPendingId(row.id);
                                     setPayoutProofUrl("");
@@ -1507,7 +1524,7 @@ export default function AdminPartnerProgramme() {
                                 </TableCell>
                                 <TableCell className="text-sm whitespace-nowrap">
                                   {row.paidAt
-                                    ? new Date(row.paidAt).toLocaleString("en-GB")
+                                    ? new Date(row.paidAt).toLocaleString("en-GB", DATE_TIME)
                                     : "—"}
                                 </TableCell>
                                 <TableCell className="text-sm max-w-[16rem]">
@@ -1772,7 +1789,7 @@ export default function AdminPartnerProgramme() {
                   <span className="text-muted-foreground">Submitted</span>
                   <span>
                     {selectedApplication.createdAt
-                      ? new Date(selectedApplication.createdAt).toLocaleString("en-GB")
+                      ? new Date(selectedApplication.createdAt).toLocaleString("en-GB", DATE_TIME)
                       : "—"}
                   </span>
                 </div>
@@ -1851,7 +1868,7 @@ export default function AdminPartnerProgramme() {
                   </div>
                   <div className="flex flex-wrap gap-2">
                     <Button
-                      className="bg-emerald-700 hover:bg-emerald-800"
+                      
                       onClick={() =>
                         selectedApplicationId &&
                         acceptApplication.mutate({
@@ -1884,7 +1901,7 @@ export default function AdminPartnerProgramme() {
                 <div className="rounded-lg border bg-muted/40 px-3 py-2 text-sm text-muted-foreground">
                   This application was already {selectedApplication.status}
                   {selectedApplication.reviewedAt
-                    ? ` on ${new Date(selectedApplication.reviewedAt).toLocaleString("en-GB")}`
+                    ? ` on ${new Date(selectedApplication.reviewedAt).toLocaleString("en-GB", DATE_TIME)}`
                     : ""}
                   {selectedApplication.reviewNote ? `. Note: ${selectedApplication.reviewNote}` : "."}
                 </div>
@@ -2079,7 +2096,7 @@ export default function AdminPartnerProgramme() {
                         <p className="text-xs text-muted-foreground mt-0.5">
                           {r.eligibilityStatus}
                           {r.registeredAt
-                            ? ` · ${new Date(r.registeredAt).toLocaleDateString()}`
+                            ? ` · ${new Date(r.registeredAt).toLocaleDateString("en-GB", SHORT_DATE)}`
                             : ""}
                           {r.sourceCode ? ` · code ${r.sourceCode}` : ""}
                         </p>
@@ -2235,91 +2252,117 @@ export default function AdminPartnerProgramme() {
                 </div>
               </div>
 
-              <div className="space-y-2">
-                <Label>Proof (optional)</Label>
-                {payoutProofUrl ? (
-                  <div className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
-                    <Upload className="h-4 w-4 text-primary shrink-0" />
-                    <a
-                      href={payoutProofUrl}
-                      target="_blank"
-                      rel="noreferrer"
-                      className="truncate text-primary underline"
-                    >
-                      View uploaded proof
-                    </a>
-                    <Button
-                      type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setPayoutProofUrl("")}
-                    >
-                      Remove
-                    </Button>
-                  </div>
-                ) : (
-                  <ObjectUploader
-                    maxNumberOfFiles={1}
-                    accept={COMPLIANCE_DOCUMENT_ACCEPT}
-                    buttonClassName="w-full"
-                    onGetUploadParameters={async () => {
-                      const response = await fetch("/api/objects/upload", {
-                        method: "POST",
-                        credentials: "include",
-                      });
-                      if (!response.ok) throw new Error("Failed to get upload URL");
-                      const { uploadURL } = await response.json();
-                      return { method: "PUT", url: uploadURL };
-                    }}
-                    onComplete={async (result) => {
-                      const file = result.successful?.[0];
-                      if (!file) return;
-                      let url = extractFileUrlFromUploadResponse(file as any, null);
-                      if (!url && file.uploadURL) {
-                        try {
-                          url = new URL(file.uploadURL).pathname;
-                        } catch {
-                          url = file.uploadURL;
-                        }
-                      }
-                      if (!url) return;
-                      try {
-                        await fetch("/api/objects/set-acl", {
-                          method: "POST",
-                          credentials: "include",
-                          headers: { "Content-Type": "application/json" },
-                          body: JSON.stringify({ objectURL: url, visibility: "private" }),
-                        });
-                      } catch {
-                        /* best-effort ACL */
-                      }
-                      setPayoutProofUrl(url);
-                    }}
+              {!selectedPending.payoutApprovedByAdminId ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">
+                    Check the amount and bank details. After you approve, a different admin pays it and marks it as paid.
+                  </p>
+                  <Button
+                    className="w-full"
+                    onClick={() => approvePayment.mutate(selectedPending.id)}
+                    disabled={approvePayment.isPending}
+                    data-testid="button-approve-commission"
                   >
-                    <Upload className="w-4 h-4 mr-2" />
-                    Upload proof
-                  </ObjectUploader>
-                )}
-              </div>
+                    {approvePayment.isPending ? "Saving…" : "Approve for payment"}
+                  </Button>
+                </div>
+              ) : selectedPending.payoutApprovedByAdminId === me?.id ? (
+                <p className="rounded-lg border p-3 text-sm" data-testid="text-needs-second-admin">
+                  You approved this. A different admin must pay it and mark it as paid.
+                </p>
+              ) : (
+                <>
+                  <p className="text-sm text-muted-foreground">
+                    Approved by {selectedPending.payoutApprovedByName || "another admin"}. Pay the partner, then mark it as paid.
+                  </p>
+                  <div className="space-y-2">
+                    <Label>Proof (optional)</Label>
+                    {payoutProofUrl ? (
+                      <div className="flex items-center gap-2 rounded-md border px-3 py-2 text-sm">
+                        <Upload className="h-4 w-4 text-primary shrink-0" />
+                        <a
+                          href={payoutProofUrl}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="truncate text-primary underline"
+                        >
+                          View uploaded proof
+                        </a>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="ghost"
+                          onClick={() => setPayoutProofUrl("")}
+                        >
+                          Remove
+                        </Button>
+                      </div>
+                    ) : (
+                      <ObjectUploader
+                        maxNumberOfFiles={1}
+                        accept={COMPLIANCE_DOCUMENT_ACCEPT}
+                        buttonClassName="w-full"
+                        onGetUploadParameters={async () => {
+                          const response = await fetch("/api/objects/upload", {
+                            method: "POST",
+                            credentials: "include",
+                          });
+                          if (!response.ok) throw new Error("Failed to get upload URL");
+                          const { uploadURL } = await response.json();
+                          return { method: "PUT", url: uploadURL };
+                        }}
+                        onComplete={async (result) => {
+                          const file = result.successful?.[0];
+                          if (!file) return;
+                          let url = extractFileUrlFromUploadResponse(file as any, null);
+                          if (!url && file.uploadURL) {
+                            try {
+                              url = new URL(file.uploadURL).pathname;
+                            } catch {
+                              url = file.uploadURL;
+                            }
+                          }
+                          if (!url) return;
+                          try {
+                            await fetch("/api/objects/set-acl", {
+                              method: "POST",
+                              credentials: "include",
+                              headers: { "Content-Type": "application/json" },
+                              body: JSON.stringify({ objectURL: url, visibility: "private" }),
+                            });
+                          } catch {
+                            /* best-effort ACL */
+                          }
+                          setPayoutProofUrl(url);
+                        }}
+                      >
+                        <Upload className="w-4 h-4 mr-2" />
+                        Upload proof
+                      </ObjectUploader>
+                    )}
+                  </div>
 
-              <div className="space-y-2">
-                <Label htmlFor="payout-comment">Comment (shown to partner)</Label>
-                <Textarea
-                  id="payout-comment"
-                  value={payoutComment}
-                  onChange={(e) => setPayoutComment(e.target.value)}
-                  placeholder="e.g. Paid via bank transfer on 6 Dec"
-                  rows={3}
-                />
-              </div>
+                  <div className="space-y-2">
+                    <Label htmlFor="payout-comment">Comment (shown to partner)</Label>
+                    <Textarea
+                      id="payout-comment"
+                      value={payoutComment}
+                      onChange={(e) => setPayoutComment(e.target.value)}
+                      placeholder="e.g. Paid via bank transfer on 6 Dec"
+                      rows={3}
+                    />
+                  </div>
 
-              <Button
-                className="w-full"
-                onClick={() => markPaid.mutate()}
-                disabled={markPaid.isPending}
-              >
-                {markPaid.isPending ? "Saving…" : "Mark as paid"}
-              </Button>
+                  <Button
+                    className="w-full"
+                    onClick={() => markPaid.mutate()}
+                    data-testid="button-mark-paid"
+                    disabled={markPaid.isPending}
+                  >
+                    {markPaid.isPending ? "Saving…" : "Mark as paid"}
+                  </Button>
+                </>
+              )}
             </div>
           ) : null}
         </SheetContent>

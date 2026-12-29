@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useState } from "react";
 import { Link } from "wouter";
 import { useMutation } from "@tanstack/react-query";
@@ -62,11 +63,13 @@ function formatDue(value: string | null | undefined): string | null {
   if (!value) return null;
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleDateString();
+  return date.toLocaleDateString("en-GB", SHORT_DATE);
 }
 
 type Props = {
   items: DockAttentionItem[];
+  /** How many there are in all, when the list is only the most pressing ones. */
+  total?: number;
   onAsk?: (prompt: string, item: DockAttentionItem) => void;
   /** Close the IVY panel so the opened record is visible. */
   onOpenRecord?: () => void;
@@ -101,6 +104,7 @@ export function buildAskAboutFindingPrompt(item: DockAttentionItem): string {
  */
 export function IvyLivePriorities({
   items,
+  total,
   onAsk,
   onOpenRecord,
   className,
@@ -123,6 +127,7 @@ export function IvyLivePriorities({
   const shownCount = seenResetKey !== resetKey ? batchSize : visibleCount;
   const visibleItems = reviewItems.slice(0, shownCount);
   const remaining = Math.max(0, reviewItems.length - visibleItems.length);
+  const notListed = Math.max(0, (total ?? 0) - items.length);
 
   const hideLocally = (id: string) => {
     const next = new Set(hidden);
@@ -248,7 +253,7 @@ export function IvyLivePriorities({
                 </span>
                 <p className="text-sm font-semibold leading-snug text-foreground">{item.title}</p>
                 <p className="text-[11px] text-muted-foreground">
-                  {[item.module || item.scope, item.relatedLabel, item.status, formatDue(item.dueAt)]
+                  {[(item.module || item.scope)?.replace(/_/g, " "), item.relatedLabel, item.status?.replace(/_/g, " "), formatDue(item.dueAt)]
                     .filter(Boolean)
                     .join(" · ")}
                 </p>
@@ -293,8 +298,12 @@ export function IvyLivePriorities({
           onClick={() => setVisibleCount((count) => count + batchSize)}
           data-testid="ivy-live-priorities-more"
         >
-          More ({remaining} remaining)
+          More ({remaining + notListed} remaining)
         </Button>
+      ) : notListed > 0 ? (
+        <p className="text-center text-xs text-muted-foreground">
+          {notListed} less pressing {notListed === 1 ? "item is" : "items are"} not shown here.
+        </p>
       ) : null}
     </div>
   );

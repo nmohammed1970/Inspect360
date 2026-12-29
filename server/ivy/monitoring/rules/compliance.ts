@@ -155,6 +155,32 @@ function pushEvidenceFindings(
   }
 }
 
+/** One entry per property or block, however many documents it lacks. */
+function pushMissingFinding(out: MonitorCandidate[], entity: EntityRef, missing: string[]) {
+  if (!missing.length) return;
+  const [only] = missing;
+  const single = missing.length === 1;
+  const place = placeLabel(entity);
+  const key = entity.entityType === "block" ? "blockId" : "propertyId";
+  out.push(finding({
+    recordType: entity.entityType,
+    recordId: single ? `${entity.entityId}:${only}` : entity.entityId,
+    alertKind: single ? "missing_certificate" : "missing_certificates",
+    module: "compliance",
+    severity: "high",
+    title: single ? `Missing ${only}` : `${missing.length} compliance documents missing`,
+    reason: `${place} has no ${missing.join(", ")}.`,
+    recommendedAction: single
+      ? "Upload the missing compliance document."
+      : "Upload the missing documents, or mark the ones that don't apply.",
+    href: single ? missingHref(entity, only) : `/compliance?${key}=${entity.entityId}`,
+    status: "missing",
+    relatedLabel: place,
+    propertyId: entity.propertyId,
+    blockId: entity.blockId,
+  }));
+}
+
 /**
  * Watch every compliance-page check: required types, missing evidence,
  * expiry windows, renewals, review state, and not-applicable rechecks.
@@ -246,32 +272,20 @@ export async function scanCompliance(ctx: ScanContext): Promise<MonitorCandidate
       entity.entityType === "block" ? doc.blockId === entity.entityId : doc.propertyId === entity.entityId,
     );
 
+    const missing: string[] = [];
     for (const documentType of applicable) {
       if (notApplicable.has(`${entity.entityType}:${entity.entityId}:${documentType}`)) continue;
       const typed = entityDocs.filter((doc) => doc.documentType === documentType);
       const latest = latestDoc(typed);
       if (!latest) {
-        out.push(finding({
-          recordType: entity.entityType,
-          recordId: `${entity.entityId}:${documentType}`,
-          alertKind: "missing_certificate",
-          module: "compliance",
-          severity: "high",
-          title: `Missing ${documentType}`,
-          reason: `${placeLabel(entity)} has no ${documentType}.`,
-          recommendedAction: "Upload the missing compliance document.",
-          href: missingHref(entity, documentType),
-          status: "missing",
-          relatedLabel: placeLabel(entity),
-          propertyId: entity.propertyId,
-          blockId: entity.blockId,
-        }));
+        missing.push(documentType);
         continue;
       }
       const validFrom = asDate(latest.validFrom);
       if (validFrom && startOfDay(validFrom) > startOfDay(ctx.now)) continue;
       pushExpiryFinding(out, latest, entity, ctx.now);
     }
+    pushMissingFinding(out, entity, missing);
   }
 
   for (const row of exceptions) {

@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Input } from "@/components/ui/input";
@@ -37,7 +38,7 @@ import { LocaleDateInput } from "@/components/LocaleDateInput";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, tooManyRequests } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
 import {
@@ -145,7 +146,7 @@ export default function InspectionsReport() {
       console.error("Export error:", error);
       toast({
         title: "Export failed",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -162,40 +163,33 @@ export default function InspectionsReport() {
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-4">
-        <div className="space-y-2">
+      <PageHeader
+        icon={ClipboardCheck}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" className="mb-2" size="sm" data-testid="button-back-reports">
+            <Button variant="ghost" size="sm" data-testid="button-back-reports">
               <ArrowLeft className="mr-2 h-4 w-4" />
-              <span className="hidden sm:inline">Back to Reports</span>
-              <span className="sm:hidden">Back</span>
+              Back to Reports
             </Button>
           </Link>
-          <div className="flex items-center gap-2 sm:gap-3">
-            <div className="w-10 h-10 sm:w-12 sm:h-12 rounded-xl bg-primary/10 flex items-center justify-center flex-shrink-0">
-              <ClipboardCheck className="h-5 w-5 sm:h-6 sm:w-6 text-primary" />
-            </div>
-            <div>
-              <h1 className="text-2xl sm:text-3xl md:text-4xl lg:text-5xl font-bold tracking-tight">Inspections Report</h1>
-              <p className="text-sm sm:text-base md:text-lg text-muted-foreground mt-1">
-                Comprehensive inspection history and analytics
-              </p>
-            </div>
-          </div>
-        </div>
-        <PdfActionButton
-          onClick={handleExportPDF}
-          pending={isExporting}
-          disabled={isExporting || filteredInspections.length === 0}
-          className="self-start sm:self-auto"
-          variant="brand"
-          data-testid="button-export-pdf"
-        >
-          <FileDown className="mr-2 h-4 w-4 sm:h-5 sm:w-5" />
-          <span className="hidden sm:inline">Export PDF</span>
-          <span className="sm:hidden">Export</span>
-        </PdfActionButton>
-      </div>
+        }
+        title="Inspections Report"
+        description="Comprehensive inspection history and analytics"
+        actions={
+          <PdfActionButton
+            onClick={handleExportPDF}
+            pending={isExporting}
+            disabled={isExporting || filteredInspections.length === 0}
+            className="self-start sm:self-auto"
+            variant="brand"
+            data-testid="button-export-pdf"
+          >
+            <FileDown className="mr-2 h-4 w-4 sm:h-5 sm:w-5" />
+            <span className="hidden sm:inline">Export PDF</span>
+            <span className="sm:hidden">Export</span>
+          </PdfActionButton>
+        }
+      />
 
       <FiltersSection headingId="inspections-report-filters-heading">
         <div className="hidden md:block space-y-3">
@@ -504,7 +498,7 @@ export default function InspectionsReport() {
                           <TableCell className="whitespace-nowrap">
                             <div className="flex items-center gap-2">
                               <Calendar className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                              <span className="text-sm">{format(inspectionDate, 'MMM d, yyyy')}</span>
+                              <span className="text-sm">{format(inspectionDate, 'd MMM yyyy')}</span>
                             </div>
                           </TableCell>
                           <TableCell className="font-medium min-w-[150px]">

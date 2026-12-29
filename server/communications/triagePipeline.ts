@@ -10,6 +10,7 @@ import {
   generateTriageSuggestion,
   shouldForceHumanTriage,
 } from "./ai";
+import { runAiFor } from "../billing/aiLimits";
 import { createOperationalCase } from "../ivy/workflowService";
 import { markChannelEventProcessed } from "./channels";
 
@@ -41,7 +42,7 @@ export async function runInboundTriagePipeline(input: {
     };
   }
 
-  const suggestion = await generateTriageSuggestion({ subject, body });
+  const suggestion = await runAiFor(input.organizationId, () => generateTriageSuggestion({ subject, body }));
   const forceHuman = shouldForceHumanTriage(suggestion);
 
   // Find recent open case same tenant + similar subject (duplicate window 7d)

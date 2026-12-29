@@ -1,0 +1,72 @@
+/* The frosted look of the redesigned pages (portal-page.css) for the rest of the app.
+   Colours, corners and shadows come from the tokens in index.css; this file adds what tokens can't. */
+
+/* The canvas already carries the soft colours. */
+.app-canvas .pp::before { display: none; }
+/* Every page starts at the same place: the padding of .pp-content. */
+.app-canvas > .container { max-width: none; padding: 24px 48px 96px; }
+@media (max-width: 1279px) { .app-canvas > .container { padding: 24px 24px 96px; } }
+@media (max-width: 640px) { .app-canvas > .container { padding: 14px 14px 96px; } }
+
+@layer utilities {
+  .surface-glass,
+  .surface-glass-panel,
+  .shadcn-card {
+    background-image: linear-gradient(145deg, rgba(255, 255, 255, 0.5), rgba(228, 243, 245, 0.22) 50%, rgba(255, 255, 255, 0.4));
+    backdrop-filter: blur(var(--surface-glass-blur)) saturate(1.3);
+    -webkit-backdrop-filter: blur(var(--surface-glass-blur)) saturate(1.3);
+  }
+  .dark :is(.surface-glass, .surface-glass-panel, .shadcn-card) { background-image: none; }
+}
+
+/* Figures: a coloured top edge that follows the rounded corners. */
+.metric-card { border-top-width: 3px !important; border-top-style: solid; }
+.metric-card.border-t-border { border-top-color: #8496ac !important; }
+.metric-card.border-t-primary { border-top-color: #04c6bd !important; }
+.metric-card[class*="brand-info"] { border-top-color: #5f82b3 !important; }
+.metric-card[class*="brand-warning"] { border-top-color: #f5b13d !important; }
+.metric-card[class*="brand-critical"] { border-top-color: #ec6a6f !important; }
+.metric-card[class*="brand-success"] { border-top-color: #3fa968 !important; }
+
+/* One page-title size everywhere. */
+.app-canvas h1 { font-size: 24px; line-height: 1.3; font-weight: 600; letter-spacing: 0; }
+@media (max-width: 640px) { .app-canvas h1 { font-size: 20px; } }
+
+/* Paper stays white. */
+@media print {
+  .app-canvas { background: none; }
+  .surface-glass, .surface-glass-panel, .shadcn-card { background: #fff; box-shadow: none; backdrop-filter: none; }
+}
+
+/* Native pickers on the older forms. */
+.app-canvas select:not([class*="pp-"]) { background-color: rgba(255, 255, 255, 0.8); }
+
+/* Tenant portal: same soft colours behind frosted panels. */
+.tenant-portal, .tp-login {
+  background:
+    radial-gradient(520px 420px at 6% 60px, rgba(4, 198, 189, 0.24), transparent 70%),
+    radial-gradient(620px 460px at 96% 120px, rgba(1, 55, 101, 0.17), transparent 70%),
+    radial-gradient(560px 520px at 60% 620px, rgba(4, 198, 189, 0.14), transparent 70%),
+    #f4f8fa;
+}
+.tp-band, .tp-login-card, .tp-messages-frame {
+  border-color: rgba(255, 255, 255, 0.85);
+  background: linear-gradient(145deg, rgba(255, 255, 255, 0.74), rgba(236, 246, 248, 0.5) 50%, rgba(255, 255, 255, 0.66));
+  box-shadow: var(--shadow-card);
+  backdrop-filter: blur(16px) saturate(1.3);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+}
+.tp-card, .tp-kpi { background: rgba(255, 255, 255, 0.72); }
+.tp-page > .tp-card, .tp-page > * > .tp-kpi {
+  border-color: rgba(255, 255, 255, 0.85);
+  box-shadow: var(--shadow-card);
+}
+.tenant-topbar { background: rgba(255, 255, 255, 0.82); backdrop-filter: blur(16px); }
+
+/* Tenant portal on phones */
+@media (max-width: 640px) {
+  .tenant-portal .yh-art { opacity: 0.22; }
+  .tenant-portal .tp-rrow { flex-wrap: wrap; }
+  .tenant-portal .tp-rrow > .flex-1 { flex: 1 1 calc(100% - 72px); }
+  .tenant-portal .tp-rrow > button { flex: 1 1 auto; }
+}

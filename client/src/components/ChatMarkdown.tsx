@@ -200,13 +200,16 @@ type FindingRow =
     }
   | { kind: "plain"; text: string };
 
+const RECORD_STATUS = /^(in[_\s-]?progress|open|delayed|urgent|pending|completed|closed|new|assigned|overdue|expired|resolved)\b/i;
+
 function parseFindingLine(raw: string): FindingRow {
   const text = String(raw || "").trim();
   // **Location:** Title (status) (updated at DATE)
   const withLoc = text.match(
     /^\*\*(.+?):\*\*\s*(.+?)(?:\s*\(([^)]+)\))?(?:\s*\(updated at\s*([^)]+)\))?$/i,
   );
-  if (withLoc) {
+  // Only a known status or a saved-on date makes it a record card. "**3 urgent jobs:** … (27 Dec)" is an ordinary bullet.
+  if (withLoc && (RECORD_STATUS.test(withLoc[3] || "") || withLoc[4])) {
     const maybeStatus = withLoc[3];
     const looksLikeStatus =
       !!maybeStatus &&
@@ -231,9 +234,7 @@ function parseFindingLine(raw: string): FindingRow {
     const looksLikeStatus =
       !!status &&
       status.length < 40 &&
-      /^(in[_-]?progress|open|delayed|urgent|pending|completed|closed|new|assigned)/i.test(
-        status,
-      );
+      RECORD_STATUS.test(status);
     if (looksLikeStatus || plain[3]) {
       return {
         kind: "finding",

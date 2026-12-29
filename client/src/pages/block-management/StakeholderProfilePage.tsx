@@ -47,7 +47,7 @@ function formatShortDate(value?: string | null) {
   if (!value) return null;
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return null;
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 function portalLabel(scope?: string | null) {
@@ -267,7 +267,7 @@ export default function StakeholderProfilePage() {
             </div>
           </BmPanel>
 
-          <BmPanel title="Portal access" description="Uses existing auth when a user can be matched by contact email / linked user.">
+          <BmPanel title="Portal access" description="They sign in with their existing account if the email matches.">
             <div className="grid gap-3 sm:grid-cols-[1fr_auto_auto] items-end">
               <div className="space-y-2">
                 <Label>Invite scope</Label>
@@ -333,7 +333,7 @@ export default function StakeholderProfilePage() {
             <BmEmptyState
               icon={MessageSquare}
               title="No cases"
-              description="Hub cases for this block/unit will appear here."
+              description="Inbox cases for this block or unit will appear here."
             />
           ) : (
             <BmListSection title="Cases" count={profile.cases.length}>
@@ -380,7 +380,7 @@ export default function StakeholderProfilePage() {
                 href={`/communications/cases/new?blockId=${encodeURIComponent(profile.blockId)}`}
                 fromLabel={contactName}
               >
-                <Button>New Hub case</Button>
+                <Button>New case</Button>
               </ContextualLink>
             </div>
           </BmPanel>
@@ -391,7 +391,7 @@ export default function StakeholderProfilePage() {
             <BmEmptyState
               icon={FileText}
               title="No documents"
-              description="Authorised building documents for this block/unit will list here."
+              description="Documents they’re allowed to see will appear here."
             />
           ) : (
             <BmListSection title="Documents" count={profile.documents.length}>

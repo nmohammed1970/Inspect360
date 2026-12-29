@@ -76,6 +76,10 @@ COPY scripts/markDrizzleBaselineApplied.mjs ./scripts/markDrizzleBaselineApplied
 RUN mkdir -p /app/storage/private /app/storage/public \
   && chown -R node:node /app
 
+# Last, so a new commit does not rebuild the layers above. Shown by /api/health.
+ARG APP_VERSION=dev
+ENV APP_VERSION=$APP_VERSION
+
 USER node
 EXPOSE 5000
 CMD ["node", "dist/index.js"]

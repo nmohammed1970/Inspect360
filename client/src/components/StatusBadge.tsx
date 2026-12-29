@@ -10,7 +10,7 @@ import {
 type StatusBadgeProps = {
   tone: SemanticTone;
   children: React.ReactNode;
-  /** Soft outline pill (default) vs solid Badge variant */
+  /** Soft tinted pill (default) vs solid Badge variant */
   appearance?: "soft" | "solid" | "pill";
   className?: string;
   testId?: string;
@@ -59,9 +59,10 @@ export function StatusBadge({
       onClick={onClick}
       data-testid={testId}
       className={cn(
-        "whitespace-nowrap inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-none capitalize shadow-none",
+        "whitespace-nowrap inline-flex items-center rounded-full px-2.5 py-[3px] text-xs font-semibold leading-[18px] capitalize shadow-none",
         toneClass(tone),
         className,
+        "border-0",
       )}
     >
       {children}
@@ -72,7 +73,7 @@ export function StatusBadge({
 /** ClassName helper for SelectTrigger / custom chrome that should match StatusPill. */
 export function statusSelectClassName(tone: SemanticTone): string {
   return cn(
-    "h-7 w-auto min-w-[7rem] gap-1 rounded-full border px-2.5 text-[11px] font-medium shadow-none [&>svg]:h-3 [&>svg]:w-3",
+    "h-7 w-auto min-w-[7rem] gap-1 rounded-full border-0 px-2.5 text-[11px] font-medium shadow-none [&>svg]:h-3 [&>svg]:w-3",
     toneClass(tone),
   );
 }

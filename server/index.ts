@@ -2,6 +2,19 @@ import "dotenv/config";
 import express, { type Request, Response, NextFunction } from "express";
 import { registerRoutes } from "./routes";
 import { serveStatic, log } from "./static";
+import { registerHealthRoutes } from "./health";
+import { securityHeaders } from "./securityHeaders";
+import { CHECK_SETTINGS_FLAG, checkSettings, settingsReportLines } from "./settingsCheck";
+
+const settings = checkSettings();
+for (const line of settingsReportLines(settings)) console.log(`[settings] ${line}`);
+if (process.argv.includes(CHECK_SETTINGS_FLAG)) {
+  // A release asks this before it replaces the running server, so a missing setting stops the release instead.
+  process.exit(settings.ok ? 0 : 1);
+}
+if (!settings.ok && process.env.NODE_ENV === "production") {
+  console.error("[settings] The live site is running with essential settings missing. See the lines above.");
+}
 
 const app = express();
 
@@ -11,9 +24,18 @@ if (process.env.NODE_ENV === "production") {
   app.set("trust proxy", 1);
 }
 
-app.get("/api/health", (_req: Request, res: Response) => {
-  res.status(200).json({ ok: true, service: "inspect360" });
+app.use(securityHeaders);
+
+let openRequests = 0;
+app.use((_req: Request, res: Response, next: NextFunction) => {
+  openRequests += 1;
+  res.once("close", () => {
+    openRequests -= 1;
+  });
+  next();
 });
+
+registerHealthRoutes(app);
 
 // CORS middleware - Allow requests from Expo dev server and mobile apps
 app.use((req: Request, res: Response, next: NextFunction) => {
@@ -423,6 +445,14 @@ app.use((req, res, next) => {
       console.error("❌ Failed to initialize HMO schedulers:", error);
     }
 
+    // External Inventory: hourly checks for organisations that have it turned on.
+    try {
+      const { startInventoryWorker } = await import("./stock/worker");
+      startInventoryWorker();
+    } catch (error) {
+      console.error("Failed to start the External Inventory check:", error);
+    }
+
     try {
       const documentExpiryMs = 24 * 60 * 60 * 1000;
       const { processExpiredTeamDocumentEmails } = await import("./teamDocumentExpiry");
@@ -438,12 +468,52 @@ app.use((req, res, next) => {
     }
 
     try {
+      const { startCertificateReminders } = await import("./complianceReminders");
+      startCertificateReminders();
+    } catch (error) {
+      console.error("Failed to start certificate reminders:", error);
+    }
+
+    try {
+      const { startJobOfferChecks } = await import("./maintenance/assignmentOfferService");
+      startJobOfferChecks();
+    } catch (error) {
+      console.error("Failed to start the job offer check:", error);
+    }
+
+    try {
       const { startIvyWorkers } = await import("./ivy/jobWorker");
       startIvyWorkers();
       console.log("✅ IVY workers started");
     } catch (error) {
       console.error("❌ Failed to start IVY workers:", error);
     }
+
+    const { finishBackgroundWork, startInterruptedWorkRecovery } = await import("./interruptedWork");
+    startInterruptedWorkRecovery();
+
+    // A release stops the server with SIGTERM. The site stays up while running jobs finish.
+    // Keep the total below stop_grace_period in the docker-compose files.
+    const jobsMayTakeMs = process.env.NODE_ENV === "production" ? 25_000 : 2_000;
+    const requestsMayTakeMs = process.env.NODE_ENV === "production" ? 5_000 : 500;
+    let stoppingNow = false;
+    const shutDown = async (signal: string) => {
+      if (stoppingNow) process.exit(1);
+      stoppingNow = true;
+      console.log(`[Shutdown] ${signal} received, finishing running work...`);
+      try {
+        const left = await finishBackgroundWork(jobsMayTakeMs);
+        if (left) console.log(`[Shutdown] ${left} job(s) handed over unfinished`);
+        server.close();
+        const deadline = Date.now() + requestsMayTakeMs;
+        while (openRequests > 0 && Date.now() < deadline) await new Promise((resolve) => setTimeout(resolve, 100));
+      } catch (error) {
+        console.error("[Shutdown] Failed:", error);
+      }
+      process.exit(0);
+    };
+    process.on("SIGTERM", () => void shutDown("SIGTERM"));
+    process.on("SIGINT", () => void shutDown("SIGINT"));
 
     // Use traditional listen format for better Windows compatibility
     // Windows doesn't support reusePort option

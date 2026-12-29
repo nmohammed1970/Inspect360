@@ -21,7 +21,7 @@ export function BmListSection({
   return (
     <div className="space-y-2.5">
       <div className="flex items-center justify-between gap-2 px-0.5">
-        <h2 className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+        <h2 className="text-sm font-semibold text-foreground">
           {title}
         </h2>
         {typeof count === "number" ? (
@@ -37,12 +37,51 @@ export function BmMetaChip({ children, className }: { children: ReactNode; class
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-md border border-border/70 bg-muted/30 px-2 py-0.5 text-[11px] text-muted-foreground",
+        "inline-flex items-center rounded-md bg-[#E3E8EF] px-2 py-0.5 text-[11px] text-muted-foreground",
         className,
       )}
     >
       {children}
     </span>
+  );
+}
+
+const words = (key: string) => {
+  const text = key.replace(/_/g, " ").replace(/([a-z])([A-Z])/g, "$1 $2").toLowerCase();
+  return text.charAt(0).toUpperCase() + text.slice(1);
+};
+
+const plainText = (value: unknown): string => {
+  if (value === null || value === undefined || value === "") return "—";
+  if (typeof value === "boolean") return value ? "Yes" : "No";
+  if (Array.isArray(value)) return value.map(plainText).join(", ") || "—";
+  if (typeof value === "object") {
+    return Object.entries(value).map(([key, item]) => `${words(key)}: ${plainText(item)}`).join(" · ") || "—";
+  }
+  return String(value);
+};
+
+/** Stored lists and settings, written out for people rather than as JSON. */
+export function BmFacts({ value }: { value: unknown }) {
+  if (Array.isArray(value)) {
+    if (!value.length) return <p className="text-sm text-muted-foreground">None recorded</p>;
+    return (
+      <ul className="space-y-1 text-sm">
+        {value.map((item, index) => <li key={index}>{plainText(item)}</li>)}
+      </ul>
+    );
+  }
+  const entries = Object.entries((value ?? {}) as Record<string, unknown>);
+  if (!entries.length) return <p className="text-sm text-muted-foreground">None recorded</p>;
+  return (
+    <dl className="grid gap-x-6 gap-y-2 text-sm sm:grid-cols-2">
+      {entries.map(([key, item]) => (
+        <div key={key}>
+          <dt className="text-xs text-muted-foreground">{words(key)}</dt>
+          <dd>{plainText(item)}</dd>
+        </div>
+      ))}
+    </dl>
   );
 }
 

@@ -32,7 +32,7 @@ function formatWhen(value?: string | Date | null) {
   if (!value) return "—";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "—";
-  return d.toLocaleString(undefined, {
+  return d.toLocaleString("en-GB", {
     day: "numeric",
     month: "short",
     year: "numeric",
@@ -49,6 +49,7 @@ const SECTION_META: Array<{ key: string; label: string }> = [
   { key: "cases", label: "Stakeholder cases" },
   { key: "mobilisation", label: "Mobilisation" },
   { key: "capex", label: "CAPEX / major works" },
+  { key: "inventory", label: "External Inventory" },
   { key: "finance", label: "Finance" },
   { key: "riskExceptions", label: "Risk & exceptions" },
 ];
@@ -138,6 +139,8 @@ export default function ReportDetailPage() {
 
   const p = data.pack;
   const sections = (p.sectionsJson || {}) as Record<string, any>;
+  /** Packs made without External Inventory don't show an empty section for it. */
+  const sectionList = SECTION_META.filter((s) => s.key !== "inventory" || sections.inventory);
   const completeness = (p.completenessJson || {}) as Record<string, any>;
   const freshness = (p.freshnessJson || {}) as Record<string, any>;
   const editable = ["draft", "review"].includes(p.status);
@@ -146,7 +149,7 @@ export default function ReportDetailPage() {
     <BmSection
       icon={BarChart3}
       title={p.title}
-      description="Frozen on publish. Corrections create a new version and supersede the prior pack."
+      description="Published reports can’t be changed. A correction makes a new version that replaces this one."
       testId="page-bm-report-detail"
     >
       <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
@@ -186,7 +189,7 @@ export default function ReportDetailPage() {
       <div className="grid gap-3 lg:grid-cols-3">
         <BmPanel title="Completeness">
           <ul className="text-sm space-y-1">
-            {SECTION_META.map((s) => {
+            {sectionList.map((s) => {
               const missingKey =
                 s.key === "jobsSla"
                   ? "jobs"
@@ -214,7 +217,7 @@ export default function ReportDetailPage() {
             <p className="mt-2 text-xs text-muted-foreground">No completeness gaps flagged.</p>
           )}
         </BmPanel>
-        <BmPanel title="Freshness">
+        <BmPanel title="How up to date it is">
           <dl className="text-sm space-y-1">
             <div className="flex justify-between gap-2">
               <dt>Generated</dt>
@@ -259,7 +262,7 @@ export default function ReportDetailPage() {
 
       <Tabs defaultValue="executiveSummary">
         <TabsList className="flex h-auto flex-wrap gap-1">
-          {SECTION_META.map((s) => (
+          {sectionList.map((s) => (
             <TabsTrigger key={s.key} value={s.key}>
               {s.label}
             </TabsTrigger>
@@ -268,7 +271,7 @@ export default function ReportDetailPage() {
           <TabsTrigger value="publish">Publish / history</TabsTrigger>
         </TabsList>
 
-        {SECTION_META.map((s) => {
+        {sectionList.map((s) => {
           const dataSection = sections[s.key] || {};
           const items =
             dataSection.items ||
@@ -446,8 +449,8 @@ export default function ReportDetailPage() {
         <TabsContent value="publish" className="space-y-3">
           <BmPanel title="Publish">
             <p className="text-sm text-muted-foreground mb-3">
-              Publish freezes the snapshot and template version, logs portal delivery, and notifies
-              Hub. Requires bm_portals.
+              Publishing locks this report, shares it on the client portal and records the delivery. The
+              client portal must be switched on.
             </p>
             {p.status === "approved" ? (
               <Button

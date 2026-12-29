@@ -318,7 +318,6 @@ assert(isLockedApiPath("/api/tenant/maintenance-requests"), "tenant maintenance 
 assert(isLockedApiPath("/api/reapit/connection"), "reapit connector locked");
 assert(isLockedApiPath("/api/reapit/sync"), "reapit sync locked");
 assert(!isLockedApiPath("/api/webhooks/reapit"), "reapit webhook open");
-assert(isLockedAppPath("/disputes"), "disputes app locked");
 assert(isLockedAppPath("/analytics"), "analytics app locked");
 assert(!isLockedApiPath("/api/dashboard/stats"), "dashboard stats open");
 assert(!isLockedApiPath("/api/billing/inspection-balance"), "billing open");

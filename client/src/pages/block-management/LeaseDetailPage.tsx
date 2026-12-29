@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useRoute } from "wouter";
 import { useState } from "react";
@@ -9,7 +10,7 @@ import { FileText } from "lucide-react";
 import { apiRequest } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { ContextualLink } from "@/navigation";
-import { BmPanel, BmSection } from "./BmSection";
+import { BmFacts, BmPanel, BmSection } from "./BmSection";
 
 export default function LeaseDetailPage() {
   const { toast } = useToast();
@@ -47,7 +48,7 @@ export default function LeaseDetailPage() {
     <BmSection
       icon={FileText}
       title={lease.unitLabel || "Lease detail"}
-      description="Verified clauses only may underpin material decisions. Extraction drafts stay unverified."
+      description="Only rely on clauses marked as verified. Text read automatically stays unverified until someone checks it."
     >
       <ContextualLink
         href="/block-management/legal"
@@ -64,14 +65,12 @@ export default function LeaseDetailPage() {
         <div className="grid gap-3 sm:grid-cols-2 text-sm">
           <div>
             <Label>Parties</Label>
-            <pre className="text-xs whitespace-pre-wrap">
-              {JSON.stringify(lease.partiesJson || [], null, 2)}
-            </pre>
+            <BmFacts value={lease.partiesJson} />
           </div>
           <div>
             <Label>Term</Label>
             <p>
-              {lease.startAt ? new Date(lease.startAt).toLocaleDateString() : "—"} ·{" "}
+              {lease.startAt ? new Date(lease.startAt).toLocaleDateString("en-GB", SHORT_DATE) : "—"} ·{" "}
               {lease.termMonths ?? "—"} months
             </p>
           </div>
@@ -85,21 +84,15 @@ export default function LeaseDetailPage() {
           </div>
           <div className="sm:col-span-2">
             <Label>Schedules</Label>
-            <pre className="text-xs whitespace-pre-wrap">
-              {JSON.stringify(lease.schedulesJson || [], null, 2)}
-            </pre>
+            <BmFacts value={lease.schedulesJson} />
           </div>
           <div className="sm:col-span-2">
             <Label>Restrictions</Label>
-            <pre className="text-xs whitespace-pre-wrap">
-              {JSON.stringify(lease.restrictionsJson || [], null, 2)}
-            </pre>
+            <BmFacts value={lease.restrictionsJson} />
           </div>
           <div className="sm:col-span-2">
             <Label>Extraction draft (unverified)</Label>
-            <pre className="text-xs whitespace-pre-wrap rounded bg-muted/40 p-2">
-              {JSON.stringify(lease.extractionDraftJson || {}, null, 2)}
-            </pre>
+            <BmFacts value={lease.extractionDraftJson} />
           </div>
         </div>
         <div className="mt-3 flex justify-end">

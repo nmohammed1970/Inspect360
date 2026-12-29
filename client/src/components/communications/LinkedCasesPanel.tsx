@@ -70,7 +70,7 @@ export function LinkedCasesPanel(props: {
 
   return (
     <div
-      className={props.className ?? "rounded-xl border border-border/80 bg-card p-4 space-y-3"}
+      className={props.className ?? "surface-glass rounded-card p-4 space-y-3"}
       data-testid="linked-cases-panel"
     >
       <h2 className="flex items-center gap-2 text-sm font-medium">

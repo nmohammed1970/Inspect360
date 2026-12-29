@@ -306,7 +306,7 @@ export default function Properties() {
                 href={`/properties/${property.id}`}
                 fromLabel="Properties"
                 imageUrl={property.imageUrl}
-                progressPercent={occupied ? 100 : 0}
+                progressPercent={complianceEnabled ? property.complianceRate : null}
                 metrics={[
                   {
                     label: "Status",
@@ -328,12 +328,15 @@ export default function Properties() {
                   <div className="flex items-center gap-0.5">
                     <Link
                       href={`/properties/${property.id}/edit`}
+                      aria-label={`Edit ${property.name}`}
                       onClick={(e) => e.stopPropagation()}
                     >
                       <Button
                         size="icon"
                         variant="ghost"
                         className="h-8 w-8 bg-white/60 hover:bg-white"
+                        aria-label={`Edit ${property.name}`}
+                        title="Edit"
                         data-testid={`button-edit-property-${property.id}`}
                       >
                         <Pencil className="h-4 w-4" />
@@ -359,6 +362,8 @@ export default function Properties() {
                                 e.stopPropagation();
                                 if (!deleteDisabled) setPropertyToDelete(property);
                               }}
+                              aria-label={`Delete ${property.name}`}
+                              title={deleteDisabled ? undefined : "Delete"}
                               data-testid={`button-delete-property-${property.id}`}
                             >
                               <Trash2

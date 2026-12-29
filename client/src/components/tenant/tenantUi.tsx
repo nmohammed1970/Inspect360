@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { Link } from "wouter";
 import { ArrowUpRight } from "lucide-react";
@@ -53,6 +54,7 @@ export function TenantPageHeader({
           {subtitle ? <div className="tp-subtitle">{subtitle}</div> : null}
         </div>
       </div>
+      <HeaderArt />
       {actions ? <div className="flex flex-wrap items-center gap-2">{actions}</div> : null}
     </div>
   );
@@ -308,9 +310,9 @@ export function TenantQuickLink({
   );
 }
 
-export function TenantPropertyArt() {
+export function TenantPropertyArt({ className = "yh-art" }: { className?: string }) {
   return (
-    <svg className="yh-art" viewBox="0 0 320 150" aria-hidden="true" fill="none">
+    <svg className={className} viewBox="0 0 320 150" aria-hidden="true" fill="none">
       <circle cx="262" cy="36" r="17" fill="#FFEBC7" />
       <path d="M0 150c30-34 74-40 112-22 40-32 98-34 138-8 28-10 52-4 70 12v18H0Z" fill="#C3EEEA" />
       <rect x="36" y="84" width="60" height="66" rx="3" fill="#A9DFDC" />

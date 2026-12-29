@@ -1,4 +1,5 @@
 import { storage } from "../storage";
+import { buildAskFocus, sumByCurrency, type AskFocus, type AskFocusInput } from "./askFocus";
 import { canViewIvyFinance } from "./policyRules";
 import {
   classifyMaintenanceDelays,
@@ -45,6 +46,9 @@ export type IvyOrgSummary = {
   openOperationalTasks: number;
   pendingDecisions: number;
   overdueRentPeriods: number;
+  /** Tenants with overdue rent, and what is owed per currency. */
+  tenantsInArrears?: number;
+  rentOutstanding?: Record<string, number>;
   totalBuildingDocuments: number;
   buildingDocumentsNeedingReview: number;
   orgUsers: number;
@@ -78,6 +82,12 @@ export type IvyOrgContext = {
   delayedMaintenanceList: Array<Record<string, unknown>>;
   awaitingResponseList: Array<Record<string, unknown>>;
   inspectionFindingsList: Array<Record<string, unknown>>;
+  /** Overdue rent added up per tenant, largest debt first. */
+  arrearsByTenantList?: Array<Record<string, unknown>>;
+  /** Real record changes since a date, for "what changed" questions. */
+  recentChanges?: Record<string, unknown> | null;
+  /** The property or block the question is about, with all of its own records. */
+  focus?: AskFocus | null;
   snapshotAt: string;
   gaps: string[];
 };
@@ -85,6 +95,10 @@ export type IvyOrgContext = {
 export type LoadIvyOrgContextOptions = {
   viewerRole?: string | null;
   includeFindings?: boolean;
+  /** Also list records added or finished since this date. */
+  changedSince?: Date;
+  /** Pass the question and open page to also load that record in full. */
+  focus?: AskFocusInput;
 };
 
 function emptyExtendedLists(): Pick<
@@ -124,6 +138,28 @@ function toIso(d: Date | string | null | undefined): string | undefined {
   return Number.isNaN(dt.getTime()) ? undefined : dt.toISOString();
 }
 
+/** Sort by a date field without changing the original; missing dates go last. */
+function byDate<T>(rows: T[], pick: (row: T) => unknown, order: "oldest" | "newest" = "oldest"): T[] {
+  const missing = order === "oldest" ? Infinity : -Infinity;
+  const time = (row: T) => {
+    const value = pick(row);
+    const ms = value ? new Date(value as string).getTime() : NaN;
+    return Number.isNaN(ms) ? missing : ms;
+  };
+  return [...rows].sort((a, b) => {
+    const [x, y] = [time(a), time(b)];
+    if (x === y) return 0;
+    return order === "oldest" ? (x < y ? -1 : 1) : x > y ? -1 : 1;
+  });
+}
+
+const MAINTENANCE_PRIORITY: Record<string, number> = { emergency: 0, urgent: 1, high: 2, medium: 3, low: 4 };
+
+function byPriority<T extends { priority?: string | null }>(rows: T[]): T[] {
+  const rank = (row: T) => MAINTENANCE_PRIORITY[String(row.priority || "")] ?? 5;
+  return [...rows].sort((a, b) => rank(a) - rank(b));
+}
+
 /** Deterministic org aggregates for Ask / briefing / monitor — never invent counts. */
 export async function loadIvyOrgContext(
   organizationId: string,
@@ -152,6 +188,14 @@ export async function loadIvyOrgContext(
     storage.getTeamsByOrganization(organizationId),
   ]);
 
+  const propertyById = new Map(properties.map((p) => [p.id, p]));
+  const blockById = new Map(blocks.map((b) => [b.id, b]));
+  /** A record belongs to a property, or to a whole block. */
+  const placeName = (row: { propertyId?: string | null; blockId?: string | null }) =>
+    (row.propertyId && propertyById.get(row.propertyId)?.name) ||
+    (row.blockId && blockById.get(row.blockId)?.name) ||
+    "Whole organisation";
+
   const now = new Date();
   const thirtyDays = new Date(now.getTime() + 30 * 24 * 60 * 60 * 1000);
   const sources: IvyEvidenceSource[] = [];
@@ -161,28 +205,35 @@ export async function loadIvyOrgContext(
   const openInspections = inspections.filter(
     (i) => i.status !== "completed" && i.status !== "reviewed",
   );
-  const overdueInspections = openInspections.filter(
-    (i) => i.scheduledDate && new Date(i.scheduledDate) < now,
+  const overdueInspections = byDate(
+    openInspections.filter((i) => i.scheduledDate && new Date(i.scheduledDate) < now),
+    (i) => i.scheduledDate,
   );
   const upcomingInspections = openInspections.filter(
     (i) => i.scheduledDate && new Date(i.scheduledDate) >= now,
   );
   // Unassigned = no inspector on an open inspection (inspectorId is the work assignee).
-  const unassignedInspections = openInspections.filter(
-    (i) => !(i.inspectorId && String(i.inspectorId).trim()),
+  const unassignedInspections = byDate(
+    openInspections.filter((i) => !(i.inspectorId && String(i.inspectorId).trim())),
+    (i) => i.scheduledDate,
   );
-  const expiredCompliance = complianceDocuments.filter(
-    (d) => d.expiryDate && new Date(d.expiryDate) < now,
+  const expiredCompliance = byDate(
+    complianceDocuments.filter((d) => d.expiryDate && new Date(d.expiryDate) < now),
+    (d) => d.expiryDate,
   );
-  const expiringCompliance = complianceDocuments.filter((d) => {
-    if (!d.expiryDate) return false;
-    const expiry = new Date(d.expiryDate);
-    return expiry >= now && expiry <= thirtyDays;
-  });
-  const openMaintenance = maintenanceRequests.filter(
+  const expiringCompliance = byDate(
+    complianceDocuments.filter((d) => {
+      if (!d.expiryDate) return false;
+      const expiry = new Date(d.expiryDate);
+      return expiry >= now && expiry <= thirtyDays;
+    }),
+    (d) => d.expiryDate,
+  );
+  const maintenanceByAge = byPriority(byDate(maintenanceRequests, (m) => m.createdAt));
+  const openMaintenance = maintenanceByAge.filter(
     (m) => m.status === "pending" || m.status === "in_progress" || m.status === "open",
   );
-  const urgentMaintenance = maintenanceRequests.filter(
+  const urgentMaintenance = maintenanceByAge.filter(
     (m) =>
       (m.priority === "urgent" || m.priority === "emergency") &&
       m.status !== "resolved" &&
@@ -194,12 +245,15 @@ export async function loadIvyOrgContext(
       (m as any).assignedTo || (m as any).assignedToUserId || (m as any).assigneeId;
     return !assignee || !String(assignee).trim();
   });
-  const openWorkOrders = workOrders.filter(
-    (w) =>
-      w.status === "pending_acceptance" ||
-      w.status === "assigned" ||
-      w.status === "in_progress" ||
-      w.status === "waiting_parts",
+  const openWorkOrders = byDate(
+    workOrders.filter(
+      (w) =>
+        w.status === "pending_acceptance" ||
+        w.status === "assigned" ||
+        w.status === "in_progress" ||
+        w.status === "waiting_parts",
+    ),
+    (w) => w.slaDue || w.createdAt,
   );
   const activeTenants = tenantAssignments.filter((t) => t.isActive);
   const occupiedPropertyIds = new Set(
@@ -210,6 +264,8 @@ export async function loadIvyOrgContext(
 
   // ── Finance (rent arrears) — role-gated ─────────────────────────
   let financeArrearsList: Array<Record<string, unknown>> = [];
+  let arrearsByTenantList: Array<Record<string, unknown>> = [];
+  let overdueRentPeriods: Array<Record<string, any>> = [];
   let financeHidden = false;
   if (!financeAllowed) {
     financeHidden = true;
@@ -218,10 +274,11 @@ export async function loadIvyOrgContext(
     try {
       const { listOverdueRentPeriodsForOrganization } = await import("../propertyFinanceService");
       const overdueRent = await listOverdueRentPeriodsForOrganization(organizationId);
+      overdueRentPeriods = overdueRent;
       financeArrearsList = overdueRent.slice(0, 25).map((r) => ({
         id: r.id,
         propertyId: r.propertyId,
-        property: properties.find((p) => p.id === r.propertyId)?.name || "Property",
+        property: placeName(r),
         tenantName: r.tenantName,
         periodLabel: r.periodLabel,
         amountOutstanding: r.amountOutstanding,
@@ -231,13 +288,30 @@ export async function loadIvyOrgContext(
         updatedAt: toIso(r.dueDate),
         href: `/properties/${r.propertyId}`,
       }));
-      for (const r of financeArrearsList.slice(0, 15)) {
+      const byTenant = new Map<string, typeof overdueRent>();
+      for (const r of overdueRent) {
+        const key = `${r.tenantName}|${r.propertyId}|${r.currency}`;
+        byTenant.set(key, [...(byTenant.get(key) || []), r]);
+      }
+      arrearsByTenantList = [...byTenant.values()]
+        .map((rows) => ({
+          id: rows[0].id,
+          tenantName: rows[0].tenantName,
+          property: placeName(rows[0]),
+          overduePeriods: rows.length,
+          amountOutstanding: sumByCurrency(rows)[rows[0].currency],
+          currency: rows[0].currency,
+          oldestDueDate: rows[0].dueDate,
+          href: `/properties/${rows[0].propertyId}`,
+        }))
+        .sort((a, b) => b.amountOutstanding - a.amountOutstanding);
+      for (const r of arrearsByTenantList.slice(0, 15)) {
         sources.push({
           type: "finance",
           id: String(r.id),
-          label: `Rent arrears · ${r.tenantName} · ${r.amountOutstanding} ${r.currency}`,
+          label: `Rent arrears · ${r.tenantName} · ${r.property}`,
           href: String(r.href),
-          updatedAt: r.updatedAt as string | undefined,
+          updatedAt: toIso(r.oldestDueDate as Date),
         });
       }
     } catch {
@@ -261,8 +335,9 @@ export async function loadIvyOrgContext(
       : Array.isArray(result)
         ? result
         : [];
-    openCommunicationCases = items.length;
-    unassignedCommunicationCases = items.filter((c: any) => !c.ownerUserId).length;
+    const { countOpenCases } = await import("../communications/service");
+    ({ open: openCommunicationCases, unassigned: unassignedCommunicationCases } =
+      await countOpenCases(organizationId));
     communicationsList = items.slice(0, 25).map((c: any) => ({
       id: c.id,
       subject: c.subject || c.summary || "Case",
@@ -338,7 +413,8 @@ export async function loadIvyOrgContext(
       .where(and(eq(ivyDecisions.organizationId, organizationId), eq(ivyDecisions.status, "pending")))
       .orderBy(desc(ivyDecisions.createdAt))
       .limit(40);
-    pendingDecisions = decisions.length;
+    const { countOpenDecisions } = await import("./decisionService");
+    pendingDecisions = (await countOpenDecisions(organizationId)) ?? decisions.length;
     for (const d of decisions.slice(0, 10)) {
       sources.push({
         type: "task",
@@ -360,6 +436,7 @@ export async function loadIvyOrgContext(
 
   // ── Documents (compliance + building documents) ─────────────────
   let documentsList: Array<Record<string, unknown>> = [];
+  const documentsBySoonest = byDate(complianceDocuments, (d) => d.expiryDate);
   let totalBuildingDocuments = 0;
   let buildingDocumentsNeedingReview = 0;
   try {
@@ -370,21 +447,22 @@ export async function loadIvyOrgContext(
       (d) => d.status === "review" || d.status === "draft",
     ).length;
     documentsList = [
-      ...complianceDocuments.slice(0, 20).map((d) => ({
+      ...documentsBySoonest.slice(0, 20).map((d) => ({
         id: d.id,
         kind: "compliance",
         documentType: d.documentType,
         propertyId: d.propertyId,
-        property: properties.find((p) => p.id === d.propertyId)?.name || null,
+        property: placeName(d),
         expiryDate: d.expiryDate,
         status: d.expiryDate && new Date(d.expiryDate) < now ? "expired" : "current",
-        href: `/compliance`,
+        href: `/compliance?documentId=${d.id}`,
       })),
       ...buildingDocs.slice(0, 20).map((d) => ({
         id: d.id,
         kind: "building",
         documentType: d.title || d.category || "Building document",
         blockId: d.blockId,
+        property: placeName({ blockId: d.blockId }),
         category: d.category,
         status: d.status,
         expiryDate: d.reviewDueAt || null,
@@ -395,27 +473,27 @@ export async function loadIvyOrgContext(
       sources.push({
         type: "document",
         id: String(d.id),
-        label: `Document · ${d.documentType}`,
+        label: `Document · ${d.documentType} · ${d.property}`,
         href: String(d.href),
       });
     }
   } catch {
     // Still expose compliance docs as documents when BM module is off
-    documentsList = complianceDocuments.slice(0, 25).map((d) => ({
+    documentsList = documentsBySoonest.slice(0, 25).map((d) => ({
       id: d.id,
       kind: "compliance",
       documentType: d.documentType,
       propertyId: d.propertyId,
-      property: properties.find((p) => p.id === d.propertyId)?.name || null,
+      property: placeName(d),
       expiryDate: d.expiryDate,
       status: d.expiryDate && new Date(d.expiryDate) < now ? "expired" : "current",
-      href: `/compliance`,
+      href: `/compliance?documentId=${d.id}`,
     }));
     for (const d of documentsList.slice(0, 12)) {
       sources.push({
         type: "document",
         id: String(d.id),
-        label: `Document · ${d.documentType}`,
+        label: `Document · ${d.documentType} · ${d.property}`,
         href: String(d.href),
       });
     }
@@ -464,15 +542,17 @@ export async function loadIvyOrgContext(
   sources.push(...quotesBundle.sourceRefs);
 
   // ── Delayed open maintenance ────────────────────────────────────
-  const delayedMaintenanceList = classifyMaintenanceDelays(openMaintenance as any, now, 7).slice(
-    0,
-    25,
-  );
+  const delayedMaintenance = classifyMaintenanceDelays(openMaintenance as any, now, 7);
+  const delayedMaintenanceList: Array<Record<string, unknown>> = delayedMaintenance.slice(0, 25).map((m) => ({
+    ...m,
+    property: placeName(openMaintenance.find((row) => row.id === m.id) || {}),
+    href: `/maintenance?tab=requests&requestId=${m.id}`,
+  }));
   for (const m of delayedMaintenanceList.slice(0, 10)) {
     sources.push({
       type: "maintenance",
       id: String(m.id),
-      label: `Delayed · ${m.title || m.id}`,
+      label: `Delayed · ${m.title || m.id} · ${m.property}`,
       href: String(m.href || "/maintenance"),
       updatedAt: m.updatedAt as string | undefined,
     });
@@ -495,7 +575,7 @@ export async function loadIvyOrgContext(
     sources.push({
       type: "inspection",
       id: i.id,
-      label: `Unassigned inspection · ${properties.find((p) => p.id === i.propertyId)?.name || "Property"}`,
+      label: `Unassigned inspection · ${placeName(i)}`,
       href: `/inspections/${i.id}`,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
     });
@@ -504,7 +584,7 @@ export async function loadIvyOrgContext(
     sources.push({
       type: "inspection",
       id: i.id,
-      label: `Overdue inspection · ${properties.find((p) => p.id === i.propertyId)?.name || "Property"}`,
+      label: `Overdue inspection · ${placeName(i)}`,
       href: `/inspections/${i.id}`,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
     });
@@ -513,8 +593,8 @@ export async function loadIvyOrgContext(
     sources.push({
       type: "compliance",
       id: d.id,
-      label: `Expired ${d.documentType || "document"} · ${properties.find((p) => p.id === d.propertyId)?.name || "Property"}`,
-      href: `/compliance`,
+      label: `Expired · ${d.documentType || "Document"} · ${placeName(d)}`,
+      href: `/compliance?documentId=${d.id}`,
       updatedAt: toIso((d as any).updatedAt || d.expiryDate),
     });
   }
@@ -522,7 +602,7 @@ export async function loadIvyOrgContext(
     sources.push({
       type: "maintenance",
       id: m.id,
-      label: m.title || "Urgent maintenance",
+      label: `Urgent repair · ${m.title || "Maintenance"} · ${placeName(m)}`,
       href: `/maintenance?tab=requests&requestId=${m.id}`,
       updatedAt: toIso((m as any).updatedAt || m.createdAt),
     });
@@ -533,10 +613,7 @@ export async function loadIvyOrgContext(
     gaps.push("Some compliance documents have no expiry date");
   }
 
-  const propName = (id?: string | null) =>
-    properties.find((p) => p.id === id)?.name || "Unknown property";
-
-  const tenantsBase = tenantAssignments.slice(0, 40).map((t) => {
+  const tenantsBase = [...activeTenants, ...tenantAssignments.filter((t) => !t.isActive)].slice(0, 40).map((t) => {
     const name =
       [t.tenantFirstName, t.tenantLastName].filter(Boolean).join(" ").trim() ||
       t.tenantEmail ||
@@ -548,7 +625,7 @@ export async function loadIvyOrgContext(
       email: t.tenantEmail || null,
       phone: t.tenantPhone || null,
       propertyId: t.propertyId,
-      property: propName(t.propertyId),
+      property: placeName(t),
       isActive: !!t.isActive,
       leaseStartDate: t.leaseStartDate,
       leaseEndDate: t.leaseEndDate,
@@ -595,9 +672,79 @@ export async function loadIvyOrgContext(
     });
   }
 
+  for (const w of openWorkOrders.slice(0, 15)) {
+    sources.push({
+      type: "work_order",
+      id: w.id,
+      label: `Work order · ${w.maintenanceRequest?.title || "Job"} · ${placeName(w.maintenanceRequest || {})}`,
+      href: `/maintenance/work-orders/${w.id}`,
+      updatedAt: toIso(w.updatedAt || w.createdAt),
+    });
+  }
+
+  const focus = options.focus
+    ? buildAskFocus(options.focus, {
+        properties,
+        blocks,
+        tenants: tenantAssignments,
+        inspections,
+        compliance: complianceDocuments,
+        maintenance: maintenanceRequests,
+        workOrders,
+        arrears: overdueRentPeriods,
+        now,
+      })
+    : null;
+
+  let recentChanges: Record<string, unknown> | null = null;
+  if (options.changedSince) {
+    const since = options.changedSince;
+    const recent = (value: unknown) => !!value && new Date(value as string) >= since;
+    const group = <T,>(rows: T[], describe: (row: T) => string) => ({
+      count: rows.length,
+      examples: rows.slice(0, 5).map(describe),
+    });
+    const done = new Set(["completed", "closed", "resolved"]);
+    recentChanges = {
+      since: since.toISOString().slice(0, 10),
+      repairsReported: group(
+        maintenanceByAge.filter((m) => recent(m.createdAt)),
+        (m) => `${m.title} · ${placeName(m)}`,
+      ),
+      repairsFinished: group(
+        maintenanceByAge.filter((m) => done.has(m.status) && recent(m.updatedAt)),
+        (m) => `${m.title} · ${placeName(m)}`,
+      ),
+      workOrdersRaised: group(
+        workOrders.filter((w) => recent(w.createdAt)),
+        (w) => `${w.maintenanceRequest?.title || "Work order"} · ${placeName(w.maintenanceRequest || {})}`,
+      ),
+      inspectionsCompleted: group(
+        inspections.filter((i) => recent(i.completedDate)),
+        (i) => `${i.type} · ${placeName(i)}`,
+      ),
+      complianceDocumentsAdded: group(
+        complianceDocuments.filter((d) => recent(d.createdAt)),
+        (d) => `${d.documentType} · ${placeName(d)}`,
+      ),
+      complianceDocumentsExpired: group(
+        expiredCompliance.filter((d) => recent(d.expiryDate)),
+        (d) => `${d.documentType} · ${placeName(d)}`,
+      ),
+      propertiesAdded: group(properties.filter((p) => recent(p.createdAt)), (p) => p.name),
+      tenanciesAdded: group(
+        activeTenants.filter((t) => recent(t.createdAt)),
+        (t) => placeName(t),
+      ),
+    };
+  }
+
   return {
     snapshotAt: now.toISOString(),
     gaps,
+    recentChanges,
+    focus,
+    arrearsByTenantList: arrearsByTenantList.slice(0, 25),
     sources,
     summary: {
       totalProperties: properties.length,
@@ -625,13 +772,19 @@ export async function loadIvyOrgContext(
       unassignedCommunicationCases,
       openOperationalTasks,
       pendingDecisions,
-      overdueRentPeriods: financeArrearsList.length,
+      overdueRentPeriods: overdueRentPeriods.length,
+      ...(financeHidden
+        ? {}
+        : {
+            tenantsInArrears: arrearsByTenantList.length,
+            rentOutstanding: sumByCurrency(overdueRentPeriods),
+          }),
       totalBuildingDocuments,
       buildingDocumentsNeedingReview,
       orgUsers: staffUsers.length,
       orgTeams: teams.length,
       quotesAwaitingApproval: quotesAwaitingList.length,
-      delayedMaintenance: delayedMaintenanceList.length,
+      delayedMaintenance: delayedMaintenance.length,
       awaitingCommsResponse: awaitingResponseList.length,
       inspectionFindings: inspectionFindingsList.length,
       financeHidden,
@@ -639,7 +792,7 @@ export async function loadIvyOrgContext(
     overdueInspectionsList: overdueInspections.slice(0, 15).map((i) => ({
       id: i.id,
       propertyId: i.propertyId,
-      property: propName(i.propertyId),
+      property: placeName(i),
       type: i.type,
       scheduledDate: i.scheduledDate,
       status: i.status,
@@ -651,7 +804,7 @@ export async function loadIvyOrgContext(
     unassignedInspectionsList: unassignedInspections.slice(0, 15).map((i) => ({
       id: i.id,
       propertyId: i.propertyId,
-      property: propName(i.propertyId),
+      property: placeName(i),
       type: i.type,
       scheduledDate: i.scheduledDate,
       status: i.status,
@@ -663,7 +816,7 @@ export async function loadIvyOrgContext(
     expiredComplianceList: expiredCompliance.slice(0, 15).map((d) => ({
       id: d.id,
       propertyId: d.propertyId,
-      property: propName(d.propertyId),
+      property: placeName(d),
       documentType: d.documentType,
       expiryDate: d.expiryDate,
       updatedAt: toIso((d as any).updatedAt || d.expiryDate),
@@ -672,7 +825,7 @@ export async function loadIvyOrgContext(
     expiringComplianceList: expiringCompliance.slice(0, 15).map((d) => ({
       id: d.id,
       propertyId: d.propertyId,
-      property: propName(d.propertyId),
+      property: placeName(d),
       documentType: d.documentType,
       expiryDate: d.expiryDate,
       updatedAt: toIso((d as any).updatedAt || d.expiryDate),
@@ -681,7 +834,7 @@ export async function loadIvyOrgContext(
     urgentMaintenanceList: urgentMaintenance.slice(0, 15).map((m) => ({
       id: m.id,
       propertyId: m.propertyId,
-      property: propName(m.propertyId),
+      property: placeName(m),
       title: m.title,
       status: m.status,
       createdAt: m.createdAt,
@@ -691,14 +844,21 @@ export async function loadIvyOrgContext(
     openWorkOrdersList: openWorkOrders.slice(0, 15).map((w) => ({
       id: w.id,
       status: w.status,
-      title: (w as any).title || w.id,
-      updatedAt: toIso((w as any).updatedAt || (w as any).createdAt),
-      href: `/analytics`,
+      title: w.maintenanceRequest?.title || "Work order",
+      property: placeName(w.maintenanceRequest || {}),
+      priority: w.maintenanceRequest?.priority || null,
+      dueDate: w.slaDue || null,
+      assignedTo:
+        w.contractor?.companyName ||
+        [w.assignedToUser?.firstName, w.assignedToUser?.lastName].filter(Boolean).join(" ") ||
+        null,
+      updatedAt: toIso(w.updatedAt || w.createdAt),
+      href: `/maintenance/work-orders/${w.id}`,
     })),
     unassignedMaintenanceList: unassignedMaintenance.slice(0, 15).map((m) => ({
       id: m.id,
       propertyId: m.propertyId,
-      property: propName(m.propertyId),
+      property: placeName(m),
       title: m.title,
       status: m.status,
       updatedAt: toIso((m as any).updatedAt || m.createdAt),

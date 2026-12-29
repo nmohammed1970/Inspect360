@@ -2,7 +2,7 @@ import { and, eq } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import { ivyJobs, operationalCases } from "@shared/ivySchema";
-import { detectSafetyKeywords } from "../communications/ai";
+import { detectHealthHazards, detectSafetyKeywords } from "../communications/ai";
 import { createOperationalCase, findCaseForEntity } from "./workflowService";
 import { enqueueIvyEvent, outboxIdempotency } from "./outboxService";
 import {
@@ -11,7 +11,7 @@ import {
 } from "./policyService";
 import { resolveStage1Rules } from "./policyRules";
 import { recordProviderEffect } from "./providerEffectService";
-import { createEmergencyEscalation } from "./emergencyEscalationService";
+import { raiseMaintenanceEmergency } from "../maintenance/safetyAlerts";
 import { writeIvyAudit } from "./audit";
 
 export function intakeIdempotencyKey(organizationId: string, maintenanceRequestId: string) {
@@ -24,7 +24,9 @@ export function classifyMaintenanceIntake(description: string, priority: string)
     severity:
       safetyMatches.length > 0
         ? "safety"
-        : priority === "high"
+        : priority === "urgent"
+          ? "urgent"
+          : priority === "high" || detectHealthHazards(description).length > 0
           ? "high"
           : priority === "low"
             ? "low"
@@ -151,36 +153,8 @@ export async function coordinateTenantMaintenance(input: {
       runAt: new Date(Date.now() + rules.routineFollowUpHours * 60 * 60 * 1000),
     });
 
-    if (caseRow.severity === "safety") {
-      const orgUsers = await storage.getUsersByOrganization(input.organizationId);
-      const orgUserIds = new Set(orgUsers.map((user) => user.id));
-      const configured = Array.isArray(
-        (policy.rulesJson as Record<string, unknown>)?.emergencyCoverUserIds,
-      )
-        ? ((policy.rulesJson as Record<string, unknown>).emergencyCoverUserIds as unknown[])
-            .filter((id): id is string => typeof id === "string")
-            // Only honour configured cover users that actually belong to this org;
-            // rulesJson is admin-editable and must not escalate to foreign users.
-            .filter((id) => orgUserIds.has(id))
-        : [];
-      const covers =
-        configured.length > 0
-          ? configured
-          : orgUsers
-              .filter((user) => ["owner", "compliance"].includes(String(user.role || "")))
-              .map((user) => user.id);
-      if (covers.length > 0) {
-        await createEmergencyEscalation({
-          organizationId: input.organizationId,
-          caseId: caseRow.id,
-          sourceType: "maintenance_request",
-          sourceRecordId: maintenance.id,
-          playbookKey: "property_safety_default",
-          coverUserIds: covers,
-          metadata: { safetyMatches: classification.safetyMatches },
-        });
-      }
-    }
+    // Usually raised already when the report was saved; this is a safety net and never alerts twice.
+    await raiseMaintenanceEmergency(maintenance, caseRow.id);
   }
 
   await writeIvyAudit({

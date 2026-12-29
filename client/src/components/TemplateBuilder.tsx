@@ -2596,7 +2596,7 @@ export function TemplateBuilder({
   if (variant === "page") {
     return (
       <div
-        className="container mx-auto min-w-0 flex flex-col gap-0 rounded-lg border border-border/80 bg-card shadow-sm overflow-hidden min-h-[min(90vh,calc(100dvh-6rem))]"
+        className="surface-glass min-w-0 flex flex-col gap-0 rounded-card overflow-hidden min-h-[min(90vh,calc(100dvh-6rem))]"
         data-testid="template-builder-page"
       >
         <div className="p-4 sm:p-6 pb-3 sm:pb-4 border-b shrink-0">
