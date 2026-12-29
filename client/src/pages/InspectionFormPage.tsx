@@ -281,9 +281,9 @@ function EditInspectionForm({ inspectionId }: { inspectionId: string }) {
         <form
           id="inspection-edit-form"
           onSubmit={form.handleSubmit((data) => updateInspection.mutate(data))}
-          className="space-y-4"
+          className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2"
         >
-          <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-sm">
+          <div className="rounded-lg border border-border/70 bg-muted/20 px-3 py-2 text-sm md:col-span-2">
             <span className="text-muted-foreground">Property / block: </span>
             <span className="font-medium">{targetLabel}</span>
             {inspection.type ? (
@@ -331,7 +331,7 @@ function EditInspectionForm({ inspectionId }: { inspectionId: string }) {
             )}
           />
 
-          <div className="space-y-3 rounded-lg border border-border/70 p-3">
+          <div className="space-y-3 rounded-lg border border-border/70 p-3 md:col-span-2">
             <div className="space-y-1.5">
               <FormLabel>Assign to</FormLabel>
               <Select
@@ -411,7 +411,7 @@ function EditInspectionForm({ inspectionId }: { inspectionId: string }) {
             control={form.control}
             name="notes"
             render={({ field }) => (
-              <FormItem>
+              <FormItem className="md:col-span-2">
                 <FormLabel>Notes</FormLabel>
                 <FormControl>
                   <Textarea
@@ -641,7 +641,7 @@ function CreateInspectionForm() {
       }
     >
       <Form {...form}>
-        <form id="inspection-create-form" onSubmit={form.handleSubmit(onSubmit)} className="space-y-4">
+        <form id="inspection-create-form" onSubmit={form.handleSubmit(onSubmit)} className="grid grid-cols-1 gap-x-5 gap-y-4 md:grid-cols-2">
           <FormField
             control={form.control}
             name="targetType"
@@ -724,7 +724,7 @@ function CreateInspectionForm() {
           )}
 
           {tenanciesEnabled && form.watch("targetType") === "property" && selectedPropertyId && (
-            <div className="space-y-2">
+            <div className="space-y-2 md:col-span-2">
               <div className="flex items-center gap-2 text-sm font-medium">
                 <Users className="h-4 w-4 text-muted-foreground" />
                 Active Tenants
@@ -890,7 +890,7 @@ function CreateInspectionForm() {
             )}
           />
 
-          <div className="space-y-3 rounded-lg border border-border/70 p-3">
+          <div className="space-y-3 rounded-lg border border-border/70 p-3 md:col-span-2">
             <div className="space-y-1.5">
               <FormLabel htmlFor="assignee-kind">Assign to</FormLabel>
               <Select
@@ -974,7 +974,7 @@ function CreateInspectionForm() {
             control={form.control}
             name="notes"
             render={({ field }) => (
-              <FormItem>
+              <FormItem className="md:col-span-2">
                 <FormLabel>Notes (Optional)</FormLabel>
                 <FormControl>
                   <Textarea placeholder="Any additional notes..." {...field} data-testid="input-notes" />

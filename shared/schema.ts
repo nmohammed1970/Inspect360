@@ -1448,6 +1448,9 @@ export const complianceDocuments = pgTable("compliance_documents", {
   verifiedAt: timestamp("verified_at"),
   /** Who gets the expiry reminders. Empty means every owner and compliance user. */
   responsibleUserId: varchar("responsible_user_id"),
+  /** The company or engineer that issued the certificate. They are asked to renew it before it expires. */
+  providerName: varchar("provider_name"),
+  providerEmail: varchar("provider_email"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -1472,6 +1475,11 @@ export const insertComplianceDocumentSchema = createInsertSchema(complianceDocum
 }).extend({
   validFrom: z.coerce.date().nullable().optional(),
   expiryDate: z.coerce.date().nullable().optional(),
+  providerName: z.string().trim().max(160).nullish().transform((value) => value || null),
+  providerEmail: z
+    .union([z.literal(""), z.string().trim().toLowerCase().email("Enter a valid provider email").max(254)])
+    .nullish()
+    .transform((value) => value || null),
 });
 export type ComplianceDocument = typeof complianceDocuments.$inferSelect;
 export type InsertComplianceDocument = z.infer<typeof insertComplianceDocumentSchema>;

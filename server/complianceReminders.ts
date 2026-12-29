@@ -1,6 +1,7 @@
 /**
  * Reminders for property and block certificates: 60, 30 and 7 days before expiry, and once expired.
  * Each person gets one message a day with everything that is due for them.
+ * The certificate's provider, when one is recorded, is asked to renew it 30 and 7 days before and once expired.
  */
 import { and, eq, gte, inArray, isNotNull, isNull, sql } from "drizzle-orm";
 import { blocks, complianceDocuments, complianceReminders, organizations, properties, users } from "@shared/schema";
@@ -29,7 +30,10 @@ export function reminderStage(days: number): number | null {
 }
 
 type Doc = typeof complianceDocuments.$inferSelect;
-type Due = { id: string; type: string; place: string; expiry: string; days: number; stage: number; responsibleUserId: string | null };
+type Due = {
+  id: string; type: string; place: string; expiry: string; days: number; stage: number; responsibleUserId: string | null;
+  address: string | null; uploadedBy: string; providerName: string | null; providerEmail: string | null;
+};
 
 const sameThing = (a: Doc, b: Doc) =>
   a.documentType.trim().toLowerCase() === b.documentType.trim().toLowerCase() && a.propertyId === b.propertyId && a.blockId === b.blockId;
@@ -51,10 +55,10 @@ export async function certificatesDue(organizationId: string, now = new Date()):
   const docs = await db.select().from(complianceDocuments).where(eq(complianceDocuments.organizationId, organizationId));
   const places = {
     property: new Map(
-      (await db.select().from(properties).where(and(eq(properties.organizationId, organizationId), isNull(properties.billingOffboardedAt)))).map((p) => [p.id, p.name]),
+      (await db.select().from(properties).where(and(eq(properties.organizationId, organizationId), isNull(properties.billingOffboardedAt)))).map((p) => [p.id, p] as const),
     ),
     block: new Map(
-      (await db.select().from(blocks).where(eq(blocks.organizationId, organizationId))).filter((b) => b.status !== "archived").map((b) => [b.id, b.name]),
+      (await db.select().from(blocks).where(eq(blocks.organizationId, organizationId))).filter((b) => b.status !== "archived").map((b) => [b.id, b] as const),
     ),
   };
   const notNeeded = new Map<string, string[]>();
@@ -68,13 +72,17 @@ export async function certificatesDue(organizationId: string, now = new Date()):
 
     const kind = doc.propertyId ? "property" : "block";
     const placeId = doc.propertyId ?? doc.blockId;
-    const place = placeId ? places[kind].get(placeId) : "Your company";
-    if (!place) continue; // no longer managed
+    const found = placeId ? places[kind].get(placeId) : null;
+    if (placeId && !found) continue; // no longer managed
+    const place = found?.name ?? "Your company";
     if (placeId) {
       if (!notNeeded.has(placeId)) notNeeded.set(placeId, await storage.getComplianceNotApplicableTypes(organizationId, kind, placeId));
       if (notNeeded.get(placeId)!.includes(doc.documentType)) continue;
     }
-    due.push({ id: doc.id, type: doc.documentType, place, expiry, days, stage, responsibleUserId: doc.responsibleUserId });
+    due.push({
+      id: doc.id, type: doc.documentType, place, expiry, days, stage, responsibleUserId: doc.responsibleUserId,
+      address: found?.address?.trim() || null, uploadedBy: doc.uploadedBy, providerName: doc.providerName, providerEmail: doc.providerEmail,
+    });
   }
   return due.sort((a, b) => a.days - b.days);
 }
@@ -118,10 +126,10 @@ export function reminderMessage(items: Due[]) {
 /** Whoever looks after the certificate, or every owner and compliance user when nobody does. */
 export async function remindOrganization(organizationId: string, now = new Date()) {
   const due = await certificatesDue(organizationId, now);
-  if (!due.length) return { notified: 0, emailed: 0, failed: 0 };
+  if (!due.length) return { notified: 0, emailed: 0, failed: 0, providers: 0 };
   const people = await compliancePeople(organizationId);
   const known = new Set(people.map((person) => person.id));
-  const result = { notified: 0, emailed: 0, failed: 0 };
+  const result = { notified: 0, emailed: 0, failed: 0, providers: 0 };
 
   for (const person of people) {
     const mine = due.filter((item) => (item.responsibleUserId && known.has(item.responsibleUserId) ? item.responsibleUserId === person.id : true));
@@ -154,7 +162,94 @@ export async function remindOrganization(organizationId: string, now = new Date(
     const sent = await emailWaiting(person, mine, now);
     if (sent !== null) result[sent ? "emailed" : "failed"] += 1;
   }
+
+  const asking = due.filter((item) => item.providerEmail && PROVIDER_STAGES.includes(item.stage));
+  if (asking.length) {
+    const [org] = await db.select().from(organizations).where(eq(organizations.id, organizationId));
+    const company = org?.brandingName?.trim() || org?.name?.trim() || "our company";
+    for (const item of asking) {
+      const contact =
+        people.find((person) => person.id === item.responsibleUserId) ??
+        people.find((person) => person.id === item.uploadedBy) ??
+        people.find((person) => person.role === "owner") ??
+        people[0];
+      if (!contact?.email) continue;
+      const sent = await askProvider(item, company, contact, now);
+      if (sent !== null) result[sent ? "providers" : "failed"] += 1;
+    }
+  }
   return result;
+}
+
+/** Providers are written to less often than staff: a month before, a week before, and once it has expired. */
+const PROVIDER_STAGES = [30, 7, EXPIRED];
+const PROVIDER = "provider";
+
+const fullName = (person: typeof users.$inferSelect) =>
+  [person.firstName, person.lastName].filter(Boolean).join(" ").trim() || person.email || "The compliance team";
+
+export function providerMessage(item: Due, company: string, contact: { name: string; email: string }) {
+  const date = formatExpiryLongDate(item.expiry);
+  const expired = item.days < 0;
+  const place = item.address && item.address.toLowerCase() !== item.place.toLowerCase() ? `${item.place}, ${item.address}` : item.place;
+  const subject = expired ? `Certificate expired: ${item.type}, ${item.place}` : `Certificate renewal due: ${item.type}, ${item.place}`;
+  const greeting = `Dear ${item.providerName?.trim() || "Sir or Madam"},`;
+  const opening = `We are writing on behalf of ${company} about a certificate that our records show you issued.`;
+  const status = expired
+    ? `This certificate expired on ${date}.`
+    : item.days === 0
+      ? "This certificate expires today."
+      : `This certificate is due to expire on ${date}, in ${item.days} ${item.days === 1 ? "day" : "days"}.`;
+  const request = expired
+    ? "We would be grateful if you could arrange for it to be renewed at your earliest convenience."
+    : "We would be grateful if you could arrange for it to be renewed before that date, so that the property remains compliant.";
+  const next = "To arrange access or to send the renewed certificate, please contact:";
+  const already = "If the certificate has already been renewed, please send a copy to the contact above and accept our thanks.";
+  const footer = `This is an automated reminder sent on behalf of ${company}. Replies go to ${contact.name}.`;
+  const rows: Array<[string, string]> = [["Certificate", item.type], ["Property", place], [expired ? "Expired on" : "Expires on", date]];
+  const text = [
+    greeting, "", opening, "",
+    ...rows.map(([label, value]) => `${label}: ${value}`), "",
+    `${status} ${request}`, "",
+    next, contact.name, contact.email, "",
+    already, "", "Kind regards,", company, "", footer,
+  ].join("\n");
+  const html = `
+    <div style="font-family:Arial,Helvetica,sans-serif;color:#111827;line-height:1.55;max-width:600px">
+      <p>${escapeHtml(greeting)}</p>
+      <p>${escapeHtml(opening)}</p>
+      <table role="presentation" cellpadding="0" cellspacing="0" style="border-collapse:collapse;margin:16px 0;width:100%;border:1px solid #e5e7eb;border-radius:8px">
+        ${rows
+          .map(([label, value], index) => `<tr><td style="padding:10px 14px;color:#6b7280;width:130px;vertical-align:top${index ? ";border-top:1px solid #e5e7eb" : ""}">${escapeHtml(label)}</td><td style="padding:10px 14px;font-weight:600${index ? ";border-top:1px solid #e5e7eb" : ""}${index === 2 && expired ? ";color:#b91c1c" : ""}">${escapeHtml(value)}</td></tr>`)
+          .join("")}
+      </table>
+      <p>${escapeHtml(status)} ${escapeHtml(request)}</p>
+      <p style="margin-bottom:4px">${escapeHtml(next)}</p>
+      <p style="margin-top:0"><strong>${escapeHtml(contact.name)}</strong><br><a href="mailto:${escapeHtml(contact.email)}" style="color:#0f766e">${escapeHtml(contact.email)}</a></p>
+      <p>${escapeHtml(already)}</p>
+      <p>Kind regards,<br>${escapeHtml(company)}</p>
+      <p style="color:#6b7280;font-size:12px;border-top:1px solid #e5e7eb;padding-top:12px">${escapeHtml(footer)}</p>
+    </div>`.trim();
+  return { subject, text, html };
+}
+
+/** One request per certificate and stage. Null when it has already gone; a failed one is tried again next time. */
+async function askProvider(item: Due, company: string, contact: typeof users.$inferSelect, now: Date): Promise<boolean | null> {
+  const row = { documentId: item.id, userId: PROVIDER, stage: item.stage, expiryDate: item.expiry };
+  const added = await db.insert(complianceReminders).values({ ...row, createdAt: now, emailedAt: now }).onConflictDoNothing().returning();
+  if (!added.length) return null;
+  try {
+    const { sendEmail } = await import("./resend");
+    const message = providerMessage(item, company, { name: fullName(contact), email: contact.email! });
+    await sendEmail({ to: item.providerEmail!, replyTo: contact.email!, ...message });
+    return true;
+  } catch (error: any) {
+    await db
+      .delete(complianceReminders)
+      .where(and(eq(complianceReminders.documentId, row.documentId), eq(complianceReminders.userId, PROVIDER), eq(complianceReminders.stage, row.stage), eq(complianceReminders.expiryDate, row.expiryDate)));
+    console.error("[certificates] Provider email failed:", error?.message);
+    return false;
+  }
 }
 
 /** Sends what has not been emailed yet, including after an earlier email failed. Null when there is nothing to send. */
@@ -182,7 +277,7 @@ async function emailWaiting(person: typeof users.$inferSelect, mine: Due[], now:
 }
 
 export async function processCertificateReminders(now = new Date()) {
-  const total = { notified: 0, emailed: 0, failed: 0 };
+  const total = { notified: 0, emailed: 0, failed: 0, providers: 0 };
   const orgs = await db
     .select()
     .from(organizations)
@@ -191,12 +286,12 @@ export async function processCertificateReminders(now = new Date()) {
     try {
       if (org.isActive === false || !isCompanyModuleEnabled(org, "compliance", await getCompanyModulePlanContext(org.id))) continue;
       const result = await remindOrganization(org.id, now);
-      for (const key of ["notified", "emailed", "failed"] as const) total[key] += result[key];
+      for (const key of ["notified", "emailed", "failed", "providers"] as const) total[key] += result[key];
     } catch (error) {
       console.error(`[certificates] Reminders failed for ${org.id}:`, error);
     }
   }
-  if (total.notified || total.emailed || total.failed) console.log("[certificates] Reminders:", total);
+  if (total.notified || total.emailed || total.failed || total.providers) console.log("[certificates] Reminders:", total);
   return total;
 }
 

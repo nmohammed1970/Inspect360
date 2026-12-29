@@ -255,13 +255,14 @@ export function AppSidebar() {
     }
   }
 
-  // Moving to another part of the app opens its group and closes the rest, so the menu stays short.
-  const [openGroups, setOpenGroups] = useState<string[]>([]);
+  // Every group starts open. One that was closed by hand stays closed until you go to a page inside it.
+  const [closedGroups, setClosedGroups] = useState<string[]>([]);
   useEffect(() => {
-    if (currentGroup) setOpenGroups([currentGroup]);
+    if (currentGroup) setClosedGroups((closed) => closed.filter((t) => t !== currentGroup));
   }, [currentGroup]);
+  const openGroups = visibleGroups.map((group) => group.title).filter((title) => !closedGroups.includes(title));
   const toggleGroup = (title: string) =>
-    setOpenGroups((open) => (open.includes(title) ? open.filter((t) => t !== title) : [...open, title]));
+    setClosedGroups((closed) => (closed.includes(title) ? closed.filter((t) => t !== title) : [...closed, title]));
 
   // Dynamic active state styling based on organization's brand color
   const getActiveStyle = (isActive: boolean) => {

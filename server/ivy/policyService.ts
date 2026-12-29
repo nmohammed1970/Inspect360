@@ -33,12 +33,13 @@ export async function getCurrentPolicy(organizationId: string) {
     .values({
       organizationId,
       version: 1,
-      autonomyLevel: "employee",
+      autonomyLevel: "autopilot",
       pauseAutomation: false,
       briefingHour: 8,
       briefingMinute: 30,
       briefingTimezone: "Europe/London",
       maxSpendMinor: 0,
+      dryRun: false,
       permittedActionsJson: DEFAULT_PERMITTED_ACTIONS,
       rulesJson: {},
     })
@@ -53,7 +54,6 @@ export async function updatePolicy(
     autonomyLevel?: string;
     pauseAutomation?: boolean;
     designatedCoverUserId?: string | null;
-    dryRun?: boolean;
     briefingHour?: number;
     briefingMinute?: number;
     briefingTimezone?: string;
@@ -103,13 +103,14 @@ export async function updatePolicy(
       .values({
         organizationId,
         version: nextVersion,
-        autonomyLevel: patch.autonomyLevel ?? current.autonomyLevel,
+        autonomyLevel: normalizeAutonomyLevel(patch.autonomyLevel ?? current.autonomyLevel),
         pauseAutomation: patch.pauseAutomation ?? current.pauseAutomation,
         designatedCoverUserId:
           patch.designatedCoverUserId !== undefined
             ? patch.designatedCoverUserId
             : current.designatedCoverUserId,
-        dryRun: patch.dryRun ?? current.dryRun,
+        // Practice mode was removed; the column stays so old policy versions still read.
+        dryRun: false,
         briefingHour: patch.briefingHour ?? current.briefingHour,
         briefingMinute: patch.briefingMinute ?? current.briefingMinute,
         briefingTimezone: patch.briefingTimezone ?? current.briefingTimezone,
@@ -161,7 +162,6 @@ export function policyDiff(before: any, after: any) {
     "autonomyLevel",
     "pauseAutomation",
     "designatedCoverUserId",
-    "dryRun",
     "briefingHour",
     "briefingMinute",
     "briefingTimezone",
@@ -240,19 +240,25 @@ export async function simulatePolicyHolidayCover(
   });
 }
 
-const SELECTABLE_AUTONOMY = new Set(["assistant", "employee", "autopilot"]);
+/**
+ * The two levels a company can choose; autopilot is the default. Older policies
+ * saved as "assistant" or "observer" (levels that no longer exist) count as employee.
+ */
+export function normalizeAutonomyLevel(raw: unknown): "employee" | "autopilot" {
+  if (raw === null || raw === undefined || raw === "") return "autopilot";
+  return raw === "autopilot" ? "autopilot" : "employee";
+}
 
 /**
- * Effective autonomy for Act gating.
- * Selectable ladder: assistant → employee → autopilot (no Observer).
- * Pause forces the most restrictive selectable level (assistant).
- * Legacy "observer" policies normalize to assistant.
+ * Effective autonomy for Act gating: employee or autopilot, or "paused" while
+ * automation is paused, when every action needs approval.
  */
-export function effectiveAutonomy(policy: { autonomyLevel?: string | null; pauseAutomation?: boolean }) {
-  if (policy.pauseAutomation) return "assistant";
-  const raw = policy.autonomyLevel || "employee";
-  if (raw === "observer" || !SELECTABLE_AUTONOMY.has(raw)) return "assistant";
-  return raw;
+export function effectiveAutonomy(policy: {
+  autonomyLevel?: string | null;
+  pauseAutomation?: boolean;
+}): "paused" | "employee" | "autopilot" {
+  if (policy.pauseAutomation) return "paused";
+  return normalizeAutonomyLevel(policy.autonomyLevel);
 }
 
 export function isActionPermitted(
@@ -266,7 +272,7 @@ export function isActionPermitted(
 
 /**
  * Whether Act requires Decision Centre before the worker runs adapters.
- * - assistant: always
+ * - paused: always
  * - any spend / high-risk class: always
  * - employee + low risk + permitted: no (confirm → execute)
  * - autopilot: low-risk allowlisted may run; hard gates still apply
@@ -277,7 +283,7 @@ export function actionRequiresApproval(
   estimatedCostMinor?: number | null,
 ) {
   const level = effectiveAutonomy(policy);
-  if (level === "assistant") return true;
+  if (level === "paused") return true;
   if ((estimatedCostMinor || 0) > 0) return true;
   if (isHighRiskAction(actionType)) return true;
 
@@ -298,6 +304,6 @@ export function actionRequiresApproval(
     return def.risk !== "low";
   }
 
-  // autopilot (if ever enabled): still gate high-risk via isHighRiskAction above
+  // autopilot: money, legal and safety actions were already sent for approval above
   return false;
 }

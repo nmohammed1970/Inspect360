@@ -166,10 +166,7 @@ export async function prepareQuoteDecision(input: {
       dueAt: new Date(Date.now() + 48 * 60 * 60 * 1000),
     });
   }
-  // Dry-run is a rollout control: even an auto-approved quote must not queue for
-  // real execution while it is on. The worker also suppresses dry-run jobs, but
-  // gating at creation avoids a transient queued->waiting_approval bounce.
-  const autoExecute = authority.eligible && !policy.dryRun;
+  const autoExecute = authority.eligible;
   const executionKey = outboxIdempotency(["quote-exec", proposal.id, payloadHash]);
   await db
     .insert(ivyExecutions)

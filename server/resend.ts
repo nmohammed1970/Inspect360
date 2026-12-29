@@ -911,12 +911,14 @@ export async function sendEmail({
   html,
   text,
   attachments,
+  replyTo,
 }: {
   to: string;
   subject: string;
   html?: string;
   text?: string;
   attachments?: Array<{ filename: string; content: Buffer }>;
+  replyTo?: string;
 }) {
   try {
     const { client, fromEmail } = await getUncachableResendClient();
@@ -932,6 +934,9 @@ export async function sendEmail({
     }
     if (text) {
       emailOptions.text = text;
+    }
+    if (replyTo) {
+      emailOptions.replyTo = replyTo;
     }
     if (attachments?.length) {
       emailOptions.attachments = attachments.map((a) => ({

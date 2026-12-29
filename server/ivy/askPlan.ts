@@ -12,6 +12,7 @@ export type AskIntent =
   | "finance"
   | "communications"
   | "what_changed"
+  | "check_in"
   | "general";
 
 export type AskRetrievalPlan = {
@@ -26,7 +27,7 @@ const INTENT_PATTERNS: Array<{ intent: AskIntent; re: RegExp; slices: string[]; 
   {
     intent: "what_changed",
     re: /\b(what(?:'s| has| have)? changed|what(?:'s| is) new|any changes|what(?:'s| has)? happened (?:today|yesterday|this|last|since|over)|since (yesterday|last|this morning)|new (alerts?|issues?)|delta|digest)\b/i,
-    slices: ["recentChanges", "summary"],
+    slices: ["recentChanges", "summary", "overdueInspections", "expiredCompliance", "expiringCompliance", "urgentMaintenance"],
     label: "What changed",
   },
   {
@@ -119,6 +120,29 @@ export function planAskRetrieval(message: string): AskRetrievalPlan {
     label: "General grounded answer",
   };
 }
+
+/** A manager checking in without naming a topic: what is new, then what needs attention. */
+export const CHECK_IN_PLAN: AskRetrievalPlan = {
+  intent: "check_in",
+  slices: [
+    "recentChanges", "summary", "overdueInspections", "unassignedInspections", "expiredCompliance",
+    "expiringCompliance", "urgentMaintenance", "unassignedMaintenance", "alerts",
+  ],
+  clarifyIfAmbiguous: false,
+  includeChangeDigest: true,
+  label: "What's new and what needs attention",
+};
+
+/** How to word the answer when the question is "what's new?" or a general check-in. */
+export const BRIEFING_ANSWER_RULES = `The user is checking in on the organisation, not asking about one topic. Answer as a short briefing:
+Use the organisation-wide data (under "portfolio" when a page is open), not only the open page.
+1. "What's new" since recentChanges.since: only the groups with a count above 0 (new inspections scheduled, inspections completed, repairs reported or finished, work orders raised, certificates added or expired, properties and tenancies added), each with its count and one or two examples.
+2. "Needs attention": overdue or unassigned inspections, expired or soon-to-expire certificates, urgent or unassigned repairs, using the totals in summary.
+3. One suggested next step.
+If nothing is new, say so in one line and still give "Needs attention". If nothing needs attention either, say everything is up to date.`;
+
+/** Added when the question named no topic at all, so there is nothing to refuse or to clarify. */
+export const CHECK_IN_ALWAYS_ANSWER = "This question is in scope. Do not refuse it and do not ask what the user means.";
 
 /** Detect ambiguous property/tenant name mentions needing clarification. */
 export function findAmbiguousEntities(

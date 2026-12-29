@@ -150,7 +150,7 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
     enabled: !!status?.enabled,
   });
 
-  const [autonomy, setAutonomy] = useState("employee");
+  const [autonomy, setAutonomy] = useState("autopilot");
   const [briefingHour, setBriefingHour] = useState(8);
   const [briefingMinute, setBriefingMinute] = useState(30);
   const [maxSpend, setMaxSpend] = useState(0);
@@ -162,7 +162,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
   const [channelsEnabled, setChannelsEnabled] = useState("email,portal");
   const [approvalChainNote, setApprovalChainNote] = useState("");
   const [paused, setPaused] = useState(false);
-  const [dryRun, setDryRun] = useState(true);
   const [designatedCoverUserId, setDesignatedCoverUserId] = useState("");
   const [permitted, setPermitted] = useState<string[]>([]);
   const [reminderWindows, setReminderWindows] = useState("30,14,7,3,0");
@@ -172,7 +171,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
   const [notifyCriticalInApp, setNotifyCriticalInApp] = useState(true);
   const [notifyBriefingInApp, setNotifyBriefingInApp] = useState(true);
   const [emailDigestsEnabled, setEmailDigestsEnabled] = useState(false);
-  const [maintenanceAutopilotPipeline, setMaintenanceAutopilotPipeline] = useState(false);
   const [morningEnabled, setMorningEnabled] = useState(false);
   const [urgentEnabled, setUrgentEnabled] = useState(false);
   const [morningHourEmail, setMorningHourEmail] = useState(8);
@@ -192,14 +190,10 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
     const p = status?.policy;
     if (!p) return;
     {
-      const level = String(p.autonomyLevel || "employee");
-      setAutonomy(
-        level === "assistant" || level === "employee" || level === "autopilot"
-          ? level
-          : level === "observer"
-            ? "assistant"
-            : "employee",
-      );
+      // Autopilot is the default. Older policies may hold a level that no longer exists;
+      // those work as Employee.
+      const level = String(p.autonomyLevel || "autopilot");
+      setAutonomy(level === "autopilot" ? "autopilot" : "employee");
     }
     setBriefingHour(p.briefingHour ?? 8);
     setBriefingMinute(p.briefingMinute ?? 30);
@@ -217,7 +211,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
     );
     setApprovalChainNote(String(rules.approvalChainNote || ""));
     setPaused(!!p.pauseAutomation);
-    setDryRun(p.dryRun !== false);
     setDesignatedCoverUserId(String(p.designatedCoverUserId || ""));
     setPermitted(Array.isArray(p.permittedActionsJson) ? [...p.permittedActionsJson] : []);
     setReminderWindows(
@@ -274,7 +267,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
           maxSpendMinor: maxSpend,
           hourlyCostMinor: hourlyCost === "" ? null : Number(hourlyCost),
           pauseAutomation: paused,
-          dryRun,
           designatedCoverUserId: designatedCoverUserId || null,
           expectedVersion: status?.policy?.version,
           permittedActionsJson: permitted,
@@ -328,7 +320,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
           maxSpendMinor: maxSpend,
           permittedActionsJson: permitted,
           pauseAutomation: paused,
-          dryRun,
           designatedCoverUserId: designatedCoverUserId || null,
         })
       ).json(),
@@ -372,12 +363,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
       tone: paused
         ? "border-amber-500/30 bg-amber-500/10 text-amber-900 dark:text-amber-200"
         : "border-emerald-500/30 bg-emerald-500/10 text-emerald-800 dark:text-emerald-200",
-    },
-    {
-      label: dryRun ? "Practice mode" : "Live",
-      tone: dryRun
-        ? "border-sky-500/30 bg-sky-500/10 text-sky-800 dark:text-sky-200"
-        : "border-rose-500/30 bg-rose-500/10 text-rose-700 dark:text-rose-300",
     },
   ];
 
@@ -587,19 +572,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                     />
                   }
                 />
-                <SettingRow
-                  title="Practice mode"
-                  description="IVY prepares changes but doesn’t send or change anything, even after approval. Turn off when you want approved actions to run."
-                  tip="Safe testing mode: proposals and decisions are built, but no live sends or provider writes."
-                  control={
-                    <Switch
-                      checked={dryRun}
-                      disabled={disabled}
-                      onCheckedChange={setDryRun}
-                      aria-label="Practice mode"
-                    />
-                  }
-                />
               </CardContent>
             </Card>
 
@@ -787,23 +759,22 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             <CardHeader className={cn(ivyShellHeader, "px-4 py-3")}>
               <CardTitle className="text-base">Autonomy & limits</CardTitle>
               <CardDescription className="text-xs">
-                Assistant → Employee → Autopilot. Employee is the default. Money, legal, and safety
-                still go to Decision Centre.
+                Employee or Autopilot. Autopilot is the default. Money, legal, and safety always go
+                to Decision Centre.
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 p-4 md:grid-cols-2">
               <Field
                 label="Autonomy"
-                tip="How independent IVY is for Act. Assistant = always Decision Centre. Employee = low-risk allowlisted after one confirm. Autopilot = freer low-risk. Money/legal/safety always gated."
+                tip="How independent IVY is. Autopilot = every new repair is opened as a job and offered to the matching team without waiting for staff. Employee = staff assign repairs themselves. In both, you confirm actions you ask IVY for, and money, legal and safety actions always need approval."
               >
                 <Select value={autonomy} onValueChange={setAutonomy} disabled={disabled}>
                   <SelectTrigger>
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="assistant">Assistant</SelectItem>
-                    <SelectItem value="employee">Employee (default)</SelectItem>
-                    <SelectItem value="autopilot">Autopilot</SelectItem>
+                    <SelectItem value="autopilot">Autopilot (default)</SelectItem>
+                    <SelectItem value="employee">Employee</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>

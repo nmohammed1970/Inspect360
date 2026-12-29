@@ -86,6 +86,13 @@ async function createOperatorMaintenanceRequest(input: {
   } as any);
 
   void import("../maintenance/safetyAlerts").then(({ announceNewRepair }) => announceNewRepair(request, { fromTenant: false }));
+  void import("../maintenance/autopilotPipeline").then(({ autopilotAssignNewRepair }) =>
+    autopilotAssignNewRepair({
+      organizationId: input.organizationId,
+      maintenanceRequestId: request.id,
+      createdBy: input.userId,
+    }),
+  );
   void import("../messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
     scheduleEnsureMaintenanceDiscussion({
       organizationId: request.organizationId,

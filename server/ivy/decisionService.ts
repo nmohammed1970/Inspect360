@@ -198,13 +198,6 @@ async function resolveDecisionInternal(input: {
       err.status = 403;
       throw err;
     }
-    if (policy.dryRun) {
-      const err: any = new Error(
-        "Practice mode is on, so nothing can be approved to run yet. Turn it off in IVY settings first.",
-      );
-      err.status = 409;
-      throw err;
-    }
   }
 
   const statusMap = {

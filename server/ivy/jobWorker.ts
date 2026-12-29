@@ -19,8 +19,6 @@ import { tickEmergencyEscalations } from "./emergencyEscalationService";
 
 let started = false;
 export const MAX_JOB_ATTEMPTS = 5;
-export const DRY_RUN_MESSAGE =
-  "Practice mode is on, so nothing was changed. Turn it off in IVY settings, then run this again.";
 
 async function processActJob(job: typeof ivyJobs.$inferSelect) {
   if (!job.proposalId) {
@@ -69,17 +67,6 @@ async function processActJob(job: typeof ivyJobs.$inferSelect) {
   }
 
   const policy = await getCurrentPolicy(job.organizationId);
-  if (policy.dryRun) {
-    await db
-      .update(ivyJobs)
-      .set({
-        status: "waiting_approval",
-        errorMessage: DRY_RUN_MESSAGE,
-        updatedAt: new Date(),
-      })
-      .where(eq(ivyJobs.id, job.id));
-    return;
-  }
   if (policy.pauseAutomation) {
     await db
       .update(ivyJobs)
@@ -296,7 +283,7 @@ export async function retryIvyJob(input: {
         )
         .limit(1)
     : [];
-  // Approved, but held back because practice mode was on at the time.
+  // Approved, but held back by the practice mode that used to exist; it can still be run.
   const heldByDryRun = job.status === "waiting_approval" && proposal?.status === "approved";
   if (!["failed", "blocked", "dead_letter"].includes(job.status) && !heldByDryRun) {
     const err: any = new Error(
@@ -306,14 +293,6 @@ export async function retryIvyJob(input: {
     );
     err.status = 409;
     throw err;
-  }
-  if (job.jobType === "act") {
-    const policy = await getCurrentPolicy(input.organizationId);
-    if (policy.dryRun) {
-      const err: any = new Error(DRY_RUN_MESSAGE);
-      err.status = 409;
-      throw err;
-    }
   }
   // It was approved before it failed, so trying again does not need a new approval.
   if (proposal?.status === "failed") {

@@ -70,10 +70,14 @@ const { routeCuePayload, routeInstruction } = await import("./intentRouter");
   assert.equal(actionRequiresApproval(employee, "send_tenant_message", 0), true);
   assert.equal(actionRequiresApproval(employee, "assign_maintenance", 500), true);
 
-  const assistant = { autonomyLevel: "assistant", pauseAutomation: false, maxSpendMinor: 0 };
-  assert.equal(actionRequiresApproval(assistant, "assign_maintenance", 0), true);
+  // "assistant" is no longer a level: an old policy saved with it works as employee.
+  const legacy = { autonomyLevel: "assistant", pauseAutomation: false, maxSpendMinor: 0 };
+  assert.equal(effectiveAutonomy(legacy), "employee");
+  assert.equal(actionRequiresApproval(legacy, "assign_maintenance", 0), false);
 
-  assert.equal(effectiveAutonomy({ autonomyLevel: "employee", pauseAutomation: true }), "assistant");
+  const paused = { autonomyLevel: "autopilot", pauseAutomation: true, maxSpendMinor: 0 };
+  assert.equal(effectiveAutonomy(paused), "paused");
+  assert.equal(actionRequiresApproval(paused, "assign_maintenance", 0), true);
   assert.equal(
     isActionPermitted({ permittedActionsJson: ["assign_maintenance"] }, "update_maintenance_status"),
     false,

@@ -1,7 +1,6 @@
 import { SHORT_DATE } from "@/lib/dates";
 import { useEffect, useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { IvyPracticeNotice } from "@/components/ivy/IvyPracticeNotice";
 import { IvyStuckActions } from "@/components/ivy/IvyStuckActions";
 import { Link, useSearch } from "wouter";
 import { PageHeader } from "@/components/PageHeader";
@@ -170,7 +169,6 @@ export default function IvyDecisions() {
         </div>
       </div>
 
-      <IvyPracticeNotice />
       <IvyStuckActions enabled={!!status?.enabled} />
 
       <div className="flex flex-wrap gap-2 items-center">

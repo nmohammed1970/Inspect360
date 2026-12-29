@@ -44,22 +44,22 @@ const { actionRequiresApproval, effectiveAutonomy, policyDiff } = await import("
   );
   assert.equal(
     effectiveAutonomy({ autonomyLevel: "autopilot", pauseAutomation: true }),
-    "assistant",
-    "pause forces most-restrictive assistant",
+    "paused",
+    "pause sends every action for approval",
   );
   assert.equal(
     effectiveAutonomy({ autonomyLevel: "observer", pauseAutomation: false }),
-    "assistant",
-    "legacy observer normalizes to assistant",
+    "employee",
+    "legacy observer works as employee",
   );
 
-  const assistant = {
-    autonomyLevel: "assistant",
-    pauseAutomation: false,
+  const paused = {
+    autonomyLevel: "employee",
+    pauseAutomation: true,
     maxSpendMinor: 0,
   } as any;
-  assert.equal(actionRequiresApproval(assistant, "prepare_reminder_preview", 0), true);
-  assert.equal(actionRequiresApproval(assistant, "spend_commit", 500), true);
+  assert.equal(actionRequiresApproval(paused, "prepare_reminder_preview", 0), true);
+  assert.equal(actionRequiresApproval(paused, "spend_commit", 500), true);
 
   const employee = {
     autonomyLevel: "employee",

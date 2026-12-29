@@ -1407,6 +1407,12 @@ export const actionDefinitions: ActionDefinition[] = [
       } as any);
       const { announceNewRepair } = await import("../../maintenance/safetyAlerts");
       void announceNewRepair(request, { fromTenant: false });
+      const { autopilotAssignNewRepair } = await import("../../maintenance/autopilotPipeline");
+      autopilotAssignNewRepair({
+        organizationId: ctx.organizationId,
+        maintenanceRequestId: request.id,
+        createdBy: ctx.userId,
+      });
       return {
         ok: true,
         message: `Created maintenance “${request.title}”`,

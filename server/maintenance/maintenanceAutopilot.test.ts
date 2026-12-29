@@ -16,7 +16,6 @@ import {
   isReadyToConfirm,
   requiredFieldsMissing,
 } from "./intakeCollector";
-import { isMaintenanceAutopilotPipelineEnabled } from "../ivy/policyRules";
 
 function at(isoLocal: string) {
   return new Date(isoLocal);
@@ -255,9 +254,5 @@ assert.equal(skillMatchesCategory([], "plumbing"), true);
   const draft = emptyIntakeDraft();
   assert.equal(isReadyToConfirm(draft, ["Plumbing"]), false);
 }
-
-assert.equal(isMaintenanceAutopilotEnabled({}), false);
-assert.equal(isMaintenanceAutopilotEnabled({ maintenance_autopilot_pipeline: true }), true);
-assert.equal(isMaintenanceAutopilotPipelineEnabled({ maintenance_autopilot_pipeline: true }), true);
 
 console.log("maintenanceAutopilot.test.ts: all assertions passed");

@@ -285,9 +285,7 @@ async function confirmProposalInternal(input: {
   }
 
   // Re-evaluate approval gate at confirm time (policy may have changed)
-  const requiresApproval =
-    policy.dryRun ||
-    actionRequiresApproval(policy, proposal.actionType, proposal.estimatedCostMinor);
+  const requiresApproval = actionRequiresApproval(policy, proposal.actionType, proposal.estimatedCostMinor);
 
   const [updated] = await db
     .update(ivyActionProposals)
@@ -375,7 +373,6 @@ async function confirmProposalInternal(input: {
       status: updated.status,
       jobId: job.id,
       requiresApproval,
-      dryRun: policy.dryRun,
     },
   });
 

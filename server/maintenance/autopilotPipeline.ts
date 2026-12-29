@@ -1,4 +1,4 @@
-import { and, eq } from "drizzle-orm";
+import { eq } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
 import { workOrders } from "@shared/schema";
@@ -6,12 +6,7 @@ import { appendWorkOrderEvent } from "./quoteLifecycle";
 import { offerWorkOrderToNextMember } from "./assignmentOfferService";
 import { notifyAssignmentEvent } from "./assignmentNotifications";
 import { effectiveAutonomy, getCurrentPolicy, isIvyEnabledForOrg } from "../ivy/policyService";
-import { ivyJobs } from "@shared/ivySchema";
 import { isAccountLocked } from "../entitlementService";
-
-export function isMaintenanceAutopilotEnabled(rulesJson: Record<string, unknown> | null | undefined) {
-  return rulesJson?.maintenance_autopilot_pipeline === true;
-}
 
 export async function findWorkOrderForRequest(maintenanceRequestId: string) {
   const [row] = await db
@@ -95,84 +90,50 @@ export async function runAssignmentPipeline(input: {
   return { workOrder, ...offer };
 }
 
-export async function enqueueStaffPipelineProposal(input: {
-  organizationId: string;
-  maintenanceRequestId: string;
-}) {
-  const existing = await db
-    .select({ id: ivyJobs.id })
-    .from(ivyJobs)
-    .where(
-      and(
-        eq(ivyJobs.organizationId, input.organizationId),
-        eq(ivyJobs.jobType, "maintenance_autopilot_pipeline"),
-      ),
-    );
-  const already = existing.find(Boolean);
-  if (already) {
-    const jobs = await db
-      .select()
-      .from(ivyJobs)
-      .where(
-        and(
-          eq(ivyJobs.organizationId, input.organizationId),
-          eq(ivyJobs.jobType, "maintenance_autopilot_pipeline"),
-        ),
-      );
-    const match = jobs.find(
-      (job) => (job.payloadJson as any)?.maintenanceRequestId === input.maintenanceRequestId,
-    );
-    if (match) return match;
-  }
-
-  const [created] = await db
-    .insert(ivyJobs)
-    .values({
-      organizationId: input.organizationId,
-      jobType: "maintenance_autopilot_pipeline",
-      title: `Confirm maintenance pipeline ${input.maintenanceRequestId}`,
-      status: "queued",
-      nextRunAt: new Date(),
-      payloadJson: { maintenanceRequestId: input.maintenanceRequestId, awaitingStaff: true },
-    })
-    .returning();
-  return created;
+/** True when the organisation lets IVY give new repairs to a team without a staff step. */
+async function assignsRepairsItself(organizationId: string) {
+  if (!(await isIvyEnabledForOrg(organizationId))) return false;
+  // A locked account can still receive reports, but automatic assigning is a paid feature.
+  if (await isAccountLocked(organizationId)) return false;
+  return effectiveAutonomy(await getCurrentPolicy(organizationId)) === "autopilot";
 }
 
+/**
+ * A tenant's repair report always opens a job. In Autopilot the matching team is
+ * asked straight away; otherwise the job waits for staff to assign it.
+ */
 export async function scheduleMaintenancePipelineAfterConfirm(input: {
   organizationId: string;
   maintenanceRequestId: string;
   reportedByUserId: string;
 }) {
-  const enabled = await isIvyEnabledForOrg(input.organizationId);
-  const policy = enabled ? await getCurrentPolicy(input.organizationId) : null;
-  const rules = ((policy?.rulesJson || {}) as Record<string, unknown>);
-  // A locked account can still receive reports, but automatic assigning is a paid feature.
-  const flagOn = isMaintenanceAutopilotEnabled(rules) && !(await isAccountLocked(input.organizationId));
-
-  if (!enabled || !flagOn || !policy) {
-    const workOrder = await createLinkedWorkOrder({
-      organizationId: input.organizationId,
-      maintenanceRequestId: input.maintenanceRequestId,
-      createdBy: input.reportedByUserId,
-    });
-    return { workOrder, offered: false as const, reason: "awaiting_staff" as const };
-  }
-
-  const autonomy = effectiveAutonomy(policy);
-  if (autonomy === "autopilot" && !policy.pauseAutomation && !policy.dryRun) {
+  if (await assignsRepairsItself(input.organizationId)) {
     return runAssignmentPipeline({
       organizationId: input.organizationId,
       maintenanceRequestId: input.maintenanceRequestId,
       createdBy: input.reportedByUserId,
     });
   }
-
-  await createLinkedWorkOrder({
+  const workOrder = await createLinkedWorkOrder({
     organizationId: input.organizationId,
     maintenanceRequestId: input.maintenanceRequestId,
     createdBy: input.reportedByUserId,
   });
-  await enqueueStaffPipelineProposal(input);
-  return { proposed: true as const };
+  return { workOrder, offered: false as const, reason: "awaiting_staff" as const };
+}
+
+/**
+ * For repairs raised by staff, IVY, an inspection or an HMO check: in Autopilot the
+ * job is opened and offered to the matching team. In Employee nothing happens here,
+ * because staff open and assign those jobs themselves. Never throws.
+ */
+export function autopilotAssignNewRepair(input: {
+  organizationId: string;
+  maintenanceRequestId: string;
+  createdBy?: string | null;
+}) {
+  void (async () => {
+    if (!(await assignsRepairsItself(input.organizationId))) return;
+    await runAssignmentPipeline(input);
+  })().catch((error) => console.error("[maintenance-pipeline] autopilot assignment failed", error));
 }

@@ -70,7 +70,7 @@ function policy(overrides: Record<string, unknown> = {}) {
 {
   assert.equal(
     effectiveAutonomy({ autonomyLevel: "employee", pauseAutomation: true }),
-    "assistant",
+    "paused",
   );
   assert.equal(
     actionRequiresApproval(

@@ -181,6 +181,82 @@ OPS_ALLOW.push(
   },
 );
 
+/** Words that carry no topic of their own: "hey IVY, so what's new today please?" is still "what's new". */
+const CHECK_IN_FILLER =
+  /\b(?:hi|hey|hello|yo|sup|good (?:morning|afternoon|evening)|ivy|please|pls|thanks|so|ok|okay|then|now|right now|today|tonight|tomorrow|yesterday|this (?:week|month|morning|afternoon|evening)|last (?:night|week)|since (?:yesterday|last week|this morning)|for (?:me|us|today|this week)|with (?:me|us)|here|(?:in|on|with|across) (?:the |my |our )?(?:system|app|platform|portfolio|business|company|organisation|organization|inspect360)|currently|lately|recently|at the moment|quick(?:ly)?|just|can you|could you|tell me|show me|give me|is there|are there|do (?:we|i) have|have you got|got|the|a|an|any|anything|everything else)\b/g;
+
+/** What is left of a general check-in once the filler is gone. Anchored, so a real topic never slips through. */
+const CHECK_IN_CORE = new RegExp(
+  `^(?:${[
+    "",
+    "what",
+    "new(?: stuff| things| items)?",
+    "news",
+    "latest",
+    "what(?:'s| is| are)? (?:new|up|latest|news|happening|going on|on|on my plate|due|coming up|next|wrong|pending|outstanding|status|situation|matters|important)",
+    "what(?:'s| has| have)? (?:happened|changed)",
+    "status",
+    "summary",
+    "overview",
+    "priorities",
+    "updates?",
+    "update me",
+    "brief me",
+    "catch (?:me )?up",
+    "fill me in",
+    "recap",
+    "how(?:'s| is| are) (?:things|everything|it going|we doing|my day(?: looking)?|it looking)",
+    "what (?:did|have) i miss(?:ed)?",
+    "what am i missing",
+    "(?:what )?(?:should|do) i (?:need to )?(?:know|worry about|be aware of)",
+    "i should (?:know|worry about|be aware of)",
+    "where (?:do we stand|are we)",
+    "(?:is |are )?(?:everything|things|we)(?: ok| okay| fine| alright| good)?",
+    "(?:morning|daily|weekly|evening) (?:update|summary|brief|briefing|report|recap)",
+    "what (?:do i|should i|do we) (?:need to |have to )?do(?: first| next)?",
+    "what needs (?:doing|to be done)",
+    "deadlines",
+    "risks",
+    "problems",
+    "issues",
+    "something(?: new| important| useful)?",
+    "what (?:have you done|are you (?:working on|doing))",
+  ].join("|")})$`,
+);
+
+/**
+ * "What's new?", "any updates?", "how are things?" — a manager checking in. These name no topic,
+ * so they are answered as a briefing: what changed, and what needs attention.
+ */
+export function isCheckInIntent(message: string): boolean {
+  const text = String(message || "")
+    .toLowerCase()
+    .replace(/[’`]/g, "'")
+    .replace(/\b(what|how|where|who)s\b/g, "$1's")
+    .replace(/[^a-z0-9' ]+/g, " ");
+  if (text.trim().split(/\s+/).length > 14) return false;
+  const core = text.replace(CHECK_IN_FILLER, " ").replace(/\s+/g, " ").trim();
+  // Only filler: it must at least say when, or it is a greeting and not a question.
+  if (!core) return /\b(?:today|tomorrow|yesterday|week|month|morning|anything)\b/.test(text);
+  return CHECK_IN_CORE.test(core);
+}
+
+export function isCapabilitiesIntent(message: string): boolean {
+  const text = String(message || "").toLowerCase().replace(/[^a-z0-9' ]+/g, " ").replace(/\s+/g, " ").trim();
+  return /^(?:(?:hi|hey|hello) )?(?:ivy )?(?:help(?: me)?|who are you|what are you|what (?:can|do) you do|what can i ask(?: you)?|how (?:can|do) you help(?: me)?|what can you help(?: me)? with|how do i use (?:you|ivy|this))(?: ivy)?(?: please)?$/.test(text);
+}
+
+export function formatCapabilitiesReply(): string {
+  return [
+    "I'm IVY, your assistant for this organisation's properties. You can ask me things like:",
+    "",
+    "- **What's new?** New and finished repairs, completed inspections and certificate changes",
+    "- **What needs my attention?** Overdue inspections, expired certificates and urgent repairs",
+    "- **About one property or block:** its inspections, certificates, repairs and tenants",
+    "- **To do something:** schedule an inspection or log a repair, and I'll show you a preview first",
+  ].join("\n");
+}
+
 /** "And the second one?", "why?" – only makes sense after an earlier answer. */
 export function isFollowUpQuestion(message: string): boolean {
   const text = String(message || "").trim();
@@ -200,9 +276,9 @@ const REFUSAL_HELP = [
 
 export function formatAskRefusalMarkdown(reasonCode: string): string {
   return [
-    "I only answer questions about this organisation’s property operations.",
+    "I can only help with this organisation’s property operations, so I can't answer that one.",
     "",
-    "Try asking about:",
+    "You can ask me what's new, what needs your attention, or about:",
     ...REFUSAL_HELP,
   ].join("\n");
 }
@@ -310,6 +386,10 @@ export function evaluateAskGuardrails(
     };
   }
 
+  if (isCapabilitiesIntent(raw)) {
+    return { allowed: true, reason: "capabilities", directReply: formatCapabilitiesReply() };
+  }
+
   // Bare acknowledgements without an ops ask
   if (/^(ok|okay|k|cool|great|nice|got it)[\s!.?]*$/i.test(raw)) {
     return {
@@ -323,6 +403,11 @@ export function evaluateAskGuardrails(
     if (rule.re.test(raw)) {
       return { allowed: true, reason: rule.reason };
     }
+  }
+
+  // A manager checking in without naming a topic gets the briefing.
+  if (isCheckInIntent(raw)) {
+    return { allowed: true, reason: "check_in" };
   }
 
   // Strict default: no positive ops signal → refuse

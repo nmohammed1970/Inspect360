@@ -14847,7 +14847,7 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
         });
       }
 
-      const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId, responsibleUserId } = validation.data;
+      const { documentType, documentUrl, expiryDate, validFrom, propertyId, blockId, responsibleUserId, providerName, providerEmail } = validation.data;
       const propertyIds: string[] = Array.isArray(req.body.propertyIds) ? req.body.propertyIds.map(String) : [];
       for (const place of [{ propertyId, blockId }, ...propertyIds.map((id) => ({ propertyId: id }))]) {
         const missing = await findForeignPlace(user.organizationId, place);
@@ -14887,6 +14887,8 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
         evidenceScope,
         evidenceOutcome,
         responsibleUserId: responsibleUserId || null,
+        providerName,
+        providerEmail,
       });
 
       const clearNotApplicable = async (
@@ -14926,6 +14928,8 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
             evidenceScope,
             evidenceOutcome,
             responsibleUserId: responsibleUserId || null,
+            providerName,
+            providerEmail,
           });
           await clearNotApplicable("property", propId);
         }
@@ -15208,6 +15212,31 @@ Respond with ONLY valid JSON (no markdown, no code blocks):
       }
     },
   );
+
+  // Suggests the upload form's details from the file. Nothing is saved.
+  app.post("/api/compliance/read-document", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res) => {
+    const { readCertificate, ReadRefused } = await import("./complianceDocumentReader");
+    try {
+      const user = await storage.getUser(req.user.id);
+      if (!user?.organizationId) return res.status(403).json({ message: "User must belong to an organization" });
+      const documentUrl = typeof req.body?.documentUrl === "string" ? req.body.documentUrl : "";
+      const custom = await storage.getComplianceDocumentTypes(user.organizationId);
+      const types = Array.from(new Set([...DEFAULT_COMPLIANCE_DOC_TYPES, ...custom.map((type: any) => type.name).filter(Boolean)]));
+      const owned = await storage.getPropertiesByOrganization(user.organizationId);
+      res.json(await readCertificate({
+        documentUrl,
+        userId: user.id,
+        organizationId: user.organizationId,
+        types,
+        properties: owned.map((p: any) => ({ id: p.id, name: p.name, address: p.address ?? null })),
+      }));
+    } catch (error: any) {
+      if (error instanceof ReadRefused) return res.status(error.status).json({ message: error.message });
+      if (error instanceof BillingError) return res.status(error.status).json({ message: error.message, code: error.code });
+      console.error("Error reading compliance document:", error?.message);
+      res.json({ documentType: null, validFrom: null, expiryDate: null, providerName: null, providerEmail: null, propertyId: null, note: "The details couldn't be read from this file. Please fill them in." });
+    }
+  });
 
   app.patch("/api/compliance/:id", isAuthenticated, requireCompanyModule("compliance"), requireRole("owner", "compliance"), async (req: any, res) => {
     try {
@@ -15684,6 +15713,10 @@ ${optionalNotes || "No details provided."}`;
 
       void announceNewRepair(request, { fromTenant: user.role === "tenant" });
 
+      void import("./maintenance/autopilotPipeline").then(({ autopilotAssignNewRepair }) =>
+        autopilotAssignNewRepair({ organizationId: request.organizationId, maintenanceRequestId: request.id, createdBy: userId }),
+      );
+
       void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
         scheduleEnsureMaintenanceDiscussion({
           organizationId: request.organizationId,
@@ -15800,6 +15833,10 @@ ${optionalNotes || "No details provided."}`;
       });
 
       void announceNewRepair(request, { fromTenant: user.role === "tenant" });
+
+      void import("./maintenance/autopilotPipeline").then(({ autopilotAssignNewRepair }) =>
+        autopilotAssignNewRepair({ organizationId: request.organizationId, maintenanceRequestId: request.id, createdBy: userId }),
+      );
 
       void import("./messaging/service").then(({ scheduleEnsureMaintenanceDiscussion }) =>
         scheduleEnsureMaintenanceDiscussion({

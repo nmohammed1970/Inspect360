@@ -43,7 +43,6 @@ import {
   IVY_CARRY_OUT_INSPECTION_REPLY,
   isCarryOutInspectionIntent,
 } from "@shared/ivyInspectionCarryOut";
-import { IvyPracticeNotice, useIvyPracticeMode } from "@/components/ivy/IvyPracticeNotice";
 import {
   detectForbiddenCrudDomain,
   formatForbiddenCrudReply,
@@ -102,7 +101,6 @@ export function IvyDigitalEmployeePanel({
 }: Props) {
   const { toast } = useToast();
   const { isMobile } = useSidebar();
-  const practiceMode = useIvyPracticeMode();
   const [message, setMessage] = useState("");
   const [messages, setMessages] = useState<IvyPanelMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
@@ -334,9 +332,7 @@ export function IvyDigitalEmployeePanel({
           role: "assistant",
           content: approved
             ? "Done — I've queued that change. It should appear in the portfolio shortly."
-            : practiceMode
-              ? "Saved in Decision Centre. Practice mode is on, so nothing has been changed."
-              : "Sent for approval in Decision Centre.",
+            : "Sent for approval in Decision Centre.",
         },
       ]);
       toast({
@@ -900,7 +896,6 @@ export function IvyDigitalEmployeePanel({
             {preview.proposal?.rationale ? (
               <p className="text-xs text-muted-foreground">{preview.proposal.rationale}</p>
             ) : null}
-            <IvyPracticeNotice />
             <div className="flex gap-2 pt-1">
               {preview.proposal?.id ? (
                 <Button
@@ -909,11 +904,7 @@ export function IvyDigitalEmployeePanel({
                   onClick={() => confirmMut.mutate(preview.proposal.id)}
                   disabled={confirmMut.isPending || inspectionActOpen}
                 >
-                  {practiceMode
-                    ? "Save for review"
-                    : preview.proposal.requiresApproval
-                      ? "Send for approval"
-                      : "Do it"}
+                  {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
                 </Button>
               ) : null}
               <Button size="sm" variant="outline" className="rounded-lg" onClick={() => setPreview(null)}>

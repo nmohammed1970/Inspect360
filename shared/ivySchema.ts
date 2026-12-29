@@ -30,7 +30,8 @@ export const ivyPolicies = pgTable(
     portfolioId: varchar("portfolio_id"),
     workflowType: varchar("workflow_type", { length: 64 }),
     version: integer("version").notNull().default(1),
-    // assistant | employee | autopilot (legacy "observer" normalizes to assistant)
+    // employee | autopilot. New policies are created as autopilot in code; the column
+    // default is unchanged so no database change is needed.
     autonomyLevel: varchar("autonomy_level", { length: 32 }).notNull().default("employee"),
     pauseAutomation: boolean("pause_automation").notNull().default(false),
     designatedCoverUserId: varchar("designated_cover_user_id").references(() => users.id),

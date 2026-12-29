@@ -77,7 +77,7 @@ export function simulateHolidayCover(input: {
   if (!input.enabledActions.length) blockers.push("no_actions_enabled");
   return {
     ready: blockers.length === 0,
-    effectiveMode: input.pauseAutomation ? "assistant" : "employee",
+    effectiveMode: input.pauseAutomation ? "paused" : "employee",
     coverUserId:
       input.designatedCoverUserId && input.coverIsActive
         ? input.designatedCoverUserId

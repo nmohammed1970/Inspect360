@@ -15,7 +15,6 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useToast } from "@/hooks/use-toast";
 import { useAuth } from "@/hooks/useAuth";
 import { cn } from "@/lib/utils";
-import { IvyPracticeNotice, useIvyPracticeMode } from "@/components/ivy/IvyPracticeNotice";
 
 type IvyCue = {
   id: string;
@@ -59,7 +58,6 @@ export function IvyCueStrip({
 
   const enabled = roleOk && !!status?.enabled;
 
-  const practiceMode = useIvyPracticeMode();
   const { data } = useQuery<{ cues: IvyCue[] }>({
     queryKey: ["/api/ivy/cues", contextType, contextId],
     queryFn: async () => {
@@ -91,9 +89,7 @@ export function IvyCueStrip({
       const needsDecision = data.requiresApproval;
       toast({
         title: needsDecision ? "Sent to Decision Centre" : "IVY is doing it",
-        description: practiceMode
-          ? "Practice mode is on, so nothing has been changed."
-          : needsDecision
+        description: needsDecision
           ? "High-risk action awaits approval"
           : "Action queued for execution",
       });
@@ -175,7 +171,6 @@ export function IvyCueStrip({
                 Confirm once and IVY will perform this action.
               </p>
             )}
-            <IvyPracticeNotice />
           </div>
           <DialogFooter>
             <Button variant="outline" onClick={() => setPreview(null)}>
@@ -186,7 +181,7 @@ export function IvyCueStrip({
               onClick={() => confirmMut.mutate(proposal.id)}
             >
               {confirmMut.isPending ? <Loader2 className="h-4 w-4 animate-spin mr-2" /> : null}
-              {practiceMode ? "Save for review" : proposal?.requiresApproval ? "Send for approval" : "Do it"}
+              {proposal?.requiresApproval ? "Send for approval" : "Do it"}
             </Button>
           </DialogFooter>
         </DialogContent>

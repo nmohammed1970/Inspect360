@@ -57,9 +57,10 @@ const { ActionDeniedError } = await import("./actions/orgGuard");
 
 // Assistant never auto-executes; Employee still gates spend / high-risk
 {
-  const assistant = { autonomyLevel: "assistant", pauseAutomation: false, maxSpendMinor: 0 };
-  assert.equal(actionRequiresApproval(assistant, "spend_commit", 1), true);
-  assert.equal(effectiveAutonomy({ ...assistant, pauseAutomation: true }), "assistant");
+  const paused = { autonomyLevel: "employee", pauseAutomation: true, maxSpendMinor: 0 };
+  assert.equal(effectiveAutonomy(paused), "paused");
+  assert.equal(actionRequiresApproval(paused, "assign_maintenance", 0), true);
+  assert.equal(actionRequiresApproval(paused, "spend_commit", 1), true);
 
   const employee = { autonomyLevel: "employee", pauseAutomation: false, maxSpendMinor: 0 };
   assert.equal(actionRequiresApproval(employee, "assign_maintenance", 0), false);

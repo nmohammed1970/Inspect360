@@ -13,6 +13,7 @@ import {
 import { buildPageGroundedAsk, resolvePageKey, type AskPageContext } from "./pageAsk";
 import {
   evaluateAskGuardrails,
+  isCheckInIntent,
   isFollowUpQuestion,
   formatGreetingReply,
   IVY_ASK_GUARDRAIL_RULES,
@@ -261,14 +262,18 @@ export async function runIvyAsk(input: {
     };
   }
 
-  const { planAskRetrieval, findAmbiguousEntities, topicSlices } = await import("./askPlan");
-  const plan = planAskRetrieval(input.message);
+  const { planAskRetrieval, findAmbiguousEntities, topicSlices, CHECK_IN_PLAN, BRIEFING_ANSWER_RULES, CHECK_IN_ALWAYS_ANSWER } = await import("./askPlan");
+  const asked = planAskRetrieval(input.message);
+  // "Any updates?" names no topic, so it gets the briefing and not a guess at one.
+  const checkIn = isCheckInIntent(input.message) && ["general", "overview", "what_changed"].includes(asked.intent);
+  const plan = checkIn ? CHECK_IN_PLAN : asked;
+  const briefing = plan.intent === "check_in" || plan.intent === "what_changed";
 
   const context = await loadIvyOrgContext(input.organizationId, {
     viewerRole: input.viewerRole,
     focus: { message: input.message, location: input.page?.location },
-    changedSince:
-      plan.intent === "what_changed" ? changesSince(input.message) || changesSince("yesterday") : undefined,
+    // A plain "what's new?" looks back a week, so a Monday question still covers Friday.
+    changedSince: briefing ? changesSince(input.message) || changesSince("week") : undefined,
   });
   const focus = context.focus;
 
@@ -394,6 +399,8 @@ Do not invent team invites, outbound SMS, or rent ledger writes — those stay g
 Call out gaps/missing-data from DATA.gaps explicitly.
 Totals come from summary, never from counting a list. Lists show only the most pressing rows, so never say a record or document does not exist because it is missing from a list.
 ${focusRules}
+${briefing && !findingContext ? BRIEFING_ANSWER_RULES : ""}
+${checkIn && !findingContext ? CHECK_IN_ALWAYS_ANSWER : ""}
 ${findingExtra}
 ${grounded.systemExtra}
 ${IVY_RESPONSE_FORMAT_RULES}

@@ -719,6 +719,10 @@ export async function loadIvyOrgContext(
         workOrders.filter((w) => recent(w.createdAt)),
         (w) => `${w.maintenanceRequest?.title || "Work order"} · ${placeName(w.maintenanceRequest || {})}`,
       ),
+      inspectionsScheduled: group(
+        inspections.filter((i) => recent(i.createdAt)),
+        (i) => `${i.type} · ${placeName(i)}`,
+      ),
       inspectionsCompleted: group(
         inspections.filter((i) => recent(i.completedDate)),
         (i) => `${i.type} · ${placeName(i)}`,

@@ -155,17 +155,10 @@ export default function IvyWorkspace() {
     mutationFn: async (proposalId: string) =>
       (await apiRequest("POST", `/api/ivy/proposals/${proposalId}/confirm`, {})).json(),
     onSuccess: (data) => {
-      const dryRun = !!status?.policy?.dryRun;
       toast({
-        title: dryRun
-          ? "Saved for review"
-          : data.requiresApproval
-            ? "Sent to Decision Centre"
-            : "IVY is doing it",
-        description: dryRun
-          ? "Practice mode is on, so nothing has been changed."
-          : data.requiresApproval
-            ? "High-risk action awaits approval"
+        title: data.requiresApproval ? "Sent to Decision Centre" : "IVY is doing it",
+        description: data.requiresApproval
+          ? "High-risk action awaits approval"
           : "Low-risk action queued for execution",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/decisions"] });
@@ -401,10 +394,8 @@ export default function IvyWorkspace() {
                 <CardHeader className={cn(ivyShellHeader, "py-3 px-4")}>
                   <CardTitle className="text-base">Instruct</CardTitle>
                   <CardDescription>
-                    Tell IVY the outcome you need, review its impact, then confirm.
-                    {status?.policy?.dryRun
-                      ? " Practice mode is on, so nothing will be changed."
-                      : " Money, legal, and safety actions go to Decision Centre."}
+                    Tell IVY the outcome you need, review its impact, then confirm. Money, legal, and
+                    safety actions go to Decision Centre.
                   </CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-3">
@@ -428,11 +419,7 @@ export default function IvyWorkspace() {
                           onClick={() => confirmMut.mutate(preview.proposal.id)}
                           disabled={confirmMut.isPending}
                         >
-                          {status?.policy?.dryRun
-                            ? "Save for review"
-                            : preview.proposal.requiresApproval
-                              ? "Send for approval"
-                              : "Do it"}
+                          {preview.proposal.requiresApproval ? "Send for approval" : "Do it"}
                         </Button>
                         <Button variant="outline" onClick={() => setPreview(null)}>
                           Cancel
