@@ -15,7 +15,7 @@ import {
   shouldShowIvyTips,
 } from "@/components/ivy/intro/IvyIntro";
 import { deriveIvyMood, moodToCharacterState } from "@/components/ivy/deriveIvyMood";
-import { resolveIvyPageContext } from "@/components/ivy/IvyPageContext";
+import { ASK_IVY_EVENT, resolveIvyPageContext } from "@/components/ivy/IvyPageContext";
 import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
 import { cn } from "@/lib/utils";
 
@@ -32,6 +32,18 @@ export function IvyChatbot() {
     typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "",
   );
   const [isOpen, setIsOpen] = useState(false);
+  // Other pages can hand IVY a suggestion: it opens with that text ready to send.
+  const [seed, setSeed] = useState<{ text: string; at: number } | null>(null);
+  useEffect(() => {
+    const onAsk = (event: Event) => {
+      const text = String((event as CustomEvent).detail || "").trim();
+      if (!text) return;
+      setSeed({ text, at: Date.now() });
+      setIsOpen(true);
+    };
+    window.addEventListener(ASK_IVY_EVENT, onAsk);
+    return () => window.removeEventListener(ASK_IVY_EVENT, onAsk);
+  }, []);
   const [expanded, setExpanded] = useState(readPanelExpandedDefault);
   const [showIntro, setShowIntro] = useState(false);
   const [showTips, setShowTips] = useState(false);
@@ -233,6 +245,7 @@ export function IvyChatbot() {
         attentionItems={attentionItems}
         attentionTotal={attention?.total}
         attentionLoading={attentionLoading}
+        seed={seed}
       />
     </>
   );

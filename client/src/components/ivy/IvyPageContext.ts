@@ -98,3 +98,9 @@ export function defaultAskChips(contextTypeOrKey: string): string[] {
     "List expiring compliance",
   ];
 }
+
+/** Opens the IVY panel with this text in the box, ready to send. */
+export const ASK_IVY_EVENT = "ivy:ask";
+export function askIvy(text: string) {
+  window.dispatchEvent(new CustomEvent(ASK_IVY_EVENT, { detail: text }));
+}

@@ -83,6 +83,8 @@ type Props = {
   /** How many there are in all; the list itself is capped. */
   attentionTotal?: number;
   attentionLoading?: boolean;
+  /** Text another page asked to put in the box, such as a suggestion from Portfolio Watch. */
+  seed?: { text: string; at: number } | null;
 };
 
 const WIDTH_KEY = "ivy-de-panel-expanded";
@@ -98,10 +100,14 @@ export function IvyDigitalEmployeePanel({
   attentionItems = [],
   attentionTotal,
   attentionLoading = false,
+  seed = null,
 }: Props) {
   const { toast } = useToast();
   const { isMobile } = useSidebar();
   const [message, setMessage] = useState("");
+  useEffect(() => {
+    if (seed?.text) setMessage(seed.text);
+  }, [seed]);
   const [messages, setMessages] = useState<IvyPanelMessage[]>([]);
   const [conversationId, setConversationId] = useState<string | undefined>();
   const [maintenanceIntake, setMaintenanceIntake] = useState<OperatorMaintenanceIntakeUi | null>(null);
@@ -795,8 +801,8 @@ export function IvyDigitalEmployeePanel({
                   disabled={askMut.isPending}
                   className="justify-center"
                 />
-                <Link href="/ivy" className="text-xs text-primary hover:underline">
-                  Open workspace →
+                <Link href="/ivy/decisions" className="text-xs text-primary hover:underline">
+                  Open Decision Centre →
                 </Link>
               </>
             )}

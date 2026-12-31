@@ -3,6 +3,7 @@ import type { ComponentProps, ReactNode } from "react";
 import { useEffect } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useLocation } from "wouter";
+import { askIvy } from "@/components/ivy/IvyPageContext";
 import {
   AlertTriangle,
   Bell,
@@ -252,12 +253,10 @@ function CueButton({ hint }: { hint: string }) {
       size="sm"
       variant="outline"
       className="h-7 shrink-0 rounded-full border-primary/35 bg-primary/12 px-2.5 text-[11px] font-medium text-primary shadow-sm hover:bg-primary/20 hover:border-primary/50"
-      asChild
+      onClick={() => askIvy(hint)}
     >
-      <Link href={`/ivy?view=workspace&instruct=${encodeURIComponent(hint)}`}>
-        <Sparkles className="mr-1 h-3 w-3" />
-        Cue
-      </Link>
+      <Sparkles className="mr-1 h-3 w-3" />
+      Cue
     </Button>
   );
 }
@@ -551,12 +550,10 @@ export function IvyWatchPanel() {
                   size="sm"
                   variant="outline"
                   className="h-8 rounded-full border-primary/35 bg-primary/12 text-xs font-medium text-primary shadow-sm hover:bg-primary/20 hover:border-primary/50"
-                  asChild
+                  onClick={() => askIvy("list expiring compliance")}
                 >
-                  <Link href="/ivy?view=workspace&instruct=list%20expiring%20compliance">
-                    <Sparkles className="mr-1 h-3 w-3" />
-                    List expiries
-                  </Link>
+                  <Sparkles className="mr-1 h-3 w-3" />
+                  List expiries
                 </Button>
               }
             >
