@@ -1,4 +1,5 @@
 import type { ComponentType, ReactNode, SVGProps } from "react";
+import { MotionLift, surfaceClass } from "@/components/surface";
 import { cn } from "@/lib/utils";
 
 export type MetricDotTone =
@@ -32,25 +33,25 @@ const toneStyles: Record<
   },
   primary: {
     border: "border-t-primary",
-    value: "text-primary",
+    value: "text-foreground",
     iconWrap: "bg-primary/10",
     icon: "text-primary",
   },
   info: {
     border: "border-t-[color:var(--brand-info)]",
-    value: "text-[color:var(--brand-info)]",
+    value: "text-foreground",
     iconWrap: "bg-[color:var(--brand-info)]/10",
     icon: "text-[color:var(--brand-info)]",
   },
   warning: {
     border: "border-t-[color:var(--brand-warning)]",
-    value: "text-[color:var(--brand-slate)]",
+    value: "text-foreground",
     iconWrap: "bg-[color:var(--brand-warning)]/15",
     icon: "text-[color:var(--brand-warning)]",
   },
   action: {
     border: "border-t-[color:var(--brand-warning)]",
-    value: "text-[color:var(--brand-slate)]",
+    value: "text-foreground",
     iconWrap: "bg-[color:var(--brand-warning)]/15",
     icon: "text-[color:var(--brand-warning)]",
   },
@@ -62,7 +63,7 @@ const toneStyles: Record<
   },
   success: {
     border: "border-t-[color:var(--brand-success)]",
-    value: "text-[color:var(--brand-success)]",
+    value: "text-foreground",
     iconWrap: "bg-[color:var(--brand-success)]/10",
     icon: "text-[color:var(--brand-success)]",
   },
@@ -88,7 +89,7 @@ type MetricSummaryCardProps = {
 
 /**
  * Shared KPI / summary card — matches Work Orders Summary strip:
- * top accent border, label, large toned value, icon chip, optional sub-label.
+ * top accent border, icon chip beside the label, large number (red when critical), optional note.
  */
 export function MetricSummaryCard({
   value,
@@ -107,41 +108,50 @@ export function MetricSummaryCard({
   const styles = toneStyles[resolvedTone];
   const Comp = onClick ? "button" : "div";
 
-  return (
+  const inner = (
     <Comp
       type={onClick ? "button" : undefined}
       onClick={onClick}
       data-testid={testId}
       className={cn(
-        "relative flex min-w-0 flex-col rounded-lg border border-border/80 border-t-4 bg-card p-4 text-left shadow-sm transition-colors",
+        "metric-card relative flex h-full w-full min-w-0 flex-col p-4 text-left",
+        surfaceClass.panel,
         styles.border,
         onClick && "cursor-pointer hover:bg-muted/30",
         active && "ring-1 ring-primary/25 bg-primary/[0.03]",
         className,
       )}
     >
-      <div className="flex items-start justify-between gap-2">
-        <div className="min-w-0">
-          <p className="text-xs font-medium text-muted-foreground">{label}</p>
-          <p
-            className={cn(
-              "mt-1 text-2xl font-bold tabular-nums tracking-tight md:text-[1.75rem]",
-              styles.value,
-            )}
-            data-testid={valueTestId}
-          >
-            {value}
-          </p>
-        </div>
+      <div className="flex min-w-0 items-center gap-2.5">
         {Icon ? (
-          <div className={cn("rounded-lg p-2 shrink-0", styles.iconWrap)}>
+          <span className={cn("flex h-8 w-8 shrink-0 items-center justify-center rounded-lg", styles.iconWrap)}>
             <Icon className={cn("h-4 w-4", styles.icon)} aria-hidden />
-          </div>
+          </span>
         ) : null}
+        <p className="min-w-0 text-[13px] font-semibold leading-tight text-foreground">{label}</p>
       </div>
+      <p
+        className={cn(
+          "mt-3 font-bold tabular-nums",
+          // Words ("Unavailable") are longer than numbers, so they are set smaller.
+          typeof value === "string" && /^[a-z]{4}/i.test(value) ? "text-base leading-[26px]" : "text-[26px] leading-none",
+          styles.value,
+        )}
+        data-testid={valueTestId}
+      >
+        {value}
+      </p>
       {subLabel != null && subLabel !== "" ? (
-        <p className="mt-2 text-[11px] text-muted-foreground leading-snug">{subLabel}</p>
+        <p className="mt-2 text-[12.5px] text-muted-foreground leading-snug">{subLabel}</p>
       ) : null}
     </Comp>
+  );
+
+  if (!onClick) return inner;
+
+  return (
+    <MotionLift intensity="panel" className="h-full min-w-0 w-full">
+      {inner}
+    </MotionLift>
   );
 }

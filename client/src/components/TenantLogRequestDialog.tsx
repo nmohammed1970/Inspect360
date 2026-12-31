@@ -1,3 +1,4 @@
+import { useEntitlement } from "@/hooks/useEntitlement";
 import { PreviewableImage } from "@/components/ImagePreview";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -21,7 +22,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
-import { ClipboardList, Home, ImagePlus, Loader2, MapPin, Sparkles, X } from "lucide-react";
+import { AlertTriangle, ClipboardList, Home, ImagePlus, Loader2, MapPin, Sparkles, X } from "lucide-react";
 import { ObjectUploader } from "@/components/ObjectUploader";
 import {
   MaintenanceAiAnalysisView,
@@ -43,15 +44,21 @@ export function TenantLogRequestDialog({
   onSuccessNavigate,
 }: TenantLogRequestDialogProps) {
   const { toast } = useToast();
+  const { data: entitlement } = useEntitlement();
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
   const [priority, setPriority] = useState("medium");
+  const [category, setCategory] = useState("");
   const [photoUrls, setPhotoUrls] = useState<string[]>([]);
   const [aiSuggestions, setAiSuggestions] = useState("");
   const [isAnalyzing, setIsAnalyzing] = useState(false);
 
   const { data: tenancyData } = useQuery<any>({
     queryKey: ["/api/tenant/tenancy"],
+    enabled: open,
+  });
+  const { data: categories = [] } = useQuery<Array<{ name: string }>>({
+    queryKey: ["/api/tenant/maintenance-categories"],
     enabled: open,
   });
 
@@ -62,6 +69,7 @@ export function TenantLogRequestDialog({
     setTitle("");
     setDescription("");
     setPriority("medium");
+    setCategory("");
     setPhotoUrls([]);
     setAiSuggestions("");
     setIsAnalyzing(false);
@@ -105,6 +113,7 @@ export function TenantLogRequestDialog({
         title: title.trim(),
         description: description.trim() || undefined,
         priority,
+        category: category || undefined,
         photoUrls: photoUrls.length > 0 ? photoUrls : undefined,
         aiSuggestedFixes: aiSuggestions || undefined,
       });
@@ -118,6 +127,7 @@ export function TenantLogRequestDialog({
           : "Your maintenance request has been sent to the property manager.",
       });
       queryClient.invalidateQueries({ queryKey: ["/api/tenant/maintenance-requests"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/communications/tenant/cases"] });
       onOpenChange(false);
       onSuccessNavigate?.();
     },
@@ -182,18 +192,32 @@ export function TenantLogRequestDialog({
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent className={cn(dialogContentBase, "sm:max-w-2xl")} data-testid="dialog-log-request">
+      <DialogContent className={cn(dialogContentBase, "sm:max-w-2xl rounded-2xl")} data-testid="dialog-log-request">
         <DialogHeader>
-          <DialogTitle>Log a Maintenance Request</DialogTitle>
+          <DialogTitle className="text-[color:var(--brand-navy)]">New Request</DialogTitle>
           <DialogDescription>
-            Submit a new maintenance request for your property
+            Tell us what you need help with. This goes straight to your property manager.
           </DialogDescription>
         </DialogHeader>
 
+        <div className="tp-warn" role="note">
+          <div className="tp-warn-icon">
+            <AlertTriangle className="h-4 w-4" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-sm font-semibold" style={{ color: "#5C3600" }}>In an emergency, don't wait for a reply</p>
+            <p className="mt-1 text-sm">
+              If there is an immediate danger (gas leak, fire, flood), leave the property if needed and
+              contact emergency services before waiting for a reply.
+            </p>
+          </div>
+        </div>
+
         {hasTenancy && property && (
-          <div className="rounded-lg border bg-muted/40 p-3 flex items-start gap-3 min-w-0">
-            <div className="p-2 bg-primary/10 rounded-lg shrink-0">
-              <Home className="h-4 w-4 text-primary" />
+          <div className="tp-card">
+            <div className="flex items-start gap-3 min-w-0">
+            <div className="tp-row-icon h-9 w-9 rounded-lg bg-muted shrink-0">
+              <Home className="h-4 w-4" />
             </div>
             <div className="min-w-0 flex-1 space-y-0.5">
               <p className="text-xs text-muted-foreground">Filing against</p>
@@ -206,6 +230,7 @@ export function TenantLogRequestDialog({
                   <span className="break-words min-w-0">{property.address}</span>
                 </p>
               )}
+            </div>
             </div>
           </div>
         )}
@@ -229,6 +254,41 @@ export function TenantLogRequestDialog({
               data-testid="input-request-title"
             />
           </div>
+
+          {categories.length > 0 && (
+            <div className="space-y-2 min-w-0">
+              <Label>What is this about?</Label>
+              <div className="tp-tiles">
+                {categories.map((item) => (
+                  <button
+                    key={item.name}
+                    type="button"
+                    className={`tp-tile ${category === item.name ? "is-on" : ""}`}
+                    onClick={() => setCategory(item.name)}
+                  >
+                    <span className="tp-tile-icon">
+                      <ClipboardList className="h-4 w-4" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block tp-tile-label">{item.name}</span>
+                    </span>
+                  </button>
+                ))}
+              </div>
+              <Select value={category} onValueChange={setCategory}>
+                <SelectTrigger id="log-request-category" className="sr-only">
+                  <SelectValue placeholder="Select category" />
+                </SelectTrigger>
+                <SelectContent>
+                  {categories.map((item) => (
+                    <SelectItem key={item.name} value={item.name}>
+                      {item.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          )}
 
           <div className="space-y-2 min-w-0">
             <Label htmlFor="log-request-priority">Priority</Label>
@@ -366,7 +426,7 @@ export function TenantLogRequestDialog({
             )}
           </div>
 
-          {photoUrls.length > 0 && !aiSuggestions && (
+          {photoUrls.length > 0 && !aiSuggestions && !entitlement?.locked && (
             <Button
               type="button"
               variant="outline"

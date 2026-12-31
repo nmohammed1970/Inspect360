@@ -118,7 +118,7 @@ export function MaintenanceRequestDiscussion({
                     <span className="font-medium text-foreground">{authorLabel(m)}</span>
                     <span>
                       {m.createdAt
-                        ? new Date(m.createdAt).toLocaleString(undefined, {
+                        ? new Date(m.createdAt).toLocaleString("en-GB", {
                             dateStyle: "medium",
                             timeStyle: "short",
                           })

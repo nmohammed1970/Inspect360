@@ -1,0 +1,29 @@
+/* The drawing in every page header. It takes whatever room is left between the
+   title and the buttons; if there isn't room for it at a readable size, it wraps below the
+   first row and is clipped, so it is never cut in half. */
+.header-art { display: none; }
+
+@media screen and (min-width: 1024px) {
+  .header-art {
+    display: flex;
+    flex: 1 1 0;
+    flex-wrap: wrap;
+    align-content: flex-start;
+    align-self: center;
+    justify-content: flex-end;
+    min-width: 0;
+    max-width: 200px;
+    height: 84px;
+    margin: -14px 0 -14px auto;
+    overflow: hidden;
+    pointer-events: none;
+  }
+  .header-art::before { content: ""; width: 1px; height: 84px; }
+  .header-art svg { flex: 1 1 140px; min-width: 140px; height: 84px; }
+  /* Beside a title that stretches, let the text have most of the room. */
+  .flex-1 + .header-art { flex-grow: 0.4; }
+  /* External Inventory has five buttons, so its subtitle may wrap to make room. */
+  .cs-head:has(+ .header-art + .st-actions) { flex: 1 1 330px; }
+  .header-art:has(+ .st-actions) { flex-grow: 20; }
+  .dark .header-art { opacity: 0.8; }
+}

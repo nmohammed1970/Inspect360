@@ -12,12 +12,15 @@ import {
   ActivityIndicator,
   Alert,
   Keyboard,
+  Image,
   type KeyboardEvent,
 } from 'react-native';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
-import { Bot, MessageCircle, Plus, Send, X } from 'lucide-react-native';
-import { tenantService, type TenantChatMessage } from '../services/tenant';
+import * as ImagePicker from 'expo-image-picker';
+import { Bot, ImagePlus, Plus, Send, X } from 'lucide-react-native';
+import { getAPI_URL } from '../services/api';
+import { tenantService, uploadTenantObject, type TenantChatMessage } from '../services/tenant';
 import { useTenantPortalFlags } from '../hooks/useTenantPortalFlags';
 import { useTheme } from '../contexts/ThemeContext';
 import Button from './ui/Button';
@@ -26,8 +29,8 @@ import { colors, spacing, borderRadius, shadows } from '../theme';
 import { getFontSize, moderateScale } from '../utils/responsive';
 
 /**
- * Tenant portal AI assistant — same `/api/chat/*` surface as web AIChatbot.
- * Not Ivy (operators-only).
+ * Tenant portal IVY assistant — same `/api/chat/*` surface as web AIChatbot.
+ * Property-scoped tenant chat. Not staff IVY Ask/Act.
  */
 export default function TenantAIChatbot() {
   const flags = useTenantPortalFlags();
@@ -41,6 +44,7 @@ export default function TenantAIChatbot() {
   const [showConversations, setShowConversations] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [message, setMessage] = useState('');
+  const [pendingImage, setPendingImage] = useState<string | null>(null);
   const [keyboardHeight, setKeyboardHeight] = useState(0);
   const accent = flags.brandingPrimaryColor || themeColors.primary?.DEFAULT || colors.primary.DEFAULT;
 
@@ -61,18 +65,19 @@ export default function TenantAIChatbot() {
   });
 
   const sendMutation = useMutation({
-    mutationFn: async (text: string) => {
+    mutationFn: async ({ text, imageUrl }: { text: string; imageUrl?: string | null }) => {
       let convId = conversationId;
       if (!convId) {
-        const conv = await tenantService.createChatConversation(text.substring(0, 50));
+        const conv = await tenantService.createChatConversation((text || 'Maintenance').substring(0, 50));
         convId = conv.id;
         setConversationId(convId);
       }
-      await tenantService.sendChatMessage(convId, text);
+      await tenantService.sendChatMessage(convId, text, imageUrl);
       return convId;
     },
     onSuccess: (convId) => {
       setMessage('');
+      setPendingImage(null);
       void queryClient.invalidateQueries({
         queryKey: ['/api/chat/conversations', convId, 'messages'],
       });
@@ -83,7 +88,13 @@ export default function TenantAIChatbot() {
     },
   });
 
+  const conversations = conversationsQuery.data ?? [];
   const messages = messagesQuery.data ?? [];
+  const currentConversation = conversations.find((conv) => conv.id === conversationId);
+  const canConfirm = currentConversation?.ivyMaintenanceStatus === 'awaiting_confirm';
+  const intakeActive =
+    currentConversation?.ivyMaintenanceStatus === 'intake' ||
+    currentConversation?.ivyMaintenanceStatus === 'awaiting_confirm';
 
   useEffect(() => {
     if (messages.length > 0) {
@@ -117,10 +128,36 @@ export default function TenantAIChatbot() {
 
   if (!flags.chatbotEnabled) return null;
 
+  const resolveChatImageUrl = (path: string) => {
+    if (path.startsWith('http://') || path.startsWith('https://')) return path;
+    if (path.startsWith('/')) return `${getAPI_URL()}${path}`;
+    return `${getAPI_URL()}/objects/${path}`;
+  };
+
   const handleSend = () => {
     const text = message.trim();
-    if (!text || sendMutation.isPending) return;
-    sendMutation.mutate(text);
+    if ((!text && !pendingImage) || sendMutation.isPending) return;
+    sendMutation.mutate({ text, imageUrl: pendingImage });
+  };
+
+  const pickImage = async () => {
+    const permission = await ImagePicker.requestMediaLibraryPermissionsAsync();
+    if (!permission.granted) {
+      Alert.alert('Permission needed', 'Please allow photo access.');
+      return;
+    }
+    const result = await ImagePicker.launchImageLibraryAsync({
+      mediaTypes: ['images'],
+      quality: 0.7,
+    });
+    if (result.canceled || !result.assets?.[0]) return;
+    try {
+      const asset = result.assets[0];
+      const path = await uploadTenantObject(asset.uri, asset.mimeType || 'image/jpeg');
+      setPendingImage(path);
+    } catch (e: any) {
+      Alert.alert('Upload failed', e?.message || 'Could not upload image.');
+    }
   };
 
   return (
@@ -136,9 +173,9 @@ export default function TenantAIChatbot() {
         ]}
         onPress={() => setOpen(true)}
         accessibilityRole="button"
-        accessibilityLabel="Open AI assistant"
+        accessibilityLabel="Open IVY"
       >
-        <MessageCircle size={26} color="#fff" />
+        <Text style={{ color: '#fff', fontWeight: '800', fontSize: getFontSize(13) }}>IVY</Text>
       </TouchableOpacity>
 
       <Modal
@@ -173,9 +210,9 @@ export default function TenantAIChatbot() {
               <View style={styles.chatHeaderLeft}>
                 <Bot size={22} color={accent} />
                 <View style={{ flex: 1 }}>
-                  <Text style={[styles.chatTitle, { color: themeColors.text?.primary }]}>AI Assistant</Text>
+                  <Text style={[styles.chatTitle, { color: themeColors.text?.primary }]}>IVY</Text>
                   <Text style={{ color: themeColors.text?.secondary, fontSize: getFontSize(12) }}>
-                    Ask anything about Inspect360
+                    Ask about your property
                   </Text>
                 </View>
               </View>
@@ -267,7 +304,7 @@ export default function TenantAIChatbot() {
                         fontSize: getFontSize(14),
                       }}
                     >
-                      Start a conversation — ask about inspections, maintenance, or your tenancy.
+                      {"Hi, I'm IVY. Ask me about your property, maintenance, inspections, or tenancy."}
                     </Text>
                   </View>
                 }
@@ -285,16 +322,25 @@ export default function TenantAIChatbot() {
                             },
                       ]}
                     >
+                      {item.imageUrl ? (
+                        <Image
+                          source={{ uri: resolveChatImageUrl(item.imageUrl) }}
+                          style={styles.chatImage}
+                          accessibilityLabel="Uploaded maintenance photo"
+                        />
+                      ) : null}
                       {isUser ? (
-                        <Text
-                          style={{
-                            color: '#fff',
-                            fontSize: getFontSize(14),
-                            lineHeight: 20,
-                          }}
-                        >
-                          {item.content}
-                        </Text>
+                        item.content ? (
+                          <Text
+                            style={{
+                              color: '#fff',
+                              fontSize: getFontSize(14),
+                              lineHeight: 20,
+                            }}
+                          >
+                            {item.content}
+                          </Text>
+                        ) : null
                       ) : (
                         <ChatMarkdown
                           content={item.content}
@@ -313,6 +359,46 @@ export default function TenantAIChatbot() {
               />
             )}
 
+            {!showConversations && canConfirm ? (
+              <View style={{ paddingHorizontal: spacing.md, paddingTop: spacing.sm }}>
+                <Button
+                  title="Confirm and submit request"
+                  onPress={() => sendMutation.mutate({ text: 'confirm' })}
+                  disabled={sendMutation.isPending}
+                />
+              </View>
+            ) : null}
+
+            {!showConversations && pendingImage ? (
+              <View
+                style={{
+                  flexDirection: 'row',
+                  alignItems: 'center',
+                  gap: spacing.sm,
+                  paddingHorizontal: spacing.md,
+                  paddingTop: spacing.xs,
+                }}
+              >
+                <Image
+                  source={{ uri: resolveChatImageUrl(pendingImage) }}
+                  style={styles.pendingThumb}
+                  accessibilityLabel="Attached maintenance photo"
+                />
+                <Text
+                  style={{
+                    flex: 1,
+                    color: themeColors.text?.secondary,
+                    fontSize: getFontSize(12),
+                  }}
+                >
+                  Photo ready to send
+                </Text>
+                <TouchableOpacity onPress={() => setPendingImage(null)} accessibilityLabel="Remove attached photo">
+                  <Text style={{ color: themeColors.destructive?.DEFAULT ?? '#ef4444' }}>Remove</Text>
+                </TouchableOpacity>
+              </View>
+            ) : null}
+
             {!showConversations ? (
               <View
                 style={[
@@ -325,10 +411,21 @@ export default function TenantAIChatbot() {
                   },
                 ]}
               >
+                {intakeActive ? (
+                  <TouchableOpacity
+                    onPress={() => void pickImage()}
+                    disabled={sendMutation.isPending}
+                    accessibilityRole="button"
+                    accessibilityLabel="Attach a photo"
+                    style={{ paddingHorizontal: spacing.sm, justifyContent: 'center' }}
+                  >
+                    <ImagePlus size={20} color={accent} />
+                  </TouchableOpacity>
+                ) : null}
                 <TextInput
                   value={message}
                   onChangeText={setMessage}
-                  placeholder="Type a message…"
+                  placeholder="Ask about your property…"
                   placeholderTextColor={themeColors.text?.secondary}
                   style={[
                     styles.input,
@@ -345,12 +442,12 @@ export default function TenantAIChatbot() {
                 />
                 <TouchableOpacity
                   onPress={handleSend}
-                  disabled={sendMutation.isPending || !message.trim()}
+                  disabled={sendMutation.isPending || (!message.trim() && !pendingImage)}
                   style={[
                     styles.sendBtn,
                     {
                       backgroundColor: accent,
-                      opacity: sendMutation.isPending || !message.trim() ? 0.5 : 1,
+                      opacity: sendMutation.isPending || (!message.trim() && !pendingImage) ? 0.5 : 1,
                     },
                   ]}
                   accessibilityRole="button"
@@ -413,6 +510,17 @@ const styles = StyleSheet.create({
     borderRadius: borderRadius.lg,
     paddingHorizontal: spacing.md,
     paddingVertical: spacing.sm,
+  },
+  chatImage: {
+    width: 180,
+    height: 140,
+    borderRadius: borderRadius.md,
+    marginBottom: spacing.xs,
+  },
+  pendingThumb: {
+    width: 48,
+    height: 48,
+    borderRadius: borderRadius.md,
   },
   composer: {
     flexDirection: 'row',

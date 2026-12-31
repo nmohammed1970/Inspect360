@@ -1,3 +1,4 @@
+import { InterruptedError, stopIfRestarting } from "../backgroundWork";
 import { eq } from "drizzle-orm";
 import { contacts, properties, tenantAssignments, users } from "@shared/schema";
 import { db } from "../db";
@@ -67,6 +68,12 @@ export async function syncProperty(organizationId: string, reapitId: string, cou
     });
     bump(counters || {}, "propertiesUpdated");
     return existing.inspect360Id;
+  }
+  const { assertCanAddProperty } = await import("../billing/planLimits");
+  const limit = await assertCanAddProperty(organizationId);
+  if (!limit.ok) {
+    bump(counters || {}, "propertiesOverLimit");
+    return null;
   }
   const created = await storage.createProperty({
     organizationId,
@@ -207,7 +214,8 @@ export async function syncTenancy(organizationId: string, reapitId: string, coun
     bump(counters || {}, "tenanciesFailed");
     return null;
   }
-  const propertyId = await syncProperty(organizationId, tenancy.propertyId, counters);
+  // Its home was already counted by the property step.
+  const propertyId = await syncProperty(organizationId, tenancy.propertyId);
   if (!propertyId) {
     bump(counters || {}, "tenanciesFailed");
     return null;
@@ -274,6 +282,7 @@ export async function runFullSync(organizationId: string, runId: string): Promis
   await updateSyncRun(runId, { status: "running", startedAt: new Date(), countersJson: counters });
   try {
     for await (const property of paginate<ReapitProperty>(organizationId, "/properties")) {
+      stopIfRestarting();
       if (!property.id) continue;
       try {
         await syncProperty(organizationId, property.id, counters);
@@ -283,6 +292,7 @@ export async function runFullSync(organizationId: string, runId: string): Promis
       }
     }
     for await (const landlord of paginate<ReapitLandlord>(organizationId, "/landlords")) {
+      stopIfRestarting();
       if (!landlord.id) continue;
       try {
         await syncLandlord(organizationId, landlord.id, counters);
@@ -292,6 +302,7 @@ export async function runFullSync(organizationId: string, runId: string): Promis
       }
     }
     for await (const tenancy of paginate<ReapitTenancy>(organizationId, "/tenancies")) {
+      stopIfRestarting();
       if (!tenancy.id) continue;
       try {
         await syncTenancy(organizationId, tenancy.id, counters);
@@ -307,6 +318,10 @@ export async function runFullSync(organizationId: string, runId: string): Promis
       errorMessage: null,
     });
   } catch (error: any) {
+    if (error instanceof InterruptedError) {
+      await updateSyncRun(runId, { status: "queued", countersJson: counters });
+      throw error;
+    }
     await updateSyncRun(runId, {
       status: "failed",
       countersJson: counters,

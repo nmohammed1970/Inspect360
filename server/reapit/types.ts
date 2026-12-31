@@ -87,6 +87,8 @@ export type SyncCounters = {
   propertiesUpdated?: number;
   propertiesSkipped?: number;
   propertiesFailed?: number;
+  /** New homes not brought in because the company's plan is full. */
+  propertiesOverLimit?: number;
   contactsCreated?: number;
   contactsUpdated?: number;
   contactsFailed?: number;

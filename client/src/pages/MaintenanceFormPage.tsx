@@ -37,7 +37,9 @@ import { apiRequest, queryClient } from "@/lib/queryClient";
 import { extractFileUrlFromUploadResponse } from "@/lib/utils";
 import { useBackHref } from "@/navigation/useBackHref";
 import { insertMaintenanceRequestSchema } from "@shared/schema";
-import type { MaintenanceRequest, Property, Block } from "@shared/schema";
+import type { InspectionCategory, MaintenanceRequest, Property, Block } from "@shared/schema";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 const createMaintenanceSchema = insertMaintenanceRequestSchema
   .omit({ organizationId: true })
@@ -45,7 +47,7 @@ const createMaintenanceSchema = insertMaintenanceRequestSchema
     title: z.string().min(1, "Title is required"),
     propertyId: z.string().optional(),
     blockId: z.string().optional(),
-    priority: z.enum(["low", "medium", "high"]),
+    priority: z.enum(["low", "medium", "high", "urgent"]),
     dueDate: z.string().optional().or(z.date().optional()),
   })
   .refine((data) => data.propertyId || data.blockId, {
@@ -100,6 +102,12 @@ export default function MaintenanceFormPage() {
     },
   });
 
+  const { data: repairTypes } = useQuery<InspectionCategory[]>({ queryKey: ["/api/repair-types"], retry: false });
+  // A type that was deleted later still shows on the repair that has it.
+  const repairTypeNames = Array.from(
+    new Set([...(Array.isArray(repairTypes) ? repairTypes.map((type) => type.name) : []), ...(existing?.category ? [existing.category] : [])]),
+  );
+
   useEffect(() => {
     if (existing && requestId) {
       form.reset({
@@ -107,7 +115,8 @@ export default function MaintenanceFormPage() {
         description: existing.description || "",
         propertyId: existing.propertyId || undefined,
         blockId: existing.blockId || undefined,
-        priority: (existing.priority as "low" | "medium" | "high") || "medium",
+        priority: (existing.priority as "low" | "medium" | "high" | "urgent") || "medium",
+        category: existing.category || null,
         reportedBy: existing.reportedBy || user?.id || "",
         dueDate: existing.dueDate
           ? new Date(existing.dueDate as any).toISOString().split("T")[0]
@@ -266,6 +275,13 @@ export default function MaintenanceFormPage() {
           </>
         }
       >
+        {requestId ? (
+          <div className="mb-4 space-y-3 surface-glass-panel p-3">
+            <IvyCueStrip contextType="maintenance" contextId={requestId} />
+            <IvyEntityLiveFlow maintenanceId={requestId} />
+          </div>
+        ) : null}
+
         <Form {...form}>
           <form
             id="maintenance-form"
@@ -367,12 +383,44 @@ export default function MaintenanceFormPage() {
                         <SelectItem value="low">Low</SelectItem>
                         <SelectItem value="medium">Medium</SelectItem>
                         <SelectItem value="high">High</SelectItem>
+                        <SelectItem value="urgent">Urgent</SelectItem>
                       </SelectContent>
                     </Select>
                     <FormMessage />
                   </FormItem>
                 )}
               />
+              {repairTypeNames.length > 0 ? (
+                <FormField
+                  control={form.control}
+                  name="category"
+                  render={({ field }) => (
+                    <FormItem>
+                      <FormLabel>Repair type</FormLabel>
+                      <Select
+                        value={field.value || "none"}
+                        onValueChange={(value) => field.onChange(value === "none" ? null : value)}
+                        disabled={user?.role === "contractor"}
+                      >
+                        <FormControl>
+                          <SelectTrigger data-testid="select-repair-type">
+                            <SelectValue />
+                          </SelectTrigger>
+                        </FormControl>
+                        <SelectContent>
+                          <SelectItem value="none">Not set</SelectItem>
+                          {repairTypeNames.map((name) => (
+                            <SelectItem key={name} value={name}>
+                              {name}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                      <FormMessage />
+                    </FormItem>
+                  )}
+                />
+              ) : null}
               <FormField
                 control={form.control}
                 name="dueDate"

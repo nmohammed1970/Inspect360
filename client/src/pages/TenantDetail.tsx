@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useRoute, Link, useLocation } from "wouter";
@@ -174,7 +175,7 @@ export default function TenantDetail() {
   const formatDate = (dateStr?: string) => {
     if (!dateStr) return "N/A";
     try {
-      return format(new Date(dateStr), "dd MMM yyyy");
+      return format(new Date(dateStr), "d MMM yyyy");
     } catch {
       return "N/A";
     }
@@ -282,20 +283,20 @@ export default function TenantDetail() {
 
   return (
     <div className="p-6 space-y-6" data-testid="page-tenant-detail">
-      <div className="flex items-center gap-4">
-        <Link href="/properties">
-          <Button variant="ghost" size="icon" data-testid="button-back">
-            <ArrowLeft className="w-5 h-5" />
+      <PageHeader
+        icon={User}
+        title={tenantName}
+        titleTestId="text-tenant-name"
+        description="Tenant Profile"
+        leading={
+          <Button variant="ghost" size="sm" asChild>
+            <Link href="/properties" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back
+            </Link>
           </Button>
-        </Link>
-        <div>
-          <h1 className="text-3xl font-bold flex items-center gap-3" data-testid="text-tenant-name">
-            <User className="w-8 h-8 text-primary" />
-            {tenantName}
-          </h1>
-          <p className="text-muted-foreground">Tenant Profile</p>
-        </div>
-      </div>
+        }
+      />
 
       <div className="grid grid-cols-1 lg:grid-cols-4 gap-6">
         <Card className="lg:col-span-1">
@@ -353,7 +354,7 @@ export default function TenantDetail() {
                 <p className="text-sm font-medium mb-2">Current Tenancies</p>
                 {activeTenancies.map(tenancy => (
                   <Link key={tenancy.id} href={`/properties/${tenancy.propertyId}`}>
-                    <div className="p-2 rounded-md hover-elevate cursor-pointer">
+                    <div className="p-2 rounded-md surface-glass-row cursor-pointer">
                       <div className="flex items-center gap-2 text-sm">
                         <Home className="w-4 h-4 text-primary" />
                         <span>{tenancy.propertyName}</span>
@@ -609,7 +610,7 @@ export default function TenantDetail() {
                             });
                           }}
                         >
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-blue-500/10">
                                 <ClipboardCheck className="w-5 h-5 text-blue-500" />
@@ -672,7 +673,7 @@ export default function TenantDetail() {
                     <div className="space-y-3">
                       {maintenanceRequests.map(request => (
                         <Link key={request.id} href={`/maintenance?requestId=${request.id}`}>
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-orange-500/10">
                                 <Wrench className="w-5 h-5 text-orange-500" />
@@ -721,7 +722,7 @@ export default function TenantDetail() {
                     <div className="space-y-3">
                       {disputes.map(dispute => (
                         <Link key={dispute.id} href={`/comparison-reports/${dispute.reportId}`}>
-                          <div className="flex items-center justify-between p-4 border rounded-lg hover-elevate cursor-pointer">
+                          <div className="flex items-center justify-between p-4 border rounded-lg surface-glass-row cursor-pointer">
                             <div className="flex items-center gap-4">
                               <div className="p-2 rounded-md bg-red-500/10">
                                 <AlertTriangle className="w-5 h-5 text-red-500" />

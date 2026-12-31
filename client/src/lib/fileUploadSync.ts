@@ -1,208 +1,73 @@
-// File upload sync utility for offline file uploads
+// Photo uploads, including photos kept on this device until there is a connection
 
 import { offlineStorage } from './offlineStorage';
 import { prepareImageForUpload } from './compressImage';
+import { ApiError } from './queryClient';
 
-const MAX_UPLOAD_RETRY_ATTEMPTS = 3;
+const UPLOAD_PATH = '/api/objects/upload-file';
 
 export interface FileUploadResult {
   success: boolean;
+  /** Starts with offline:// when the photo is kept on this device for now. */
   url?: string;
   error?: string;
-  uploadId?: string;
 }
 
 export class FileUploadSync {
-  private isSyncing = false;
+  private async send(file: File, endpoint: string): Promise<string> {
+    const formData = new FormData();
+    formData.append('file', file);
+    const response = await fetch(endpoint, { method: 'POST', credentials: 'include', body: formData });
+    const data = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      throw new ApiError(data.message || data.error || `A photo didn't upload (${response.status})`, response.status, data.code);
+    }
+    const url = data.url || data.path;
+    if (!url) throw new Error('Upload response missing URL');
+    return url;
+  }
 
   /**
-   * Upload a file - works both online and offline
-   * When offline, stores the file in IndexedDB and queues it for upload
-   * When online, uploads immediately
+   * Uploads a file now, or keeps it on this device when there is no connection.
+   * A kept file goes out with the record it belongs to (see offlineQueue).
    */
   async uploadFile(
     file: File,
-    endpoint: string = '/api/objects/upload-file',
+    endpoint: string = UPLOAD_PATH,
     isOnline: boolean = navigator.onLine
   ): Promise<FileUploadResult> {
     // Compress images before store/upload so large phone photos never hit size walls
     const prepared = await prepareImageForUpload(file);
 
-    if (!isOnline) {
-      // Store file offline and queue for upload
+    if (isOnline) {
       try {
-        const fileId = await offlineStorage.storeFile(prepared, {
-          endpoint,
-          originalName: prepared.name,
-        });
-
-        const uploadId = await offlineStorage.queueFileUpload(fileId, endpoint, 'POST', {
-          originalName: prepared.name,
-        });
-
-        console.log('[FileUploadSync] File queued for offline upload:', uploadId);
-        return {
-          success: true,
-          url: `offline://${fileId}`, // Temporary offline URL
-          uploadId,
-        };
+        return { success: true, url: await this.send(prepared, endpoint) };
       } catch (error: any) {
-        console.error('[FileUploadSync] Failed to queue file:', error);
-        return {
-          success: false,
-          error: error.message || 'Failed to queue file for upload',
-        };
+        console.error('[FileUploadSync] Upload error:', error);
+        if (error instanceof ApiError) return { success: false, error: error.message };
+        // The connection dropped: keep it, as if it had been taken offline.
       }
     }
-
-    // Online - upload immediately
     try {
-      const formData = new FormData();
-      formData.append('file', prepared);
-
-      const response = await fetch(endpoint, {
-        method: 'POST',
-        credentials: 'include',
-        body: formData,
-      });
-
-      if (!response.ok) {
-        const errorText = await response.text();
-        throw new Error(`Upload failed: ${response.status} ${errorText.substring(0, 100)}`);
-      }
-
-      const data = await response.json();
-      const photoUrl = data.url || data.path;
-
-      if (!photoUrl) {
-        throw new Error('Upload response missing URL');
-      }
-
-      return {
-        success: true,
-        url: photoUrl,
-      };
+      const fileId = await offlineStorage.storeFile(prepared, { endpoint, originalName: prepared.name });
+      return { success: true, url: `offline://${fileId}` };
     } catch (error: any) {
-      console.error('[FileUploadSync] Upload error:', error);
-      // If upload fails and we're online, try to queue it for retry
-      try {
-        const fileId = await offlineStorage.storeFile(prepared, {
-          endpoint,
-          originalName: prepared.name,
-        });
-
-        const uploadId = await offlineStorage.queueFileUpload(fileId, endpoint, 'POST', {
-          originalName: prepared.name,
-        });
-
-        return {
-          success: false,
-          error: error.message || 'Upload failed',
-          uploadId,
-        };
-      } catch (queueError: any) {
-        return {
-          success: false,
-          error: error.message || 'Upload failed',
-        };
-      }
+      console.error('[FileUploadSync] Failed to keep file:', error);
+      return { success: false, error: error?.message || "The photo couldn't be saved on this device" };
     }
   }
 
-  /**
-   * Sync all queued file uploads
-   */
-  async syncAll(): Promise<{ success: number; failed: number }> {
-    if (this.isSyncing) {
-      return { success: 0, failed: 0 };
-    }
-
-    if (!navigator.onLine) {
-      console.log('[FileUploadSync] Cannot sync - offline');
-      return { success: 0, failed: 0 };
-    }
-
-    this.isSyncing = true;
-    const queue = await offlineStorage.getUploadQueue();
-
-    let successCount = 0;
-    let failedCount = 0;
-
-    for (const item of queue) {
-      try {
-        // Get the file from storage
-        const fileRecord = await offlineStorage.getFile(item.fileId);
-        if (!fileRecord) {
-          console.warn('[FileUploadSync] File not found:', item.fileId);
-          await offlineStorage.deleteUploadQueueItem(item.id);
-          failedCount++;
-          continue;
-        }
-
-        // Convert blob to File
-        const file = new File([fileRecord.file], fileRecord.fileName, {
-          type: fileRecord.mimeType,
-        });
-
-        // Upload the file
-        const formData = new FormData();
-        formData.append('file', file);
-
-        const response = await fetch(item.endpoint, {
-          method: item.method,
-          credentials: 'include',
-          body: formData,
-        });
-
-        if (!response.ok) {
-          throw new Error(`Upload failed: ${response.status}`);
-        }
-
-        const data = await response.json();
-        const photoUrl = data.url || data.path;
-
-        if (!photoUrl) {
-          throw new Error('Upload response missing URL');
-        }
-
-        // Mark as synced
-        await offlineStorage.markUploadAsSynced(item.id);
-
-        // Optionally delete the file from storage (to save space)
-        // Or keep it for a while in case we need to retry
-        // await offlineStorage.deleteFile(item.fileId);
-
-        successCount++;
-        console.log('[FileUploadSync] File uploaded successfully:', item.id);
-      } catch (error: any) {
-        console.error('[FileUploadSync] Failed to upload file:', item.id, error);
-
-        // Increment attempts
-        await offlineStorage.incrementUploadAttempts(item.id);
-
-        // Get updated item to check attempts
-        const updatedQueue = await offlineStorage.getUploadQueue();
-        const updatedItem = updatedQueue.find((q) => q.id === item.id);
-
-        if (updatedItem && updatedItem.attempts >= MAX_UPLOAD_RETRY_ATTEMPTS) {
-          // Max attempts reached - keep in queue for manual review
-          console.warn('[FileUploadSync] Max attempts reached for:', item.id);
-        }
-
-        failedCount++;
-      }
-    }
-
-    this.isSyncing = false;
-    return { success: successCount, failed: failedCount };
-  }
-
-  /**
-   * Get pending upload count
-   */
-  async getPendingCount(): Promise<number> {
-    const queue = await offlineStorage.getUploadQueue();
-    return queue.length;
+  /** Uploads a photo kept on this device, once. Returns null when it is no longer here. */
+  async sendKept(url: string): Promise<string | null> {
+    if (!url.startsWith('offline://')) return null;
+    const fileId = url.slice('offline://'.length);
+    const kept = await offlineStorage.getFile(fileId);
+    if (!kept) return null;
+    if (kept.uploadedUrl) return kept.uploadedUrl;
+    const sent = await this.send(new File([kept.file], kept.fileName, { type: kept.mimeType }), UPLOAD_PATH);
+    // Other changes to the same record can point at this photo too.
+    await offlineStorage.setUploadedUrl(fileId, sent).catch(() => undefined);
+    return sent;
   }
 
   /**
@@ -233,10 +98,6 @@ export class FileUploadSync {
     if (url.startsWith('blob:')) {
       URL.revokeObjectURL(url);
     }
-  }
-
-  getIsSyncing(): boolean {
-    return this.isSyncing;
   }
 }
 

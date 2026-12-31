@@ -54,6 +54,81 @@ export const ASSET_CLEANLINESS_LABELS: Record<AssetCleanliness, string> = {
   not_applicable: "Not Applicable",
 };
 
+export const ASSET_STATUSES = ["active", "retired"] as const;
+export type AssetStatus = (typeof ASSET_STATUSES)[number];
+export const ASSET_STATUS_LABELS: Record<AssetStatus, string> = {
+  active: "Active",
+  retired: "Retired",
+};
+
+export const ASSET_RISK_LEVELS = ["low", "medium", "high", "critical"] as const;
+export type AssetRiskLevel = (typeof ASSET_RISK_LEVELS)[number];
+export const ASSET_RISK_LABELS: Record<AssetRiskLevel, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+  critical: "Critical",
+};
+
+export const ASSET_SERVICE_REGIMES = [
+  "reactive",
+  "ppm_monthly",
+  "ppm_quarterly",
+  "ppm_annual",
+  "statutory",
+  "other",
+] as const;
+export type AssetServiceRegime = (typeof ASSET_SERVICE_REGIMES)[number];
+export const ASSET_SERVICE_REGIME_LABELS: Record<AssetServiceRegime, string> = {
+  reactive: "Reactive",
+  ppm_monthly: "PPM — Monthly",
+  ppm_quarterly: "PPM — Quarterly",
+  ppm_annual: "PPM — Annual",
+  statutory: "Statutory",
+  other: "Other",
+};
+
+export const ASSET_REPLACEMENT_CONFIDENCE = ["low", "medium", "high"] as const;
+export type AssetReplacementConfidence = (typeof ASSET_REPLACEMENT_CONFIDENCE)[number];
+export const ASSET_REPLACEMENT_CONFIDENCE_LABELS: Record<AssetReplacementConfidence, string> = {
+  low: "Low",
+  medium: "Medium",
+  high: "High",
+};
+
+export const ASSET_FUNDING_PROPOSAL_STATUSES = [
+  "none",
+  "draft",
+  "submitted",
+  "approved",
+  "rejected",
+  "converted",
+] as const;
+export type AssetFundingProposalStatus = (typeof ASSET_FUNDING_PROPOSAL_STATUSES)[number];
+export const ASSET_FUNDING_PROPOSAL_LABELS: Record<AssetFundingProposalStatus, string> = {
+  none: "None",
+  draft: "Draft",
+  submitted: "Submitted",
+  approved: "Approved",
+  rejected: "Rejected",
+  converted: "Converted to CAPEX",
+};
+
+/** Suggest a short unique-looking plant reference from name/category. */
+export function suggestAssetRef(input: {
+  name?: string | null;
+  category?: string | null;
+  serialNumber?: string | null;
+}): string {
+  const category = (input.category || "AST").replace(/[^a-zA-Z0-9]/g, "").slice(0, 3).toUpperCase() || "AST";
+  const seed = (input.serialNumber || input.name || "NEW")
+    .replace(/[^a-zA-Z0-9]/g, "")
+    .slice(0, 6)
+    .toUpperCase() || "NEW";
+  const suffix = Date.now().toString(36).slice(-4).toUpperCase();
+  return `${category}-${seed}-${suffix}`;
+}
+
 function norm(s: string): string {
   return s.trim().toLowerCase().replace(/[_-]+/g, " ").replace(/\s+/g, " ");
 }

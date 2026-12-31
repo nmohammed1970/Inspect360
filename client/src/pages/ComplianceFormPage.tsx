@@ -1,10 +1,10 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useRoute, useSearch } from "wouter";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { z } from "zod";
-import { ShieldAlert } from "lucide-react";
+import { Loader2, ShieldAlert, Sparkles } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +17,7 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
+import { useCompliancePeople } from "@/components/CertificateReview";
 import { FormPageLayout } from "@/components/FormPageLayout";
 import { FormSection } from "@/components/FormSection";
 import { ModernFilePickerInline } from "@/components/ModernFilePickerInline";
@@ -36,6 +37,9 @@ const uploadSchema = z
     blockId: z.string().optional(),
     validFrom: z.string().min(1, "Valid from date is required"),
     expiryDate: z.string().min(1, "Expiry date is required"),
+    responsibleUserId: z.string().optional(),
+    providerName: z.string().trim().max(160).optional(),
+    providerEmail: z.union([z.literal(""), z.string().trim().email("Enter a valid email address")]).optional(),
   })
   .superRefine((data, ctx) => {
     if (!data.propertyId && !data.blockId) {
@@ -68,6 +72,7 @@ export default function ComplianceFormPage() {
   const searchParams = new URLSearchParams(search);
   const prefillPropertyId = searchParams.get("propertyId") || "";
   const prefillBlockId = searchParams.get("blockId") || "";
+  const prefillDocumentType = searchParams.get("documentType") || "";
   const [isEdit, editParams] = useRoute("/compliance/:id/edit");
   const docId = isEdit ? editParams?.id : undefined;
   const backHref = useBackHref("/compliance");
@@ -78,13 +83,45 @@ export default function ComplianceFormPage() {
     resolver: zodResolver(uploadSchema),
     defaultValues: {
       title: "",
-      documentType: "",
+      documentType: prefillDocumentType,
       propertyId: prefillPropertyId,
       blockId: prefillBlockId,
       validFrom: new Date().toISOString().split("T")[0],
       expiryDate: "",
+      responsibleUserId: "",
+      providerName: "",
+      providerEmail: "",
     },
   });
+  type Reading = { state: "idle" | "reading" } | { state: "done"; filled: string[] } | { state: "nothing"; note: string };
+  const [reading, setReading] = useState<Reading>({ state: "idle" });
+  const readStarted = useRef(false);
+  const today = useRef(new Date().toISOString().split("T")[0]);
+
+  /** Fills only what the person hasn't already entered. */
+  const fillFromFile = async (documentUrl: string) => {
+    setReading({ state: "reading" });
+    try {
+      const found = await (await apiRequest("POST", "/api/compliance/read-document", { documentUrl })).json();
+      const now = form.getValues();
+      const filled: string[] = [];
+      const set = (field: keyof FormValues, value: string | null | undefined, label: string, empty = !now[field]) => {
+        if (!value || !empty) return;
+        form.setValue(field, value, { shouldValidate: true });
+        filled.push(label);
+      };
+      set("documentType", found.documentType, "the type");
+      set("validFrom", found.validFrom, "the valid from date", !now.validFrom || now.validFrom === today.current);
+      set("expiryDate", found.expiryDate, "the expiry date");
+      set("providerName", found.providerName, "the provider's name");
+      set("providerEmail", found.providerEmail, "the provider's email");
+      set("propertyId", found.propertyId, "the property", !now.propertyId && !now.blockId);
+      setReading(filled.length ? { state: "done", filled } : { state: "nothing", note: found.note || "Nothing new was found in this file. Please fill in the details." });
+    } catch {
+      setReading({ state: "nothing", note: "The document couldn't be read automatically. Please fill in the details." });
+    }
+  };
+  const { people } = useCompliancePeople();
 
   const watchedBlockId = form.watch("blockId");
   const watchedType = form.watch("documentType");
@@ -140,6 +177,9 @@ export default function ComplianceFormPage() {
       expiryDate: existing.expiryDate
         ? new Date(existing.expiryDate as any).toISOString().split("T")[0]
         : "",
+      responsibleUserId: existing.responsibleUserId || "",
+      providerName: existing.providerName || "",
+      providerEmail: existing.providerEmail || "",
     });
     if (existing.documentUrl) setDocumentUrls([existing.documentUrl]);
   }, [existing, form]);
@@ -162,7 +202,9 @@ export default function ComplianceFormPage() {
         blockId: data.blockId || null,
         validFrom: data.validFrom || null,
         expiryDate: data.expiryDate || null,
-        documentUrl: documentUrls[0] || existing?.documentUrl,
+        responsibleUserId: data.responsibleUserId || null,
+        // When editing, the last file added replaces the one on record.
+        documentUrl: (docId ? documentUrls[documentUrls.length - 1] : documentUrls[0]) || existing?.documentUrl,
         documentUrls: documentUrls.length ? documentUrls : undefined,
         propertyIds:
           !docId && selectedPropertyIds.length > 0 ? selectedPropertyIds : undefined,
@@ -240,7 +282,7 @@ export default function ComplianceFormPage() {
           <Button
             type="submit"
             form="compliance-form"
-            disabled={saveMutation.isPending || (!docId && documentUrls.length === 0)}
+            disabled={saveMutation.isPending || reading.state === "reading" || (!docId && documentUrls.length === 0)}
             data-testid="button-submit-compliance"
           >
             {saveMutation.isPending ? "Saving..." : docId ? "Update" : "Upload"}
@@ -254,6 +296,82 @@ export default function ComplianceFormPage() {
         onSubmit={form.handleSubmit((data) => saveMutation.mutate(data))}
       >
         <FormSection title="Document">
+          <div className="md:col-span-2 space-y-2">
+            <Label required={!docId}>File{docId ? " (optional replacement)" : ""}</Label>
+            <ModernFilePickerInline
+              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
+              multiple
+              onFilesSelected={async (files) => {
+                for (const file of files) {
+                  const response = await fetch("/api/objects/upload", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    credentials: "include",
+                  });
+                  if (!response.ok) continue;
+                  const data = await response.json();
+                  let uploadURL = data.uploadURL as string;
+                  if (uploadURL.startsWith("/")) {
+                    uploadURL = `${window.location.origin}${uploadURL}`;
+                  }
+                  const uploadResponse = await fetch(uploadURL, {
+                    method: "PUT",
+                    body: file,
+                    headers: { "Content-Type": file.type },
+                  });
+                  if (!uploadResponse.ok) continue;
+                  let photoUrl: string | null = null;
+                  try {
+                    const text = await uploadResponse.text();
+                    const body = text ? JSON.parse(text) : null;
+                    photoUrl = extractFileUrlFromUploadResponse(
+                      {
+                        response: {
+                          body,
+                          url: uploadResponse.headers.get("Location") || undefined,
+                        },
+                        meta: { originalUploadURL: uploadURL },
+                      },
+                      body,
+                    );
+                  } catch {
+                    photoUrl = new URL(uploadURL).pathname;
+                  }
+                  if (photoUrl) {
+                    setDocumentUrls((prev) => [...prev, photoUrl!]);
+                    // The first file of a new upload fills in the form.
+                    if (!docId && !readStarted.current) {
+                      readStarted.current = true;
+                      void fillFromFile(photoUrl);
+                    }
+                  }
+                }
+              }}
+            />
+            {documentUrls.length > 0 ? (
+              <p className="text-xs text-muted-foreground">
+                {documentUrls.length} file(s) attached
+              </p>
+            ) : !docId ? (
+              <p className="text-xs text-muted-foreground">
+                Add the certificate first and we'll fill in what we can find in it.
+              </p>
+            ) : null}
+            {reading.state === "reading" ? (
+              <p className="flex items-center gap-2 text-sm text-muted-foreground" role="status" data-testid="text-reading-document">
+                <Loader2 className="h-4 w-4 animate-spin" aria-hidden />
+                Reading the document…
+              </p>
+            ) : reading.state === "done" ? (
+              <p className="flex items-start gap-2 rounded-md border border-teal-200 bg-teal-50 px-3 py-2 text-sm text-teal-900" role="status" data-testid="text-document-filled">
+                <Sparkles className="mt-0.5 h-4 w-4 flex-none" aria-hidden />
+                <span>AI filled in {reading.filled.join(", ")} from the document. Please check before saving.</span>
+              </p>
+            ) : reading.state === "nothing" ? (
+              <p className="text-sm text-muted-foreground" role="status" data-testid="text-document-not-read">{reading.note}</p>
+            ) : null}
+          </div>
+
           <div>
             <Label required>Title</Label>
             <Input {...form.register("title")} data-testid="input-compliance-title" />
@@ -344,58 +462,44 @@ export default function ComplianceFormPage() {
               </p>
             ) : null}
           </div>
-          <div className="md:col-span-2 space-y-2">
-            <Label required={!docId}>File{docId ? " (optional replacement)" : ""}</Label>
-            <ModernFilePickerInline
-              accept=".pdf,.doc,.docx,.png,.jpg,.jpeg,.webp,application/pdf,image/*"
-              multiple
-              onFilesSelected={async (files) => {
-                for (const file of files) {
-                  const response = await fetch("/api/objects/upload", {
-                    method: "POST",
-                    headers: { "Content-Type": "application/json" },
-                    credentials: "include",
-                  });
-                  if (!response.ok) continue;
-                  const data = await response.json();
-                  let uploadURL = data.uploadURL as string;
-                  if (uploadURL.startsWith("/")) {
-                    uploadURL = `${window.location.origin}${uploadURL}`;
-                  }
-                  const uploadResponse = await fetch(uploadURL, {
-                    method: "PUT",
-                    body: file,
-                    headers: { "Content-Type": file.type },
-                  });
-                  if (!uploadResponse.ok) continue;
-                  let photoUrl: string | null = null;
-                  try {
-                    const text = await uploadResponse.text();
-                    const body = text ? JSON.parse(text) : null;
-                    photoUrl = extractFileUrlFromUploadResponse(
-                      {
-                        response: {
-                          body,
-                          url: uploadResponse.headers.get("Location") || undefined,
-                        },
-                        meta: { originalUploadURL: uploadURL },
-                      },
-                      body,
-                    );
-                  } catch {
-                    photoUrl = new URL(uploadURL).pathname;
-                  }
-                  if (photoUrl) setDocumentUrls((prev) => [...prev, photoUrl!]);
-                }
-              }}
-            />
-            {documentUrls.length > 0 ? (
-              <p className="text-xs text-muted-foreground">
-                {documentUrls.length} file(s) attached
-              </p>
-            ) : null}
+          <div>
+            <Label>Provider name</Label>
+            <Input {...form.register("providerName")} placeholder="Company or engineer that issued it" data-testid="input-provider-name" />
+            <p className="mt-1 text-xs text-muted-foreground">Optional.</p>
           </div>
-
+          <div>
+            <Label>Provider email</Label>
+            <Input type="email" {...form.register("providerEmail")} placeholder="name@provider.co.uk" data-testid="input-provider-email" />
+            {form.formState.errors.providerEmail ? (
+              <p className="mt-1 text-sm text-destructive">{form.formState.errors.providerEmail.message}</p>
+            ) : (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Optional. We email the provider 30 and 7 days before expiry, and once expired, asking them to renew it.
+              </p>
+            )}
+          </div>
+          <div>
+            <Label>Responsible person</Label>
+            <Select
+              value={people.some((person) => person.id === form.watch("responsibleUserId")) ? form.watch("responsibleUserId") : "everyone"}
+              onValueChange={(v) => form.setValue("responsibleUserId", v === "everyone" ? "" : v)}
+            >
+              <SelectTrigger data-testid="select-responsible-person">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="everyone">All owners and compliance staff</SelectItem>
+                {people.map((person) => (
+                  <SelectItem key={person.id} value={person.id}>
+                    {person.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <p className="mt-1 text-xs text-muted-foreground">
+              Gets a reminder 60, 30 and 7 days before the certificate expires, and once it has expired.
+            </p>
+          </div>
           {!docId && watchedBlockId && blockProperties.length > 0 ? (
             <div className="md:col-span-2 space-y-3">
               <div className="flex items-center justify-between gap-2">

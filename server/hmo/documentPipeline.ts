@@ -1,5 +1,6 @@
 import { createHash } from "crypto";
 import OpenAI from "openai";
+import { getHmoVisionModel, wrapOpenAIClient } from "../aiModels";
 
 export const HMO_ALLOWED_MIME = new Set([
   "application/pdf",
@@ -105,15 +106,15 @@ export async function extractTextFromLicenceBuffer(
       }
     }
 
-    const client = new OpenAI({
+    const client = wrapOpenAIClient(new OpenAI({
       apiKey,
       ...(process.env.AI_INTEGRATIONS_OPENAI_BASE_URL
         ? { baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL }
         : {}),
-    });
+    }));
     const b64 = visionBuffer.toString("base64");
     const completion = await client.chat.completions.create({
-      model: process.env.HMO_VISION_MODEL || process.env.HMO_EXTRACTION_MODEL || "gpt-4o-mini",
+      model: getHmoVisionModel(),
       temperature: 0,
       messages: [
         {

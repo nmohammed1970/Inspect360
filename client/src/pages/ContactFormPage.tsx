@@ -1,11 +1,12 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useRoute } from "wouter";
-import { Users } from "lucide-react";
+import { Plus, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { Badge } from "@/components/ui/badge";
 import {
   Select,
   SelectContent,
@@ -37,6 +38,8 @@ export default function ContactFormPage() {
   const [jobTitle, setJobTitle] = useState("");
   const [phoneValue, setPhoneValue] = useState("");
   const [notes, setNotes] = useState("");
+  const [skills, setSkills] = useState<string[]>([]);
+  const [skillInput, setSkillInput] = useState("");
 
   const { data: existing, isLoading } = useQuery<Contact>({
     queryKey: ["/api/contacts", contactId],
@@ -53,10 +56,32 @@ export default function ContactFormPage() {
     setJobTitle(existing.jobTitle || "");
     setPhoneValue(existing.phone || "");
     setNotes(existing.notes || "");
+    const existingSkills = Array.isArray(existing.skills)
+      ? existing.skills
+      : existing.competencies || [];
+    setSkills(existingSkills.map((skill) => String(skill).trim()).filter(Boolean));
+    setSkillInput("");
   }, [existing]);
+
+  const addSkill = () => {
+    const next = skillInput.trim();
+    if (!next) return;
+    const exists = skills.some((skill) => skill.toLowerCase() === next.toLowerCase());
+    if (!exists) setSkills([...skills, next]);
+    setSkillInput("");
+  };
+
+  const removeSkill = (skill: string) => {
+    setSkills(skills.filter((item) => item !== skill));
+  };
 
   const saveMutation = useMutation({
     mutationFn: async () => {
+      const pendingSkill = skillInput.trim();
+      const contractorSkills =
+        pendingSkill && !skills.some((skill) => skill.toLowerCase() === pendingSkill.toLowerCase())
+          ? [...skills, pendingSkill]
+          : skills;
       const payload = {
         type,
         companyName: companyName || null,
@@ -66,6 +91,7 @@ export default function ContactFormPage() {
         jobTitle: jobTitle || null,
         phone: phoneValue || null,
         notes: notes || null,
+        skills: type === "contractor" ? contractorSkills : [],
       };
       if (contactId) {
         const res = await apiRequest("PATCH", `/api/contacts/${contactId}`, payload);
@@ -197,6 +223,46 @@ export default function ContactFormPage() {
                 data-testid="input-job-title"
               />
             </div>
+            {type === "contractor" ? (
+              <div className="md:col-span-2 space-y-2">
+                <Label>Skills</Label>
+                <p className="text-xs text-muted-foreground">
+                  IVY uses these skills when choosing this contractor for a work order. Add trades such as plumbing or electrical.
+                </p>
+                <div className="flex gap-2">
+                  <Input
+                    value={skillInput}
+                    onChange={(e) => setSkillInput(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === "Enter") {
+                        e.preventDefault();
+                        addSkill();
+                      }
+                    }}
+                    placeholder="Add a skill and press Enter"
+                    data-testid="input-contact-skill"
+                  />
+                  <Button type="button" onClick={addSkill} variant="outline" data-testid="button-add-contact-skill">
+                    <Plus className="w-4 h-4" />
+                  </Button>
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {skills.map((skill) => (
+                    <Badge key={skill} variant="secondary" className="gap-2">
+                      {skill}
+                      <button
+                        type="button"
+                        className="rounded-sm"
+                        onClick={() => removeSkill(skill)}
+                        aria-label={`Remove ${skill}`}
+                      >
+                        <X className="w-3 h-3" />
+                      </button>
+                    </Badge>
+                  ))}
+                </div>
+              </div>
+            ) : null}
             <div className="md:col-span-2">
               <Label>Phone</Label>
               <PhoneInput value={phoneValue} onChange={setPhoneValue} />

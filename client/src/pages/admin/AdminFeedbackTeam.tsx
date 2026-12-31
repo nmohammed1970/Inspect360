@@ -137,7 +137,7 @@ export default function AdminFeedbackTeam() {
                       </TableCell>
                       <TableCell>{m.canManageTeam ? "Yes" : "No"}</TableCell>
                       <TableCell className="text-sm text-muted-foreground">
-                        {m.activatedAt ? format(new Date(m.activatedAt), "dd MMM yyyy") : "—"}
+                        {m.activatedAt ? format(new Date(m.activatedAt), "d MMM yyyy") : "—"}
                       </TableCell>
                       <TableCell>
                         {m.membershipStatus === "active" && !m.removedAt && (

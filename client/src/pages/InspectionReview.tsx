@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useMemo } from "react";
 import { useParams, useLocation } from "wouter";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -245,7 +246,7 @@ export default function InspectionReview() {
   return (
     <div className="container mx-auto px-3 sm:px-4 py-4 sm:py-6 md:py-8 space-y-4 sm:space-y-6 min-w-0">
       {/* Header */}
-      <div className="flex flex-col gap-3 sm:gap-4 sm:flex-row sm:items-start sm:justify-between">
+      <div className="flex flex-col gap-3 sm:gap-2 sm:flex-row sm:items-start sm:justify-between">
         <div className="min-w-0">
           <div className="flex items-center gap-2 sm:gap-3 mb-2">
             <Button
@@ -265,6 +266,7 @@ export default function InspectionReview() {
             {inspection.propertyId ? "Property" : "Block"} Inspection
           </p>
         </div>
+        <HeaderArt />
         <div className="flex flex-wrap items-center gap-2 sm:gap-3 w-full sm:w-auto">
           <Badge
             variant={progress === 100 ? "default" : "secondary"}

@@ -183,5 +183,7 @@ export function publicAppBaseUrl(req?: { protocol?: string; get?: (h: string) =>
     const host = req.get("host");
     if (host) return `${req.protocol || "https"}://${host}`;
   }
-  return "http://localhost:5000";
+  // Work done on a timer has no request to read the address from.
+  if (process.env.BASE_URL) return process.env.BASE_URL.replace(/\/$/, "");
+  return process.env.NODE_ENV === "production" ? "https://portal.inspect360.ai" : `http://localhost:${process.env.PORT || 5000}`;
 }

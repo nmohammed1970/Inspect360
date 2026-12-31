@@ -1,6 +1,7 @@
 import { useEffect, useState, useMemo } from "react";
 import { useAuth } from "@/hooks/useAuth";
 import { useEntitlement } from "@/hooks/useEntitlement";
+import { EmergencyAlerts } from "@/components/maintenance/EmergencyAlerts";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { useToast } from "@/hooks/use-toast";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -37,8 +38,6 @@ import {
   Download,
   Banknote,
   LayoutDashboard,
-  MessageSquare,
-  UserRound,
 } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import { Label } from "@/components/ui/label";
@@ -49,7 +48,8 @@ import { ContextualLink } from "@/navigation";
 import { StatusBadge } from "@/components/StatusBadge";
 import { priorityTone } from "@shared/statusPriorityStyles";
 import { PageHeader } from "@/components/PageHeader";
-import { MetricSummaryCard, type MetricDotTone } from "@/components/workspace";
+import { MetricSummaryCard } from "@/components/workspace";
+import { IvyBriefingCard } from "@/components/ivy/IvyBriefingCard";
 
 function formatInclusiveUtcDate(iso: string | null | undefined): string {
   if (!iso) return "the expiration date";
@@ -58,7 +58,7 @@ function formatInclusiveUtcDate(iso: string | null | undefined): string {
   return inclusive.toLocaleDateString("en-GB", {
     timeZone: "UTC",
     day: "numeric",
-    month: "long",
+    month: "short",
     year: "numeric",
   });
 }
@@ -167,9 +167,12 @@ interface DashboardStats {
     occupancyRate: number;
     complianceRate: number;
     inspectionCompletionRate: number;
-    avgMaintenanceResolutionDays: number;
+    avgMaintenanceResolutionDays: number | null;
     openMaintenanceCount: number;
     inProgressMaintenanceCount: number;
+    unassignedMaintenanceCount?: number;
+    /** Null = IVY is off for this company. */
+    pendingIvyDecisions?: number | null;
   };
   risk: {
     propertiesAtRiskCount: number;
@@ -198,8 +201,8 @@ const defaultWidgets: Record<WidgetKey, boolean> = {
 };
 
 const widgetLabels: Record<WidgetKey, string> = {
-  kpis: "KPI Cards",
-  alerts: "Action Required Alerts",
+  kpis: "Key numbers",
+  alerts: "Action required",
   trends: "Activity Trends",
   upcoming: "Upcoming Due Items",
   risk: "Risk Summary",
@@ -212,7 +215,15 @@ export default function Dashboard() {
   const { toast } = useToast();
   const { user, isLoading, isAuthenticated } = useAuth();
   const { data: entitlement } = useEntitlement();
-  const { rentalsEnabled, tenanciesEnabled, complianceEnabled, maintenanceEnabled, communicationsEnabled } = useCompanyModules();
+  const {
+    rentalsEnabled,
+    tenanciesEnabled,
+    complianceEnabled,
+    maintenanceEnabled,
+    communicationsEnabled,
+    blockManagementEnabled,
+  } = useCompanyModules();
+  const blocksListHref = blockManagementEnabled ? "/block-management/overview" : "/blocks";
   const [location, setLocation] = useLocation();
   const featuresLocked = !!entitlement?.locked;
 
@@ -310,43 +321,7 @@ export default function Dashboard() {
     refetchInterval: 60000, // Refresh every minute
   });
 
-  type MaintenanceInboxItem = {
-    id: string;
-    kind: "tenant_request" | "inspector_request" | "quote" | "tenant_message" | "expired_document";
-    title: string;
-    subtitle: string;
-    createdAt: string;
-    href: string;
-    meta?: {
-      priority?: string | null;
-      quoteReference?: string | null;
-      source?: string | null;
-      messagePreview?: string | null;
-      status?: string | null;
-    };
-  };
-
-  const canSeeMaintenanceInbox =
-    maintenanceEnabled &&
-    (user?.role === "owner" || user?.role === "maintenance_admin");
   const isMaintenanceAdmin = user?.role === "maintenance_admin";
-
-  const { data: maintenanceInbox, refetch: refetchInbox } = useQuery<{
-    items: MaintenanceInboxItem[];
-    count: number;
-  }>({
-    queryKey: ["/api/dashboard/maintenance-inbox", statsQueryParams],
-    queryFn: async () => {
-      const url = statsQueryParams
-        ? `/api/dashboard/maintenance-inbox?${statsQueryParams}`
-        : "/api/dashboard/maintenance-inbox";
-      const res = await fetch(url, { credentials: "include" });
-      if (!res.ok) throw new Error("Failed to fetch maintenance inbox");
-      return res.json();
-    },
-    enabled: isAuthenticated && canSeeMaintenanceInbox,
-    refetchInterval: 60000,
-  });
 
   const { data: properties = [] } = useQuery<Property[]>({
     queryKey: ["/api/properties"],
@@ -527,16 +502,103 @@ export default function Dashboard() {
   const creditsRemaining = creditBalance?.total ?? 0;
   const creditsLow = creditsRemaining < 5 && !featuresLocked && !entitlement?.warning;
 
-  const totalAlerts = (stats?.alerts.overdueInspections || 0) +
-                      (complianceEnabled ? (stats?.alerts.overdueCompliance || 0) : 0) +
-                      (maintenanceEnabled ? (stats?.alerts.urgentMaintenance || 0) : 0) +
-                      (rentalsEnabled ? (stats?.alerts.overdueRent || 0) : 0);
+  // Separate queues — rent is routine arrears, not critical safety
+  const queueUrgentSafety = maintenanceEnabled ? (stats?.alerts.urgentMaintenance || 0) : 0;
+  const queueOverdueObligations =
+    (stats?.alerts.overdueInspections || 0) +
+    (complianceEnabled ? (stats?.alerts.overdueCompliance || 0) : 0);
+  const queueRoutineArrears = rentalsEnabled ? (stats?.alerts.overdueRent || 0) : 0;
+  const queueInformational = !maintenanceEnabled ? 0 : stats?.kpis?.unassignedMaintenanceCount ?? 0;
+  const queueDueDecisions = stats?.kpis?.pendingIvyDecisions ?? 0;
+  const queueTotal =
+    queueUrgentSafety +
+    queueDueDecisions +
+    queueOverdueObligations +
+    queueRoutineArrears +
+    queueInformational;
 
-  const getKpiDot = (value: number, thresholds: { good: number; warning: number }): MetricDotTone => {
-    if (value >= thresholds.good) return "success";
-    if (value >= thresholds.warning) return "warning";
-    return "critical";
-  };
+  // Open on the first list that has something in it.
+  const firstQueue =
+    queueUrgentSafety > 0
+      ? "urgent_safety"
+      : queueOverdueObligations > 0
+        ? "overdue_obligations"
+        : queueDueDecisions > 0
+          ? "due_decisions"
+          : queueRoutineArrears > 0
+            ? "routine_arrears"
+            : maintenanceEnabled
+              ? "urgent_safety"
+              : "overdue_obligations";
+
+  /** The four most useful numbers for the parts of the app this company uses. */
+  const keyNumbers = [
+    maintenanceEnabled && {
+      key: "open-jobs",
+      label: "Open jobs",
+      value: stats?.kpis?.openMaintenanceCount ?? 0,
+      note: `${stats?.kpis?.inProgressMaintenanceCount ?? 0} in progress`,
+      href: "/maintenance",
+      icon: Wrench,
+      late: false,
+    },
+    {
+      key: "overdue-inspections",
+      label: "Overdue inspections",
+      value: stats?.alerts?.overdueInspections ?? 0,
+      note: `${stats?.upcoming?.inspectionsDueNext7Days ?? 0} due in 7 days`,
+      href: "/inspections?overdue=true",
+      icon: ClipboardCheck,
+      late: true,
+    },
+    complianceEnabled && {
+      key: "expired-documents",
+      label: "Expired documents",
+      value: stats?.alerts?.overdueCompliance ?? 0,
+      note: `${stats?.upcoming?.complianceExpiringNext30Days ?? 0} expire in 30 days`,
+      href: "/compliance?status=expired",
+      icon: FileText,
+      late: true,
+    },
+    rentalsEnabled && user?.role === "owner" && {
+      key: "late-rent",
+      label: "Late rent payments",
+      value: stats?.alerts?.overdueRent ?? 0,
+      note: "Past their due date",
+      href: "/rent?tab=arrears",
+      icon: Banknote,
+      late: true,
+    },
+    tenanciesEnabled && {
+      key: "occupancy",
+      label: "Occupancy",
+      value: `${Math.round(stats?.kpis?.occupancyRate ?? 0)}%`,
+      note: "Homes with a tenant",
+      href: "/properties",
+      icon: Home,
+      late: false,
+    },
+    {
+      key: "properties",
+      label: "Properties",
+      value: stats?.totals?.properties ?? 0,
+      note: "In your portfolio",
+      href: "/properties",
+      icon: Building2,
+      late: false,
+    },
+    {
+      key: "due-inspections",
+      label: "Inspections due",
+      value: stats?.upcoming?.inspectionsDueNext30Days ?? 0,
+      note: "In the next 30 days",
+      href: "/inspections?due=30",
+      icon: CalendarClock,
+      late: false,
+    },
+  ]
+    .filter((item) => !!item)
+    .slice(0, 4);
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
@@ -560,8 +622,8 @@ export default function Dashboard() {
                     size="sm"
                     onClick={() => {
                       void refetchStats();
-                      if (canSeeMaintenanceInbox) void refetchInbox();
                     }}
+                    aria-label="Refresh the dashboard"
                     data-testid="button-refresh-stats"
                   >
                     <RefreshCw className="h-4 w-4" />
@@ -581,7 +643,7 @@ export default function Dashboard() {
                 <UiTooltip>
                   <TooltipTrigger asChild>
                     <DialogTrigger asChild>
-                      <Button variant="outline" size="sm" data-testid="button-dashboard-settings">
+                      <Button variant="outline" size="sm" aria-label="Dashboard settings" data-testid="button-dashboard-settings">
                         <Settings className="h-4 w-4" />
                       </Button>
                     </DialogTrigger>
@@ -644,6 +706,9 @@ export default function Dashboard() {
             </div>
           }
         />
+
+        {/* IVY briefing — first attention after the page title */}
+        <IvyBriefingCard />
 
         <FiltersSection headingId="dashboard-filters-heading">
         {/* Filter Row - Desktop */}
@@ -734,6 +799,7 @@ export default function Dashboard() {
           <UiTooltip>
             <TooltipTrigger asChild>
               <PdfActionButton
+                variant="outline"
                 onClick={handleExportDashboardPDF}
                 pending={isExportingPDF}
                 className="ml-auto"
@@ -840,6 +906,7 @@ export default function Dashboard() {
           <UiTooltip>
             <TooltipTrigger asChild>
               <PdfActionButton
+                variant="outline"
                 onClick={handleExportDashboardPDF}
                 pending={isExportingPDF}
                 className="flex-1"
@@ -866,20 +933,24 @@ export default function Dashboard() {
                 Your free trial expires in {entitlement.daysRemaining} {entitlement.daysRemaining === 1 ? "day" : "days"}
               </p>
               <p className="text-sm text-muted-foreground">
-                Choose a plan to keep full access after your trial ends.
+                Subscribe by managed units to keep full access after your trial ends.
               </p>
             </div>
             <BuyCreditsButton testId="button-buy-credits-trial" label="View pricing" />
           </CardContent>
         </Card>
       )}
+      {/* The Maintenance page is closed while the account is locked, so emergencies show here. */}
+      {(featuresLocked || !maintenanceEnabled) && ["owner", "compliance", "maintenance_admin"].includes(user?.role || "") ? (
+        <EmergencyAlerts />
+      ) : null}
       {entitlement?.code === "TRIAL_EXPIRED" && (
         <Card className="border-destructive/50 bg-destructive/5" data-testid="banner-trial-expired">
           <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
             <div className="min-w-0">
               <p className="font-semibold text-destructive">Trial Period Ended</p>
               <p className="text-sm text-muted-foreground">
-                Your free trial has ended and some features are locked. Subscribe or buy credits to continue.
+                Your free trial has ended and some features are locked. Subscribe by managed units to continue.
               </p>
             </div>
             <BuyCreditsButton testId="button-buy-credits-trial-expired" label="View pricing" />
@@ -916,87 +987,7 @@ export default function Dashboard() {
         </UiTooltip>
       )}
 
-      {/* KPI Cards Row */}
-      {visibleWidgets.kpis && (
-      <div className="grid grid-cols-2 md:grid-cols-4 lg:grid-cols-6 gap-3 md:gap-4" data-testid="panel-kpis">
-        {tenanciesEnabled && (
-          <MetricSummaryCard
-            testId="kpi-occupancy"
-            value={`${stats?.kpis?.occupancyRate ?? 0}%`}
-            label="Occupancy Rate"
-            subLabel="Properties occupied"
-            tone={getKpiDot(stats?.kpis?.occupancyRate ?? 0, { good: 90, warning: 75 })}
-            icon={Home}
-          />
-        )}
-
-        {complianceEnabled && (
-          <Link href="/compliance" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-compliance"
-              value={`${stats?.kpis?.complianceRate ?? 0}%`}
-              label="Compliance Rate"
-              subLabel="Valid documents"
-              tone={getKpiDot(stats?.kpis?.complianceRate ?? 0, { good: 50, warning: 50 })}
-              icon={ShieldAlert}
-              className="h-full"
-            />
-          </Link>
-        )}
-
-        <Link href="/inspections" className="min-w-0">
-          <MetricSummaryCard
-            testId="kpi-inspection-completion"
-            value={`${stats?.kpis?.inspectionCompletionRate ?? 0}%`}
-            label="Inspection Rate (90d)"
-            subLabel="Completed recently"
-            tone={getKpiDot(stats?.kpis?.inspectionCompletionRate ?? 0, { good: 90, warning: 70 })}
-            icon={CheckCircle2}
-            className="h-full"
-          />
-        </Link>
-
-        {maintenanceEnabled && (
-        <>
-          <Link href="/maintenance" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-resolution-time"
-              value={`${stats?.kpis?.avgMaintenanceResolutionDays ?? 0}d`}
-              label="Avg Resolution Time"
-              subLabel="Days to close"
-              tone={getKpiDot(10 - (stats?.kpis?.avgMaintenanceResolutionDays ?? 0), { good: 5, warning: 0 })}
-              icon={Timer}
-              className="h-full"
-            />
-          </Link>
-          <Link href="/maintenance?status=open" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-open-maintenance"
-              value={stats?.kpis?.openMaintenanceCount ?? 0}
-              label="Open Requests"
-              subLabel="Awaiting action"
-              tone="info"
-              icon={Wrench}
-              className="h-full"
-            />
-          </Link>
-          <Link href="/maintenance?tab=work-orders" className="min-w-0">
-            <MetricSummaryCard
-              testId="kpi-in-progress"
-              value={stats?.kpis?.inProgressMaintenanceCount ?? 0}
-              label="In Progress"
-              subLabel="Being worked"
-              tone="primary"
-              icon={Activity}
-              className="h-full"
-            />
-          </Link>
-        </>
-        )}
-      </div>
-      )}
-
-      {/* Credit expiry — below KPI cards */}
+      {/* Credit expiry */}
       {entitlement?.warning === "credits" && entitlement.daysRemaining != null && (
         <Card className="border-yellow-500/50 bg-yellow-500/5" data-testid="banner-credits-expiring">
           <CardContent className="p-4 flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -1026,163 +1017,31 @@ export default function Dashboard() {
         </Card>
       )}
 
-      {/* Critical Alerts Banner — below KPI cards */}
-      {totalAlerts > 0 && (
-        <UiTooltip>
-          <TooltipTrigger asChild>
-            <Card className="border-destructive/50 bg-destructive/5" data-testid="panel-critical-alerts">
-              <CardContent className="p-4">
-                <div className="flex items-center gap-3">
-                  <div className="flex-shrink-0 w-10 h-10 rounded-full bg-destructive/10 flex items-center justify-center">
-                    <AlertTriangle className="w-5 h-5 text-destructive" />
-                  </div>
-                  <div className="flex-1">
-                    <p className="font-semibold text-destructive">
-                      {totalAlerts} Critical Alert{totalAlerts !== 1 ? 's' : ''} Require Attention
-                    </p>
-                    <p className="text-sm text-muted-foreground">
-                      {[
-                        `${stats?.alerts.overdueInspections || 0} overdue inspections`,
-                        complianceEnabled ? `${stats?.alerts.overdueCompliance || 0} expired compliance` : null,
-                        maintenanceEnabled ? `${stats?.alerts.urgentMaintenance || 0} urgent maintenance` : null,
-                        rentalsEnabled ? `${stats?.alerts.overdueRent || 0} overdue rent` : null,
-                      ].filter(Boolean).join(", ")}
-                    </p>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          </TooltipTrigger>
-          <TooltipContent>
-            <p>Overdue inspections, expired compliance docs, urgent maintenance, and overdue rent</p>
-          </TooltipContent>
-        </UiTooltip>
-      )}
-
-      {/* New Requests feed — owner + maintenance_admin */}
-      {canSeeMaintenanceInbox && (
-        <Card
-          className="border-primary/25 bg-primary/[0.04]"
-          data-testid="panel-new-requests"
-        >
-          <CardHeader className="pb-3">
-            <div className="flex items-center justify-between gap-3">
-              <CardTitle className="text-lg font-semibold flex items-center gap-2">
-                <Wrench className="h-5 w-5 text-primary" />
-                New Requests
-              </CardTitle>
-              <Badge
-                className="bg-emerald-600 text-white hover:bg-emerald-600"
-                data-testid="badge-new-requests-count"
-              >
-                {maintenanceInbox?.count ?? 0} items
-              </Badge>
-            </div>
-            <CardDescription>
-              Unassigned tenant and inspector requests, quotes, tenant discussion messages,
-              and expired team certificates. Assigned work leaves this list. An expired
-              certificate stays until a new expiry date is saved.
-            </CardDescription>
-          </CardHeader>
-          <CardContent>
-            {(maintenanceInbox?.items?.length ?? 0) === 0 ? (
-              <div className="text-center py-8 text-muted-foreground">
-                <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
-                <p>No new maintenance items</p>
-              </div>
-            ) : (
-              <div
-                className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
-                data-testid="panel-new-requests-scroll"
-              >
-                {(maintenanceInbox?.items ?? []).map((item) => {
-                  const kindMeta =
-                    item.kind === "tenant_request"
-                      ? {
-                          label: "Tenant",
-                          icon: <UserRound className="h-4 w-4 text-sky-600" />,
-                          chip: "bg-sky-100 text-sky-800 dark:bg-sky-900/40 dark:text-sky-200",
-                        }
-                      : item.kind === "inspector_request"
-                        ? {
-                            label: "Inspector",
-                            icon: <ClipboardCheck className="h-4 w-4 text-violet-600" />,
-                            chip: "bg-violet-100 text-violet-800 dark:bg-violet-900/40 dark:text-violet-200",
-                          }
-                        : item.kind === "quote"
-                          ? {
-                              label: "Quote",
-                              icon: <FileText className="h-4 w-4 text-amber-600" />,
-                              chip: "bg-amber-100 text-amber-900 dark:bg-amber-900/40 dark:text-amber-200",
-                            }
-                          : item.kind === "expired_document"
-                            ? {
-                                label: "Expired",
-                                icon: <AlertTriangle className="h-4 w-4 text-red-600" />,
-                                chip: "bg-red-100 text-red-800 dark:bg-red-900/40 dark:text-red-200",
-                              }
-                          : {
-                              label: "Message",
-                              icon: <MessageSquare className="h-4 w-4 text-emerald-600" />,
-                              chip: "bg-emerald-100 text-emerald-900 dark:bg-emerald-900/40 dark:text-emerald-200",
-                            };
-                  return (
-                    <Link key={item.id} href={item.href}>
-                      <div
-                        className="flex items-center justify-between gap-3 p-3 rounded-lg border bg-background hover-elevate cursor-pointer min-h-[4.75rem]"
-                        data-testid={`inbox-item-${item.id}`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="w-8 h-8 rounded-full bg-muted flex items-center justify-center shrink-0">
-                            {kindMeta.icon}
-                          </div>
-                          <div className="min-w-0">
-                            <div className="flex flex-wrap items-center gap-2 mb-0.5">
-                              <Badge className={cn("text-[10px] px-1.5 py-0", kindMeta.chip)}>
-                                {kindMeta.label}
-                              </Badge>
-                              {item.meta?.priority ? (
-                                <StatusBadge
-                                  tone={priorityTone(String(item.meta.priority))}
-                                  appearance="soft"
-                                  className="text-[10px] px-1.5 py-0 capitalize"
-                                >
-                                  {item.meta.priority}
-                                </StatusBadge>
-                              ) : null}
-                            </div>
-                            <p className="font-medium text-sm truncate">{item.title}</p>
-                            <p className="text-xs text-muted-foreground truncate">{item.subtitle}</p>
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2 shrink-0">
-                          <span className="text-[11px] text-muted-foreground hidden sm:inline">
-                            {item.createdAt
-                              ? new Date(item.createdAt).toLocaleString(undefined, {
-                                  dateStyle: "medium",
-                                  timeStyle: "short",
-                                })
-                              : ""}
-                          </span>
-                          <ChevronRight className="h-4 w-4 text-muted-foreground" />
-                        </div>
-                      </div>
-                    </Link>
-                  );
-                })}
-              </div>
-            )}
-          </CardContent>
-        </Card>
+      {/* Key numbers, across the full width above Action Required */}
+      {visibleWidgets.kpis && (
+        <div className="grid grid-cols-2 gap-3 lg:grid-cols-4" data-testid="panel-key-numbers">
+          {keyNumbers.map((item) => (
+            <MetricSummaryCard
+              key={item.key}
+              label={item.label}
+              value={item.value}
+              subLabel={item.note}
+              icon={item.icon}
+              tone={!item.late ? "primary" : item.value === 0 ? "success" : "critical"}
+              onClick={() => setLocation(item.href)}
+              testId={`key-number-${item.key}`}
+            />
+          ))}
+        </div>
       )}
 
       {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Left Column - Alerts */}
         <div className="lg:col-span-2 space-y-6">
-          {/* Alerts Tabs — owners/compliance; maintenance_admin uses New Requests above */}
+          {/* Alerts Tabs — owners/compliance */}
           {visibleWidgets.alerts && !isMaintenanceAdmin && (
-          <Card data-testid="panel-alerts-detail">
+          <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-alerts-detail">
             <CardHeader className="pb-3">
               <div className="flex items-center justify-between">
                 <UiTooltip>
@@ -1196,132 +1055,140 @@ export default function Dashboard() {
                     <p>Overdue inspections, expired compliance, urgent maintenance, and overdue rent</p>
                   </TooltipContent>
                 </UiTooltip>
-                <Badge variant="destructive" className="text-xs">
-                  {totalAlerts} items
+                <Badge variant="secondary" className="text-xs">
+                  {queueTotal} to deal with
                 </Badge>
               </div>
             </CardHeader>
             <CardContent>
-              <Tabs defaultValue="inspections" className="w-full min-w-0">
-                <TabsList>
-                  <TabsTrigger value="inspections" className="text-xs md:text-sm" data-testid="tab-overdue-inspections">
-                    Inspections ({stats?.alerts?.overdueInspections ?? 0})
+              <Tabs defaultValue={firstQueue} className="w-full min-w-0">
+                <TabsList className="flex flex-wrap h-auto gap-1">
+                  {maintenanceEnabled && (
+                    <TabsTrigger value="urgent_safety" className="text-xs md:text-sm" data-testid="tab-urgent-safety">
+                      Urgent jobs ({queueUrgentSafety})
+                    </TabsTrigger>
+                  )}
+                  {stats?.kpis?.pendingIvyDecisions !== null && (
+                    <TabsTrigger value="due_decisions" className="text-xs md:text-sm" data-testid="tab-due-decisions">
+                      Decisions{stats?.kpis?.pendingIvyDecisions === undefined ? "" : ` (${queueDueDecisions})`}
+                    </TabsTrigger>
+                  )}
+                  <TabsTrigger value="overdue_obligations" className="text-xs md:text-sm" data-testid="tab-overdue-obligations">
+                    Overdue ({queueOverdueObligations})
                   </TabsTrigger>
-                  {complianceEnabled && (
-                    <TabsTrigger value="compliance" className="text-xs md:text-sm" data-testid="tab-overdue-compliance">
-                      Compliance ({stats?.alerts?.overdueCompliance ?? 0})
+                  {rentalsEnabled && (
+                    <TabsTrigger value="routine_arrears" className="text-xs md:text-sm" data-testid="tab-routine-arrears">
+                      Late rent ({queueRoutineArrears})
                     </TabsTrigger>
                   )}
                   {maintenanceEnabled && (
-                  <TabsTrigger value="maintenance" className="text-xs md:text-sm" data-testid="tab-urgent-maintenance">
-                    Maintenance ({stats?.alerts?.urgentMaintenance ?? 0})
-                  </TabsTrigger>
-                  )}
-                  {rentalsEnabled && (
-                    <TabsTrigger value="rent" className="text-xs md:text-sm" data-testid="tab-overdue-rent">
-                      Rent ({stats?.alerts?.overdueRent ?? 0})
+                    <TabsTrigger value="informational" className="text-xs md:text-sm" data-testid="tab-informational">
+                      Unassigned ({queueInformational})
                     </TabsTrigger>
                   )}
                 </TabsList>
                 
-                <TabsContent value="inspections" className="mt-4">
-                  {(stats?.alerts?.overdueInspectionsList?.length ?? 0) === 0 ? (
+                <TabsContent value="due_decisions" className="mt-4">
+                  <div className="text-center py-6 space-y-3">
+                    <p className="text-sm text-muted-foreground">
+                      {stats?.kpis?.pendingIvyDecisions === undefined
+                        ? "See what IVY needs your approval for."
+                        : queueDueDecisions === 0
+                        ? "IVY has nothing waiting for your approval."
+                        : `IVY needs your answer on ${queueDueDecisions} ${queueDueDecisions === 1 ? "decision" : "decisions"}.`}
+                    </p>
+                    <div className="flex flex-wrap justify-center gap-2">
+                      <Button asChild variant="outline" size="sm">
+                        <Link href="/ivy/decisions">Open decisions</Link>
+                      </Button>
+                      <Button asChild variant="outline" size="sm">
+                        <Link href="/ivy?view=watch">Portfolio Watch</Link>
+                      </Button>
+                    </div>
+                  </div>
+                </TabsContent>
+
+                <TabsContent value="overdue_obligations" className="mt-4">
+                  {(stats?.alerts?.overdueInspectionsList?.length ?? 0) === 0 &&
+                  (stats?.alerts?.overdueComplianceList?.length ?? 0) === 0 ? (
                     <div className="text-center py-8 text-muted-foreground">
                       <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
-                      <p>No overdue inspections</p>
+                      <p>Nothing is overdue</p>
                     </div>
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
-                        data-testid="alerts-inspections-scroll"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        data-testid="alerts-overdue-scroll"
                       >
                         {(stats?.alerts?.overdueInspectionsList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/inspections/${item.id}/capture`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer min-h-[4.75rem]" data-testid={`alert-inspection-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-inspection-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                                   <ClipboardCheck className="h-4 w-4 text-red-600 dark:text-red-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm">
-                                    {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' : 
+                                    {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' :
                                      item.blockId ? blockMap.get(item.blockId) || 'Block' : 'Unknown'}
                                   </p>
-                                  <p className="text-xs text-muted-foreground">{item.type}</p>
+                                  <p className="text-xs text-muted-foreground">Inspection · {item.type}</p>
                                 </div>
                               </div>
-                              <div className="text-right">
-                                <Badge variant="destructive" className="text-xs">
-                                  {item.daysOverdue}d overdue
-                                </Badge>
-                              </div>
+                              <Badge variant="destructive" className="text-xs">{item.daysOverdue}d overdue</Badge>
                             </div>
                           </ContextualLink>
                         ))}
+                        {complianceEnabled &&
+                          (stats?.alerts?.overdueComplianceList ?? []).map((item) => (
+                            <Link
+                              key={item.id}
+                              href={
+                                item.propertyId
+                                  ? `/properties/${item.propertyId}?tab=compliance`
+                                  : item.blockId
+                                    ? `/blocks/${item.blockId}?tab=compliance`
+                                    : `/compliance`
+                              }
+                            >
+                              <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-compliance-${item.id}`}>
+                                <div className="flex min-w-0 items-center gap-3">
+                                  <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                                    <FileText className="h-4 w-4 text-red-600 dark:text-red-400" />
+                                  </div>
+                                  <div className="min-w-0">
+                                    <p className="font-medium text-sm">
+                                      {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' :
+                                       item.blockId ? blockMap.get(item.blockId) || 'Block' : 'Unknown'}
+                                    </p>
+                                    <p className="text-xs text-muted-foreground">Compliance · {item.documentType}</p>
+                                  </div>
+                                </div>
+                                <Badge variant="destructive" className="text-xs">{item.daysOverdue}d expired</Badge>
+                              </div>
+                            </Link>
+                          ))}
                       </div>
-                      {(stats?.alerts?.overdueInspections ?? 0) > 10 && (
-                        <Link href="/inspections?status=overdue">
-                          <Button variant="ghost" className="w-full text-sm" data-testid="link-view-all-inspections">
-                            View all {stats?.alerts?.overdueInspections} overdue inspections
-                            <ChevronRight className="h-4 w-4 ml-1" />
-                          </Button>
-                        </Link>
-                      )}
                     </div>
                   )}
                 </TabsContent>
 
-                <TabsContent value="compliance" className="mt-4">
-                  {(stats?.alerts?.overdueComplianceList?.length ?? 0) === 0 ? (
-                    <div className="text-center py-8 text-muted-foreground">
-                      <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
-                      <p>No expired compliance documents</p>
-                    </div>
-                  ) : (
-                    <div className="space-y-2">
-                      <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
-                        data-testid="alerts-compliance-scroll"
-                      >
-                        {(stats?.alerts?.overdueComplianceList ?? []).map((item) => (
-                          <Link key={item.id} href={item.propertyId ? `/properties/${item.propertyId}?tab=compliance` : item.blockId ? `/blocks/${item.blockId}?tab=compliance` : `/compliance`}>
-                            <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer min-h-[4.75rem]" data-testid={`alert-compliance-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
-                                  <FileText className="h-4 w-4 text-red-600 dark:text-red-400" />
-                                </div>
-                                <div>
-                                  <p className="font-medium text-sm">
-                                    {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' : 
-                                     item.blockId ? blockMap.get(item.blockId) || 'Block' : 'Unknown'}
-                                  </p>
-                                  <p className="text-xs text-muted-foreground">{item.documentType}</p>
-                                </div>
-                              </div>
-                              <div className="text-right">
-                                <Badge variant="destructive" className="text-xs">
-                                  {item.daysOverdue}d expired
-                                </Badge>
-                              </div>
-                            </div>
-                          </Link>
-                        ))}
-                      </div>
-                      {(stats?.alerts?.overdueCompliance ?? 0) > 10 && (
-                        <Link href="/compliance?status=expired">
-                          <Button variant="ghost" className="w-full text-sm" data-testid="link-view-all-compliance">
-                            View all {stats?.alerts?.overdueCompliance} expired documents
-                            <ChevronRight className="h-4 w-4 ml-1" />
-                          </Button>
-                        </Link>
-                      )}
-                    </div>
-                  )}
+                <TabsContent value="informational" className="mt-4">
+                  <div className="text-center py-6 space-y-2 text-sm text-muted-foreground">
+                    <p>
+                      {queueInformational === 0
+                        ? "Every open job has someone assigned."
+                        : `${queueInformational} open ${queueInformational === 1 ? "job has" : "jobs have"} nobody assigned yet.`}
+                    </p>
+                    <Button asChild variant="outline" size="sm">
+                      <Link href="/maintenance?tab=requests&assigned=unassigned">See unassigned jobs</Link>
+                    </Button>
+                  </div>
                 </TabsContent>
 
                 {maintenanceEnabled && (
-                <TabsContent value="maintenance" className="mt-4">
+                <TabsContent value="urgent_safety" className="mt-4">
                   {(stats?.alerts?.urgentMaintenanceList?.length ?? 0) === 0 ? (
                     <div className="text-center py-8 text-muted-foreground">
                       <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
@@ -1330,17 +1197,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
                         data-testid="alerts-maintenance-scroll"
                       >
                         {(stats?.alerts?.urgentMaintenanceList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/maintenance/${item.id}`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer min-h-[4.75rem]" data-testid={`alert-maintenance-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-orange-100 dark:bg-orange-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-maintenance-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-orange-100 dark:bg-orange-900/20 flex items-center justify-center">
                                   <Wrench className="h-4 w-4 text-orange-600 dark:text-orange-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm truncate min-w-0">{item.title}</p>
                                   <p className="text-xs text-muted-foreground">
                                     {item.propertyId ? propertyMap.get(item.propertyId) || 'Property' : 'Unknown'}
@@ -1348,13 +1215,13 @@ export default function Dashboard() {
                                 </div>
                               </div>
                               <div className="flex items-center gap-2 shrink-0">
-                                <Badge
-                                  variant="outline"
-                                  className="text-xs border-orange-500 text-orange-600 min-w-[4.5rem] shrink-0 justify-center capitalize"
+                                <StatusBadge
+                                  tone={priorityTone(item.priority)}
+                                  className="min-w-[4.5rem] shrink-0 justify-center"
                                 >
                                   {item.priority}
-                                </Badge>
-                                {item.daysOverdue && item.daysOverdue > 0 && (
+                                </StatusBadge>
+                                {(item.daysOverdue ?? 0) > 0 && (
                                   <Badge variant="destructive" className="text-xs">
                                     {item.daysOverdue}d overdue
                                   </Badge>
@@ -1367,7 +1234,7 @@ export default function Dashboard() {
                       {(stats?.alerts?.urgentMaintenance ?? 0) > 10 && (
                         <Link href="/maintenance?priority=urgent">
                           <Button variant="ghost" className="w-full text-sm" data-testid="link-view-all-maintenance">
-                            View all {stats?.alerts?.urgentMaintenance} urgent requests
+                            View all urgent requests
                             <ChevronRight className="h-4 w-4 ml-1" />
                           </Button>
                         </Link>
@@ -1377,7 +1244,7 @@ export default function Dashboard() {
                 </TabsContent>
                 )}
 
-                <TabsContent value="rent" className="mt-4">
+                <TabsContent value="routine_arrears" className="mt-4">
                   {(stats?.alerts?.overdueRentList?.length ?? 0) === 0 ? (
                     <div className="text-center py-8 text-muted-foreground">
                       <CheckCircle2 className="h-8 w-8 mx-auto mb-2 text-green-500" />
@@ -1386,17 +1253,17 @@ export default function Dashboard() {
                   ) : (
                     <div className="space-y-2">
                       <div
-                        className="max-h-[calc((4.75rem*5)+(0.5rem*4))] overflow-y-auto overscroll-contain space-y-2 pr-1"
+                        className="max-h-[19.5rem] overflow-y-auto overscroll-contain space-y-2 pr-1"
                         data-testid="alerts-rent-scroll"
                       >
                         {(stats?.alerts?.overdueRentList ?? []).map((item) => (
                           <ContextualLink key={item.id} href={`/properties/${item.propertyId}?tab=rent-collection`} fromLabel="Dashboard">
-                            <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer min-h-[4.75rem]" data-testid={`alert-rent-${item.id}`}>
-                              <div className="flex items-center gap-3">
-                                <div className="w-8 h-8 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
+                            <div className="flex items-center justify-between gap-3 p-3 surface-glass-row cursor-pointer min-h-[4.75rem]" data-testid={`alert-rent-${item.id}`}>
+                              <div className="flex min-w-0 items-center gap-3">
+                                <div className="w-8 h-8 shrink-0 rounded-full bg-red-100 dark:bg-red-900/20 flex items-center justify-center">
                                   <Banknote className="h-4 w-4 text-red-600 dark:text-red-400" />
                                 </div>
-                                <div>
+                                <div className="min-w-0">
                                   <p className="font-medium text-sm">
                                     {propertyMap.get(item.propertyId) || "Property"}
                                   </p>
@@ -1429,7 +1296,7 @@ export default function Dashboard() {
 
           {/* Trend Charts */}
           {visibleWidgets.trends && (
-          <Card data-testid="panel-trends">
+          <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-trends">
             <CardHeader className="pb-3">
               <UiTooltip>
                 <TooltipTrigger asChild>
@@ -1509,7 +1376,7 @@ export default function Dashboard() {
         <div className="space-y-6">
           {/* Upcoming Due */}
           {visibleWidgets.upcoming && (
-          <Card data-testid="panel-upcoming">
+          <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-upcoming">
             <CardHeader className="pb-3">
               <UiTooltip>
                 <TooltipTrigger asChild>
@@ -1527,7 +1394,7 @@ export default function Dashboard() {
               <UiTooltip>
                 <TooltipTrigger asChild>
                   <Link href="/inspections?due=7">
-                    <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer" data-testid="upcoming-inspections-7d">
+                    <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer" data-testid="upcoming-inspections-7d">
                       <div className="flex items-center gap-3">
                         <ClipboardCheck className="h-4 w-4 text-muted-foreground" />
                         <span className="text-sm">Inspections (7 days)</span>
@@ -1544,7 +1411,7 @@ export default function Dashboard() {
               <UiTooltip>
                 <TooltipTrigger asChild>
                   <Link href="/inspections?due=30">
-                    <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer" data-testid="upcoming-inspections-30d">
+                    <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer" data-testid="upcoming-inspections-30d">
                       <div className="flex items-center gap-3">
                         <ClipboardCheck className="h-4 w-4 text-muted-foreground" />
                         <span className="text-sm">Inspections (30 days)</span>
@@ -1562,7 +1429,7 @@ export default function Dashboard() {
               <UiTooltip>
                 <TooltipTrigger asChild>
                   <Link href="/compliance?expiring=30">
-                    <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer" data-testid="upcoming-compliance-30d">
+                    <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer" data-testid="upcoming-compliance-30d">
                       <div className="flex items-center gap-3">
                         <FileText className="h-4 w-4 text-muted-foreground" />
                         <span className="text-sm">Compliance (30 days)</span>
@@ -1581,7 +1448,7 @@ export default function Dashboard() {
               <UiTooltip>
                 <TooltipTrigger asChild>
                   <Link href="/compliance?expiring=90">
-                    <div className="flex items-center justify-between p-3 rounded-lg border hover-elevate cursor-pointer" data-testid="upcoming-compliance-90d">
+                    <div className="flex items-center justify-between p-3 surface-glass-row cursor-pointer" data-testid="upcoming-compliance-90d">
                       <div className="flex items-center gap-3">
                         <FileText className="h-4 w-4 text-muted-foreground" />
                         <span className="text-sm">Compliance (90 days)</span>
@@ -1601,7 +1468,7 @@ export default function Dashboard() {
 
           {/* Risk Summary */}
           {visibleWidgets.risk && (
-          <Card data-testid="panel-risk">
+          <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-risk">
             <CardHeader className="pb-3">
               <UiTooltip>
                 <TooltipTrigger asChild>
@@ -1644,14 +1511,14 @@ export default function Dashboard() {
                   <div className="flex flex-wrap gap-1">
                     {(stats?.risk?.propertiesAtRiskIds ?? []).slice(0, 5).map((id) => (
                       <ContextualLink key={id} href={`/properties/${id}`} fromLabel="Dashboard">
-                        <Badge variant="outline" className="text-xs cursor-pointer hover-elevate" data-testid={`risk-property-${id}`}>
+                        <Badge variant="outline" className="text-xs cursor-pointer transition-colors hover:bg-muted/60" data-testid={`risk-property-${id}`}>
                           {propertyMap.get(id) || 'Property'}
                         </Badge>
                       </ContextualLink>
                     ))}
                     {(stats?.risk?.propertiesAtRiskIds?.length ?? 0) > 5 && (
                       <Link href="/properties?status=at-risk">
-                        <Badge variant="outline" className="text-xs cursor-pointer hover-elevate">
+                        <Badge variant="outline" className="text-xs cursor-pointer transition-colors hover:bg-muted/60">
                           +{(stats?.risk?.propertiesAtRiskIds?.length ?? 0) - 5} more
                         </Badge>
                       </Link>
@@ -1666,14 +1533,14 @@ export default function Dashboard() {
                   <div className="flex flex-wrap gap-1">
                     {(stats?.risk?.blocksAtRiskIds ?? []).slice(0, 5).map((id) => (
                       <ContextualLink key={id} href={`/blocks/${id}`} fromLabel="Dashboard">
-                        <Badge variant="outline" className="text-xs cursor-pointer hover-elevate" data-testid={`risk-block-${id}`}>
+                        <Badge variant="outline" className="text-xs cursor-pointer transition-colors hover:bg-muted/60" data-testid={`risk-block-${id}`}>
                           {blockMap.get(id) || 'Block'}
                         </Badge>
                       </ContextualLink>
                     ))}
                     {(stats?.risk?.blocksAtRiskIds?.length ?? 0) > 5 && (
-                      <Link href="/blocks?status=at-risk">
-                        <Badge variant="outline" className="text-xs cursor-pointer hover-elevate">
+                      <Link href={blockManagementEnabled ? "/block-management/overview?status=at-risk" : "/blocks?status=at-risk"}>
+                        <Badge variant="outline" className="text-xs cursor-pointer transition-colors hover:bg-muted/60">
                           +{(stats?.risk?.blocksAtRiskIds?.length ?? 0) - 5} more
                         </Badge>
                       </Link>
@@ -1687,7 +1554,7 @@ export default function Dashboard() {
 
           {/* Quick Stats */}
           {visibleWidgets.portfolio && (
-          <Card data-testid="panel-portfolio">
+          <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-portfolio">
             <CardHeader className="pb-3">
               <UiTooltip>
                 <TooltipTrigger asChild>
@@ -1703,26 +1570,28 @@ export default function Dashboard() {
             </CardHeader>
             <CardContent className="space-y-3">
               <Link href="/properties">
-                <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-properties">
+                <div className="flex items-center justify-between p-2 surface-glass-row cursor-pointer rounded-lg" data-testid="stat-properties">
                   <span className="text-sm text-muted-foreground">Properties</span>
                   <span className="font-semibold">{stats?.totals?.properties ?? 0}</span>
                 </div>
               </Link>
-              <Link href="/blocks">
-                <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-blocks">
-                  <span className="text-sm text-muted-foreground">Blocks</span>
+              <Link href={blocksListHref}>
+                <div className="flex items-center justify-between p-2 surface-glass-row cursor-pointer rounded-lg" data-testid="stat-blocks">
+                  <span className="text-sm text-muted-foreground">
+                    {blockManagementEnabled ? "Block portfolio" : "Blocks"}
+                  </span>
                   <span className="font-semibold">{stats?.totals?.blocks ?? 0}</span>
                 </div>
               </Link>
               <Link href="/inspections">
-                <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-inspections">
+                <div className="flex items-center justify-between p-2 surface-glass-row cursor-pointer rounded-lg" data-testid="stat-inspections">
                   <span className="text-sm text-muted-foreground">Total Inspections</span>
                   <span className="font-semibold">{stats?.totals?.inspections ?? 0}</span>
                 </div>
               </Link>
               {complianceEnabled && (
                 <Link href="/compliance">
-                  <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-compliance">
+                  <div className="flex items-center justify-between p-2 surface-glass-row cursor-pointer rounded-lg" data-testid="stat-compliance">
                     <span className="text-sm text-muted-foreground">Compliance Docs</span>
                     <span className="font-semibold">{stats?.totals?.compliance ?? 0}</span>
                   </div>
@@ -1730,7 +1599,7 @@ export default function Dashboard() {
               )}
               {maintenanceEnabled && (
               <Link href="/maintenance">
-                <div className="flex items-center justify-between p-2 rounded hover-elevate cursor-pointer" data-testid="stat-maintenance">
+                <div className="flex items-center justify-between p-2 surface-glass-row cursor-pointer rounded-lg" data-testid="stat-maintenance">
                   <span className="text-sm text-muted-foreground">Maintenance Requests</span>
                   <span className="font-semibold">{stats?.totals?.maintenance ?? 0}</span>
                 </div>
@@ -1744,7 +1613,7 @@ export default function Dashboard() {
 
       {/* Inspection Schedule Widget */}
       {visibleWidgets.inspectionSchedule && (
-        <Card data-testid="panel-inspection-schedule">
+        <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-inspection-schedule">
           <CardHeader className="pb-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <CardTitle className="text-lg font-semibold flex items-center gap-2">
@@ -1797,7 +1666,7 @@ export default function Dashboard() {
 
       {/* Compliance Schedule Widget */}
       {complianceEnabled && visibleWidgets.complianceSchedule && (
-        <Card data-testid="panel-compliance-schedule">
+        <Card className="surface-glass-panel surface-glass-hover" data-testid="panel-compliance-schedule">
           <CardHeader className="pb-3">
             <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
               <CardTitle className="text-lg font-semibold flex items-center gap-2">

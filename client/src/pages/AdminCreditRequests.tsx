@@ -1,7 +1,8 @@
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { Loader2 } from "lucide-react";
+import { Coins, Loader2 } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -52,8 +53,8 @@ function formatWhen(value: string | null): string {
 }
 
 function StatusBadge({ status }: { status: string }) {
-  if (status === "GRANTED") return <Badge variant="success">GRANTED</Badge>;
-  return <Badge variant="warning">REQUESTED</Badge>;
+  if (status === "GRANTED") return <Badge variant="success">Granted</Badge>;
+  return <Badge variant="warning">Requested</Badge>;
 }
 
 export default function AdminCreditRequests() {
@@ -110,10 +111,11 @@ export default function AdminCreditRequests() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-      <div className="min-w-0">
-        <h1 className="text-xl md:text-2xl font-semibold tracking-tight">Credit Requests</h1>
-        <p className="text-sm text-muted-foreground mt-1">Review requests to buy credits. Marking a request granted does not add credits.</p>
-      </div>
+      <PageHeader
+        icon={Coins}
+        title="Credit Requests"
+        description="Review requests to buy credits. Marking a request granted does not add credits."
+      />
 
       <FiltersSection headingId="admin-credit-requests-filters-heading">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center">

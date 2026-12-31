@@ -1,4 +1,4 @@
-import { and, asc, desc, eq, gte, ilike, inArray, lte, or, sql, count } from "drizzle-orm";
+import { and, asc, desc, eq, getTableColumns, gte, ilike, inArray, lte, or, sql, count } from "drizzle-orm";
 import { db } from "../db";
 import {
   feedbackAttachments,
@@ -98,7 +98,11 @@ export async function getFeedbackByReference(reference: string): Promise<Feedbac
 
 export async function listMyFeedback(reporterUserId: string, limit = 50) {
   return db
-    .select()
+    .select({
+      ...getTableColumns(feedbackRequests),
+      /** Sent with the case itself, not with later replies. */
+      screenshotCount: sql<number>`(select count(*)::int from feedback_attachments a where a.feedback_request_id = "feedback_requests"."id" and a.message_id is null)`,
+    })
     .from(feedbackRequests)
     .where(eq(feedbackRequests.reporterUserId, reporterUserId))
     .orderBy(desc(feedbackRequests.updatedAt))

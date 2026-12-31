@@ -66,6 +66,11 @@ export async function writeBillingAudit(input: {
   });
 }
 
+/** The latest billing changes, newest first. */
+export async function listBillingAudit() {
+  return db.select().from(billingAuditLog).orderBy(desc(billingAuditLog.createdAt)).limit(200);
+}
+
 export async function ensureSeedCatalog(actorId?: string | null) {
   const existingPlans = await db.select().from(billingPlans).limit(1);
   if (existingPlans.length === 0) {

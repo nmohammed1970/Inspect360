@@ -12,6 +12,7 @@ import {
   numeric,
   doublePrecision,
   uniqueIndex,
+  primaryKey,
 } from "drizzle-orm/pg-core";
 import { createInsertSchema } from "drizzle-zod";
 import { z } from "zod";
@@ -73,6 +74,7 @@ export const maintenanceSourceEnum = pgEnum("maintenance_source", [
   "tenant_portal",
   "routine",
   "hmo_finding",
+  "ivy",
 ]);
 export const comparisonReportStatusEnum = pgEnum("comparison_report_status", ["draft", "under_review", "awaiting_signatures", "signed", "filed"]);
 export const comparisonItemStatusEnum = pgEnum("comparison_item_status", ["pending", "reviewed", "disputed", "resolved", "waived"]);
@@ -142,6 +144,8 @@ export const registerUserSchema = insertUserSchema.pick({
   email: z.string().trim().email("Enter a valid email address"),
   countryCode: z.string().trim().length(2, "Country is required"), // ISO 3166-1 alpha-2
   password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`),
+  /** Optional partner public code (also accepted via ?ref= / cookie). */
+  referralCode: z.string().trim().max(64).optional().or(z.literal("")),
 });
 
 export const loginUserSchema = z.object({
@@ -164,6 +168,10 @@ export const adminUsers = pgTable("admin_users", {
   lastName: varchar("last_name").notNull(),
   resetToken: varchar("reset_token"),
   resetTokenExpiry: timestamp("reset_token_expiry"),
+  /** Billing prices, enterprise quotes and credit corrections. */
+  canManagePricing: boolean("can_manage_pricing").notNull().default(false),
+  /** Enterprise enquiries. */
+  canManageSales: boolean("can_manage_sales").notNull().default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -174,6 +182,8 @@ export const insertAdminUserSchema = createInsertSchema(adminUsers).omit({
   updatedAt: true,
   resetToken: true,
   resetTokenExpiry: true,
+  canManagePricing: true,
+  canManageSales: true,
 });
 
 export const loginAdminSchema = z.object({
@@ -260,6 +270,26 @@ export const organizations = pgTable("organizations", {
   communicationsEnabled: boolean("communications_enabled").notNull().default(true),
   communicationsEmergencyGuidance: text("communications_emergency_guidance"),
   communicationsDefaultLanding: boolean("communications_default_landing").notNull().default(false),
+  /** IVY AI operations employee — on by default; owners can disable. */
+  ivyEnabled: boolean("ivy_enabled").notNull().default(true),
+  /** Block Management V2 — opt-in portfolio / workspace (default OFF). */
+  blockManagementEnabled: boolean("block_management_enabled").notNull().default(false),
+  /** BM sub-surfaces (default OFF; require block_management). */
+  bmPpmEnabled: boolean("bm_ppm_enabled").notNull().default(false),
+  bmS20Enabled: boolean("bm_s20_enabled").notNull().default(false),
+  bmFinanceImportEnabled: boolean("bm_finance_import_enabled").notNull().default(false),
+  bmPortalsEnabled: boolean("bm_portals_enabled").notNull().default(false),
+  /** External Inventory: stock control for stores (default OFF). */
+  bmInventoryEnabled: boolean("bm_inventory_enabled").notNull().default(false),
+  /** Org S20 applicability rules (thresholds/routes). Process control — not legal advice. */
+  bmS20PolicyJson: jsonb("bm_s20_policy_json").$type<{
+    worksThresholdPerLeaseholderGbp?: number;
+    longTermAgreementThresholdGbpPerYear?: number;
+    longTermAgreementMonths?: number;
+    requireLegalReview?: boolean;
+    requireNamedExceptionBasis?: boolean;
+    notes?: string;
+  } | null>(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -411,6 +441,12 @@ export const contacts = pgTable("contacts", {
   profileImageUrl: varchar("profile_image_url"),
   tags: text("tags").array(),
   linkedUserId: varchar("linked_user_id"),
+  /** unverified | pending | approved | rejected | expired — contractor vetting for PPM/BM */
+  vettingStatus: varchar("vetting_status").notNull().default("unverified"),
+  insuranceExpiryDate: timestamp("insurance_expiry_date"),
+  competencies: text("competencies").array().default(sql`'{}'::text[]`),
+  /** Trade skills used when IVY auto-assigns a maintenance contractor to a work order. */
+  skills: text("skills").array(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -432,6 +468,29 @@ export const blocks = pgTable("blocks", {
   address: text("address").notNull(),
   notes: text("notes"),
   imageUrl: text("image_url"), // Block cover / exterior photo
+  /** Assigned block manager (org user id). */
+  managerUserId: varchar("manager_user_id"),
+  /** e.g. residential, mixed_use, commercial. */
+  useType: varchar("use_type"),
+  /** e.g. active, mobilising, archived. */
+  status: varchar("status"),
+  storeys: integer("storeys"),
+  /** Approximate building height in metres (optional; complements storeys). */
+  heightMetres: numeric("height_metres", { precision: 8, scale: 2 }),
+  uprn: varchar("uprn"),
+  reference: varchar("reference"),
+  managementStart: timestamp("management_start"),
+  managementEnd: timestamp("management_end"),
+  billingOffboardedAt: timestamp("billing_offboarded_at"),
+  dutyholderNotes: text("dutyholder_notes"),
+  emergencyContacts: jsonb("emergency_contacts").$type<
+    Array<{ name?: string; role?: string; phone?: string; email?: string }>
+  >(),
+  /**
+   * Assessed building-safety classification (e.g. standard|higher_risk|hrb).
+   * Drives golden-thread applicability for building documents.
+   */
+  assessedBuildingClassification: varchar("assessed_building_classification"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -439,11 +498,56 @@ export const blocks = pgTable("blocks", {
 export const insertBlockSchema = createInsertSchema(blocks).omit({
   id: true,
   organizationId: true,
+  billingOffboardedAt: true,
   createdAt: true,
   updatedAt: true,
 });
 export type Block = typeof blocks.$inferSelect;
 export type InsertBlock = z.infer<typeof insertBlockSchema>;
+
+/** API body for creating a block (optional metadata; dates coerced). */
+export const createBlockBodySchema = z.object({
+  name: z.string().min(1).max(255),
+  address: z.string().min(1),
+  notes: z.string().optional().nullable(),
+  imageUrl: z.string().optional().nullable(),
+  managerUserId: z.string().optional().nullable(),
+  useType: z.string().max(64).optional().nullable(),
+  status: z.string().max(64).optional().nullable(),
+  storeys: z.number().int().min(0).max(200).optional().nullable(),
+  heightMetres: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = typeof v === "number" ? v : Number.parseFloat(v);
+      return Number.isFinite(n) ? String(n) : null;
+    }),
+  uprn: z.string().max(64).optional().nullable(),
+  reference: z.string().max(128).optional().nullable(),
+  managementStart: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  managementEnd: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  dutyholderNotes: z.string().optional().nullable(),
+  emergencyContacts: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        phone: z.string().optional(),
+        email: z.string().optional(),
+      }),
+    )
+    .optional()
+    .nullable(),
+  assessedBuildingClassification: z.string().max(64).optional().nullable(),
+});
 
 // Properties (Buildings/Locations)
 // Properties can optionally belong to blocks for organizational hierarchy
@@ -475,6 +579,13 @@ export const properties = pgTable("properties", {
   floorPlanAnalysedAt: timestamp("floor_plan_analysed_at"),
   /** HMO setup: HMO | NOT_HMO | UNSURE | null (unset). */
   hmoClassification: varchar("hmo_classification", { length: 32 }),
+  /** Billing classification. Written only by the billing service, never by property forms. */
+  billingManagementLevel: varchar("billing_management_level", { length: 32 }),
+  billingLetMode: varchar("billing_let_mode", { length: 32 }),
+  billingLettableUnits: integer("billing_lettable_units"),
+  billingInspectionOnly: boolean("billing_inspection_only").default(false),
+  billingOffboardedAt: timestamp("billing_offboarded_at"),
+  billingOfflineRetained: boolean("billing_offline_retained").default(false),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -486,6 +597,12 @@ export const hmoClassificationSchema = z
   .optional();
 
 export const insertPropertySchema = createInsertSchema(properties).omit({
+  billingManagementLevel: true,
+  billingLetMode: true,
+  billingLettableUnits: true,
+  billingInspectionOnly: true,
+  billingOffboardedAt: true,
+  billingOfflineRetained: true,
   id: true,
   createdAt: true,
   updatedAt: true,
@@ -1089,6 +1206,8 @@ export const inspections = pgTable("inspections", {
   aiAnalysisProgress: integer("ai_analysis_progress").default(0), // Number of fields processed
   aiAnalysisTotalFields: integer("ai_analysis_total_fields").default(0), // Total fields with photos
   aiAnalysisError: text("ai_analysis_error"), // Error message if failed
+  aiAnalysisDonePoints: text("ai_analysis_done_points").array(), // Points an interrupted analysis does not repeat
+  aiPendingNotes: text("ai_pending_notes").array(), // AI text for one point, until it is saved into that point's note
   // Tenant approval tracking (for check-in inspections)
   tenantApprovalStatus: varchar("tenant_approval_status"), // null, pending, signed (legacy: approved, disputed, expired)
   tenantApprovalDeadline: timestamp("tenant_approval_deadline"), // Legacy deadline; unused for sign-to-complete flow
@@ -1197,6 +1316,7 @@ export const inspectionEntries = pgTable("inspection_entries", {
   assetInventoryId: varchar("asset_inventory_id"), // Link to asset for depreciation calculation
   defectsJson: jsonb("defects_json"), // Array of defect tags/types
   offlineId: varchar("offline_id").unique(), // For offline sync reconciliation (unique for idempotency)
+  aiNoteStatus: varchar("ai_note_status", { length: 16 }).$type<"unreviewed" | "reviewed">(), // Set by the server when the note holds AI text
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
@@ -1206,6 +1326,7 @@ export const inspectionEntries = pgTable("inspection_entries", {
 
 export const insertInspectionEntrySchema = createInsertSchema(inspectionEntries).omit({
   id: true,
+  aiNoteStatus: true,
   createdAt: true,
   updatedAt: true,
 }).extend({
@@ -1314,9 +1435,38 @@ export const complianceDocuments = pgTable("compliance_documents", {
   status: complianceStatusEnum("status").notNull().default("current"),
   uploadedBy: varchar("uploaded_by").notNull(),
   sourceWorkOrderId: varchar("source_work_order_id"),
+  /** Certificate / report issuer for evidence review. */
+  issuer: varchar("issuer"),
+  evidenceScope: text("evidence_scope"),
+  evidenceOutcome: varchar("evidence_outcome"),
+  /** none | pending | approved | rejected */
+  evidenceReviewStatus: varchar("evidence_review_status").notNull().default("none"),
+  reviewedAt: timestamp("reviewed_at"),
+  reviewedBy: varchar("reviewed_by"),
+  reviewNotes: text("review_notes"),
+  /** Set when evidence is approved — drives verified-critical KPIs. */
+  verifiedAt: timestamp("verified_at"),
+  /** Who gets the expiry reminders. Empty means every owner and compliance user. */
+  responsibleUserId: varchar("responsible_user_id"),
+  /** The company or engineer that issued the certificate. They are asked to renew it before it expires. */
+  providerName: varchar("provider_name"),
+  providerEmail: varchar("provider_email"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
+
+/** Expiry reminders each person has had. Stage is 60, 30 or 7 days before, or 0 once expired. */
+export const complianceReminders = pgTable("compliance_reminders", {
+  documentId: varchar("document_id").notNull(),
+  userId: varchar("user_id").notNull(),
+  stage: integer("stage").notNull(),
+  expiryDate: varchar("expiry_date", { length: 10 }).notNull(),
+  createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+  emailedAt: timestamp("emailed_at", { withTimezone: true }),
+}, (table) => [
+  primaryKey({ columns: [table.documentId, table.userId, table.stage, table.expiryDate] }),
+  index("compliance_reminders_user_id_idx").on(table.userId),
+]);
 
 export const insertComplianceDocumentSchema = createInsertSchema(complianceDocuments).omit({
   id: true,
@@ -1325,6 +1475,11 @@ export const insertComplianceDocumentSchema = createInsertSchema(complianceDocum
 }).extend({
   validFrom: z.coerce.date().nullable().optional(),
   expiryDate: z.coerce.date().nullable().optional(),
+  providerName: z.string().trim().max(160).nullish().transform((value) => value || null),
+  providerEmail: z
+    .union([z.literal(""), z.string().trim().toLowerCase().email("Enter a valid provider email").max(254)])
+    .nullish()
+    .transform((value) => value || null),
 });
 export type ComplianceDocument = typeof complianceDocuments.$inferSelect;
 export type InsertComplianceDocument = z.infer<typeof insertComplianceDocumentSchema>;
@@ -1360,6 +1515,11 @@ export const complianceTypeApplicability = pgTable("compliance_type_applicabilit
   documentType: varchar("document_type").notNull(),
   /** Stored as false for not-applicable exceptions only. */
   applicable: boolean("applicable").notNull().default(false),
+  /** Documented basis required when marking not applicable. */
+  reason: text("reason"),
+  /** Scheduled recheck date for not-applicable exceptions. */
+  recheckAt: timestamp("recheck_at"),
+  setBy: varchar("set_by"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
@@ -1396,6 +1556,7 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   description: text("description"),
   status: maintenanceStatusEnum("status").notNull().default("open"),
   priority: varchar("priority").notNull().default("medium"), // low, medium, high, urgent
+  category: varchar("category"), // Repair type, matched to the team that handles it
   photoUrls: text("photo_urls").array(), // Multiple photo support for maintenance teams
   aiSuggestedFixes: text("ai_suggested_fixes"), // AI-generated fix suggestions for tenant portal
   aiAnalysisJson: jsonb("ai_analysis_json"), // Full AI analysis data
@@ -1413,6 +1574,9 @@ export const maintenanceRequests = pgTable("maintenance_requests", {
   verifiedAt: timestamp("verified_at"),
   verifiedBy: varchar("verified_by"),
   verificationNotes: text("verification_notes"),
+  /** Optional BM plant / common-area links for jobs board filters */
+  assetId: varchar("asset_id"),
+  locationId: varchar("location_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -1830,6 +1994,9 @@ export const tenantMaintenanceChats = pgTable("tenant_maintenance_chats", {
   maintenanceRequestId: varchar("maintenance_request_id"), // Linked if tenant creates request after chat
   title: varchar("title").notNull(), // Auto-generated from first message
   status: varchar("status").notNull().default("active"), // active, resolved, escalated
+  draftJson: jsonb("draft_json"),
+  confirmedAt: timestamp("confirmed_at"),
+  clientSubmitId: varchar("client_submit_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -1886,6 +2053,10 @@ export const comparisonReports = pgTable("comparison_reports", {
   checkInInspectionId: varchar("check_in_inspection_id").notNull(),
   checkOutInspectionId: varchar("check_out_inspection_id").notNull(),
   tenantId: varchar("tenant_id"), // Optional: Tenant assigned to property (null for vacant units during turnover)
+  /** Only these tenants can see the report, and only once staff have shared it. */
+  sharedTenantIds: text("shared_tenant_ids").array(),
+  sharedWithTenantAt: timestamp("shared_with_tenant_at"),
+  sharedByUserId: varchar("shared_by_user_id"),
   status: comparisonReportStatusEnum("status").notNull().default("draft"),
   totalEstimatedCost: numeric("total_estimated_cost", { precision: 10, scale: 2 }).default("0"),
   aiAnalysisJson: jsonb("ai_analysis_json"), // AI comparison results
@@ -2091,6 +2262,8 @@ export const workOrders = pgTable("work_orders", {
   authorisedTotalMinor: integer("authorised_total_minor"),
   /** User who created the work order (nullable for legacy rows). */
   createdBy: varchar("created_by"),
+  /** Set once managers have been told that nobody accepted the job. */
+  offerAlertSentAt: timestamp("offer_alert_sent_at", { withTimezone: true }),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 });
@@ -2103,6 +2276,7 @@ export const insertWorkOrderSchema = createInsertSchema(workOrders, {
   id: true,
   organizationId: true,
   createdBy: true,
+  offerAlertSentAt: true,
   createdAt: true,
   updatedAt: true,
 });
@@ -2223,6 +2397,26 @@ export const assetInventory = pgTable("asset_inventory", {
   organizationId: varchar("organization_id").notNull(),
   propertyId: varchar("property_id"),
   blockId: varchar("block_id"),
+  /** Optional link to block_locations (common areas / plant). */
+  locationId: varchar("location_id"),
+  /** Opaque staff QR token for asset scan (unique when set). */
+  qrToken: varchar("qr_token"),
+  /** When the current QR was last rotated (previous token revoked). */
+  qrRotatedAt: timestamp("qr_rotated_at"),
+  /** Org-unique plant/asset reference (e.g. PMP-001). */
+  assetRef: varchar("asset_ref"),
+  /** active | retired — retired assets remain searchable. */
+  assetStatus: varchar("asset_status").notNull().default("active"),
+  retirementReason: text("retirement_reason"),
+  retiredAt: timestamp("retired_at"),
+  /** low | medium | high | critical */
+  riskLevel: varchar("risk_level"),
+  /** reactive | ppm_monthly | ppm_quarterly | ppm_annual | statutory | other */
+  serviceRegime: varchar("service_regime"),
+  /** Free-text owner / dutyholder label for BM register. */
+  assetOwner: varchar("asset_owner"),
+  manufacturer: varchar("manufacturer"),
+  installationDate: timestamp("installation_date"),
   name: varchar("name").notNull(),
   category: varchar("category"), // e.g., "HVAC", "Appliances", "Furniture", "Plumbing", "Electrical"
   description: text("description"),
@@ -2246,9 +2440,31 @@ export const assetInventory = pgTable("asset_inventory", {
   documents: text("documents").array(), // Array of document URLs (manuals, warranties)
   inspectionId: varchar("inspection_id"), // Link to source inspection for audit trail
   inspectionEntryId: varchar("inspection_entry_id"), // Link to specific inspection entry if relevant
+  /** Lifecycle / replacement forecast (not a valuation). */
+  replacementYear: integer("replacement_year"),
+  replacementEstimate: numeric("replacement_estimate", { precision: 14, scale: 2 }),
+  replacementCurrency: varchar("replacement_currency").default("GBP"),
+  replacementEstimateDate: timestamp("replacement_estimate_date"),
+  replacementEstimateSource: text("replacement_estimate_source"),
+  /** low | medium | high */
+  replacementConfidence: varchar("replacement_confidence"),
+  replacementConditionBasis: text("replacement_condition_basis"),
+  /** none | draft | submitted | approved | rejected | converted */
+  fundingProposalStatus: varchar("funding_proposal_status").default("none"),
+  fundingProposalNotes: text("funding_proposal_notes"),
+  fundingProposalReviewerUserId: varchar("funding_proposal_reviewer_user_id"),
+  fundingProposalReviewedAt: timestamp("funding_proposal_reviewed_at"),
+  /** CAPEX bm_projects row created from an approved funding proposal. */
+  capexProjectId: varchar("capex_project_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
-});
+}, (table) => [
+  uniqueIndex("uq_asset_inventory_org_ref")
+    .on(table.organizationId, table.assetRef)
+    .where(sql`${table.assetRef} IS NOT NULL`),
+  index("idx_asset_inventory_org_status").on(table.organizationId, table.assetStatus),
+  index("idx_asset_inventory_location").on(table.locationId),
+]);
 
 export const insertAssetInventorySchema = createInsertSchema(assetInventory).omit({
   id: true,
@@ -2259,6 +2475,11 @@ export const insertAssetInventorySchema = createInsertSchema(assetInventory).omi
   warrantyExpiryDate: z.coerce.date().nullable().optional(),
   lastMaintenanceDate: z.coerce.date().nullable().optional(),
   nextMaintenanceDate: z.coerce.date().nullable().optional(),
+  installationDate: z.coerce.date().nullable().optional(),
+  retiredAt: z.coerce.date().nullable().optional(),
+  replacementEstimateDate: z.coerce.date().nullable().optional(),
+  fundingProposalReviewedAt: z.coerce.date().nullable().optional(),
+  qrRotatedAt: z.coerce.date().nullable().optional(),
 });
 export type AssetInventory = typeof assetInventory.$inferSelect;
 export type InsertAssetInventory = z.infer<typeof insertAssetInventorySchema>;
@@ -2434,6 +2655,13 @@ export const reapitWebhookEvents = pgTable("reapit_webhook_events", {
   index("reapit_webhook_events_status_idx").on(table.status),
 ]);
 
+/** Background work in progress. A quiet heartbeat means it was cut off. See server/backgroundWork.ts. */
+export const backgroundWork = pgTable("background_work", {
+  kind: varchar("kind", { length: 32 }).notNull(),
+  workId: varchar("work_id").notNull(),
+  heartbeatAt: timestamp("heartbeat_at", { withTimezone: true }).notNull().defaultNow(),
+}, (table) => [primaryKey({ columns: [table.kind, table.workId] })]);
+
 export const reapitJobs = pgTable("reapit_jobs", {
   id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
   organizationId: varchar("organization_id"),
@@ -2516,6 +2744,98 @@ export const insertTeamCategorySchema = createInsertSchema(teamCategories).omit(
 });
 export type TeamCategory = typeof teamCategories.$inferSelect;
 export type InsertTeamCategory = z.infer<typeof insertTeamCategorySchema>;
+
+/** Weekly working hours for a maintenance team member. Membership alone is not availability. */
+export const teamMemberAvailability = pgTable("team_member_availability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  weekday: integer("weekday").notNull(), // 0 = Sunday … 6 = Saturday
+  startTime: varchar("start_time", { length: 8 }).notNull(), // HH:MM
+  endTime: varchar("end_time", { length: 8 }).notNull(),
+  isAvailable: boolean("is_available").notNull().default(true),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("team_member_availability_member_idx").on(table.teamMemberId),
+  index("team_member_availability_org_idx").on(table.organizationId),
+  uniqueIndex("team_member_availability_member_weekday_uidx").on(table.teamMemberId, table.weekday),
+]);
+
+export const insertTeamMemberAvailabilitySchema = createInsertSchema(teamMemberAvailability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type TeamMemberAvailability = typeof teamMemberAvailability.$inferSelect;
+export type InsertTeamMemberAvailability = z.infer<typeof insertTeamMemberAvailabilitySchema>;
+
+/** Temporary leave or recurring exception that blocks assignment offers. */
+export const teamMemberUnavailability = pgTable("team_member_unavailability", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  startsAt: timestamp("starts_at").notNull(),
+  endsAt: timestamp("ends_at").notNull(),
+  fullDay: boolean("full_day").notNull().default(false),
+  reason: text("reason"),
+  kind: varchar("kind", { length: 32 }).notNull().default("temporary"), // temporary | recurring
+  weekday: integer("weekday"),
+  createdAt: timestamp("created_at").defaultNow(),
+  updatedAt: timestamp("updated_at").defaultNow(),
+}, (table) => [
+  index("team_member_unavailability_member_idx").on(table.teamMemberId),
+  index("team_member_unavailability_org_idx").on(table.organizationId),
+]);
+
+export const insertTeamMemberUnavailabilitySchema = createInsertSchema(teamMemberUnavailability).omit({
+  id: true,
+  createdAt: true,
+  updatedAt: true,
+});
+export type TeamMemberUnavailability = typeof teamMemberUnavailability.$inferSelect;
+export type InsertTeamMemberUnavailability = z.infer<typeof insertTeamMemberUnavailabilitySchema>;
+
+/** Idempotent tenant confirm of a collected maintenance chat. */
+export const tenantMaintenanceConfirmations = pgTable("tenant_maintenance_confirmations", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  chatId: varchar("chat_id").notNull(),
+  submitId: varchar("submit_id").notNull(),
+  maintenanceRequestId: varchar("maintenance_request_id").notNull(),
+  createdAt: timestamp("created_at").defaultNow(),
+}, (table) => [
+  uniqueIndex("tenant_maintenance_confirmations_chat_uidx").on(table.chatId),
+  uniqueIndex("tenant_maintenance_confirmations_submit_uidx").on(table.organizationId, table.submitId),
+]);
+
+export type TenantMaintenanceConfirmation = typeof tenantMaintenanceConfirmations.$inferSelect;
+
+/** Single-member assignment offers and reject/reassign history. */
+export const workOrderAssignmentAttempts = pgTable("work_order_assignment_attempts", {
+  id: varchar("id").primaryKey().default(sql`gen_random_uuid()`),
+  organizationId: varchar("organization_id").notNull(),
+  workOrderId: varchar("work_order_id").notNull(),
+  teamMemberId: varchar("team_member_id").notNull(),
+  assignedToId: varchar("assigned_to_id"),
+  status: varchar("status", { length: 32 }).notNull().default("offered"), // offered | accepted | rejected | expired | undelivered | closed
+  /** Why it was rejected, or why it could not be delivered. */
+  rejectReason: text("reject_reason"),
+  memberName: varchar("member_name"),
+  /** one = one person at a time, team = everyone at once. */
+  mode: varchar("mode", { length: 8 }).notNull().default("one"),
+  /** "Ask again" starts a new round. */
+  round: integer("round").notNull().default(1),
+  /** Empty on offers made before reply deadlines existed. */
+  respondBy: timestamp("respond_by", { withTimezone: true }),
+  createdAt: timestamp("created_at").defaultNow(),
+  resolvedAt: timestamp("resolved_at"),
+}, (table) => [
+  index("work_order_assignment_attempts_wo_idx").on(table.workOrderId),
+  index("work_order_assignment_attempts_member_idx").on(table.teamMemberId),
+]);
+
+export type WorkOrderAssignmentAttempt = typeof workOrderAssignmentAttempts.$inferSelect;
 
 // Relations
 export const usersRelations = relations(users, ({ one }) => ({
@@ -2894,6 +3214,8 @@ export const updateTeamMemberSchema = z.object({
   firstName: z.string().min(1).max(255).optional(),
   lastName: z.string().min(1).max(255).optional(),
   email: z.string().email().optional(),
+  username: z.string().min(3, "Username must be at least 3 characters").max(100).optional(),
+  password: z.string().min(MIN_PASSWORD_LENGTH, `Password must be at least ${MIN_PASSWORD_LENGTH} characters`).optional(),
   phone: z.string().max(50).optional(),
   address: z.object({
     street: z.string().optional(),
@@ -2970,6 +3292,7 @@ export const updateMaintenanceRequestSchema = z.object({
   description: z.string().optional().nullable(),
   status: z.enum(["open", "in_progress", "completed", "closed"]).optional(),
   priority: z.enum(["low", "medium", "high", "urgent"]).optional(),
+  category: z.string().nullable().optional(),
   assignedTo: z.string().nullable().optional(),
   photoUrls: z.array(z.string()).optional(),
   aiSuggestedFixes: z.string().optional().nullable(),
@@ -3024,6 +3347,10 @@ export const updateContactSchema = z.object({
   profileImageUrl: z.string().url().optional(),
   tags: z.array(z.string()).optional(),
   linkedUserId: z.string().optional(),
+  vettingStatus: z.enum(["unverified", "pending", "approved", "rejected", "expired"]).optional(),
+  insuranceExpiryDate: z.coerce.date().nullable().optional(),
+  competencies: z.array(z.string()).optional(),
+  skills: z.array(z.string()).optional(),
 });
 
 // Tag update schema
@@ -3062,6 +3389,42 @@ export const updateBlockSchema = z.object({
   address: z.string().min(1).optional(),
   notes: z.string().optional().nullable(),
   imageUrl: z.string().optional().nullable(),
+  managerUserId: z.string().optional().nullable(),
+  useType: z.string().max(64).optional().nullable(),
+  status: z.string().max(64).optional().nullable(),
+  storeys: z.number().int().min(0).max(200).optional().nullable(),
+  heightMetres: z
+    .union([z.string(), z.number()])
+    .optional()
+    .nullable()
+    .transform((v) => {
+      if (v === null || v === undefined || v === "") return null;
+      const n = typeof v === "number" ? v : Number.parseFloat(v);
+      return Number.isFinite(n) ? String(n) : null;
+    }),
+  uprn: z.string().max(64).optional().nullable(),
+  reference: z.string().max(128).optional().nullable(),
+  managementStart: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  managementEnd: z.preprocess(
+    (v) => (v === "" || v === undefined ? null : v),
+    z.coerce.date().nullable().optional(),
+  ),
+  dutyholderNotes: z.string().optional().nullable(),
+  emergencyContacts: z
+    .array(
+      z.object({
+        name: z.string().optional(),
+        role: z.string().optional(),
+        phone: z.string().optional(),
+        email: z.string().optional(),
+      }),
+    )
+    .optional()
+    .nullable(),
+  assessedBuildingClassification: z.string().max(64).optional().nullable(),
 });
 
 // Subscription Plans
@@ -3238,6 +3601,8 @@ export const creditBatches = pgTable("credit_batches", {
   rolled: boolean("rolled").default(false), // Indicates if this batch came from a rollover
   /** Nov 2026: inspection | sms (defaults inspection for legacy rows) */
   creditKind: varchar("credit_kind", { length: 32 }).notNull().default("inspection"),
+  /** Unique per organisation and kind: the same grant can never be issued twice. */
+  grantKey: varchar("grant_key", { length: 255 }),
   metadataJson: jsonb("metadata_json").$type<{
     subscriptionId?: string;
     topupOrderId?: string;
@@ -3245,6 +3610,7 @@ export const creditBatches = pgTable("credit_batches", {
     /** signup_bonus credits do not count as paid entitlement */
     kind?: string;
     creditKind?: string;
+    [key: string]: unknown;
   }>(),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
@@ -3252,6 +3618,7 @@ export const creditBatches = pgTable("credit_batches", {
   index("idx_credit_batches_org_expires").on(table.organizationId, table.expiresAt),
   index("idx_credit_batches_org_granted").on(table.organizationId, table.grantedAt),
   index("idx_credit_batches_org_kind_expires").on(table.organizationId, table.creditKind, table.expiresAt),
+  uniqueIndex("uidx_credit_batches_grant_key").on(table.organizationId, table.creditKind, table.grantKey),
 ]);
 
 export const insertCreditBatchSchema = createInsertSchema(creditBatches).omit({
@@ -3424,6 +3791,12 @@ export const chatConversations = pgTable("chat_conversations", {
   userId: varchar("user_id").notNull(), // User who started the conversation
   title: varchar("title", { length: 500 }), // Auto-generated from first message
   isActive: boolean("is_active").notNull().default(true),
+  ivyMaintenanceStatus: varchar("ivy_maintenance_status", { length: 32 }),
+  ivyMaintenanceIssue: text("ivy_maintenance_issue"),
+  ivySuggestedFixes: text("ivy_suggested_fixes"),
+  ivyIntakeDraft: jsonb("ivy_intake_draft"),
+  ivyMaintenanceChatId: varchar("ivy_maintenance_chat_id"),
+  ivyMaintenanceRequestId: varchar("ivy_maintenance_request_id"),
   createdAt: timestamp("created_at").defaultNow(),
   updatedAt: timestamp("updated_at").defaultNow(),
 }, (table) => [
@@ -3446,6 +3819,7 @@ export const chatMessages = pgTable("chat_messages", {
   conversationId: varchar("conversation_id").notNull(),
   role: varchar("role", { length: 50 }).notNull(), // "user" or "assistant"
   content: text("content").notNull(),
+  imageUrl: varchar("image_url"), // If user uploaded image
   sourceDocs: text("source_docs").array(), // IDs of knowledge base docs used
   createdAt: timestamp("created_at").defaultNow(),
 }, (table) => [
@@ -4296,6 +4670,14 @@ export * from "./rentSchema";
 /** Internal org messaging */
 export * from "./messagingSchema";
 
+/** WhatsApp Business connection (Embedded Signup) */
+export * from "./whatsappSchema";
+
 /** Nov 2026 self-serve billing catalog + subscriptions */
 export * from "./billingCatalogSchema";
+export * from "./partnerProgrammeSchema";
+export * from "./ivySchema";
+
+/** External Inventory (stock control) tables + types */
+export * from "./stockSchema";
 

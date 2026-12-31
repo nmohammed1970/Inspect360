@@ -81,7 +81,7 @@ type EditorTarget =
 function formatDate(value: string | null | undefined) {
   if (!value) return "—";
   try {
-    return new Date(value).toLocaleDateString(undefined, {
+    return new Date(value).toLocaleDateString("en-GB", {
       year: "numeric",
       month: "short",
       day: "numeric",
@@ -359,7 +359,7 @@ export default function AdminInspectionTemplates() {
       </div>
 
       <Tabs value={tab} onValueChange={(v) => setTab(v as "builtin" | "instances")}>
-        <div className="sticky top-0 z-10 -mx-1 px-1 py-2 bg-background/95 backdrop-blur supports-[backdrop-filter]:bg-background/80 border-b mb-4">
+        <div className="surface-glass sticky top-2 z-10 mb-4 rounded-card p-3">
           <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
             <TabsList className="h-10">
               <TabsTrigger value="builtin" className="gap-1.5">

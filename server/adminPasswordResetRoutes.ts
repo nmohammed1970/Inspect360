@@ -6,6 +6,7 @@
 import type { Express } from "express";
 import { storage } from "./storage";
 import { hashPassword, consumeAuthRateLimit } from "./auth";
+import { clearLoginAttempts } from "./loginProtection";
 import {
   FORGOT_PASSWORD_GENERIC_SUCCESS,
   generateResetCode,
@@ -27,7 +28,7 @@ export function registerAdminPasswordResetRoutes(app: Express): void {
       }
 
       const clientKey = `admin-forgot:${String(req.ip || "unknown")}:${normalizedEmail}`;
-      if (!consumeAuthRateLimit(clientKey, 5, 15 * 60 * 1000)) {
+      if (!(await consumeAuthRateLimit(clientKey, 5, 15 * 60 * 1000))) {
         return res.status(429).json({
           message: "Too many password reset requests. Please try again later.",
         });
@@ -82,7 +83,7 @@ export function registerAdminPasswordResetRoutes(app: Express): void {
       }
 
       const clientKey = `admin-reset:${String(req.ip || "unknown")}:${normalizedEmail}`;
-      if (!consumeAuthRateLimit(clientKey, 10, 15 * 60 * 1000)) {
+      if (!(await consumeAuthRateLimit(clientKey, 10, 15 * 60 * 1000))) {
         return res.status(429).json({
           message: "Too many reset attempts. Please try again later.",
         });
@@ -108,6 +109,7 @@ export function registerAdminPasswordResetRoutes(app: Express): void {
       const hashedPassword = await hashPassword(passwordCheck.password);
       await storage.updateAdminPassword(admin.id, hashedPassword);
       await storage.clearAdminResetToken(admin.id);
+      clearLoginAttempts("admin", admin.email);
 
       const sessionAdmin = (req.session as any)?.adminUser;
       if (sessionAdmin?.id === admin.id) {

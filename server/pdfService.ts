@@ -60,6 +60,8 @@ import {
 } from "./reportPdfShared";
 import { withPdfPage } from "./pdfBrowserPool";
 import { embedInspectionEntryPhotos } from "./inspectionPdfPhotos";
+import { REPORT_LINK_MS, signObjectUrl } from "./objectAccess";
+import { aiNotesStatement } from "@shared/aiNoteStatement";
 
 // Convert image URL to base64 data URL for embedding in PDF
 async function imageUrlToBase64(url: string, baseUrl?: string): Promise<string | null> {
@@ -84,7 +86,7 @@ async function imageUrlToBase64(url: string, baseUrl?: string): Promise<string |
   console.log('[PDF] imageUrlToBase64: Converting URL:', absoluteUrl.substring(0, 100) + '...');
   
   try {
-    const response = await fetch(absoluteUrl, {
+    const response = await fetch(signObjectUrl(absoluteUrl, REPORT_LINK_MS, baseUrl), {
       headers: {
         'Accept': 'image/*',
       },
@@ -165,8 +167,7 @@ function sanitizeUrl(url: string, baseUrl?: string): string {
   
   // Handle relative URLs (convert to absolute using baseUrl)
   if (trimmed.startsWith('/') && baseUrl) {
-    const absoluteUrl = `${baseUrl}${trimmed}`;
-    return escapeHtml(absoluteUrl);
+    return escapeHtml(signObjectUrl(`${baseUrl}${trimmed}`, REPORT_LINK_MS, baseUrl));
   }
   
   // For data URLs, only allow safe image types (NO SVG - can contain XSS)
@@ -196,7 +197,7 @@ function sanitizeUrl(url: string, baseUrl?: string): string {
   }
   
   // Return escaped URL (escape special chars for HTML attribute safety)
-  return escapeHtml(trimmed);
+  return escapeHtml(signObjectUrl(trimmed, REPORT_LINK_MS, baseUrl));
 }
 
 // Format text while preserving line breaks but escaping dangerous HTML
@@ -2211,6 +2212,12 @@ function generateInspectionHTML(
           <div class="info-label">Report Generated</div>
           <div class="info-value">${format(new Date(), "PPP")}</div>
         </div>
+        ${aiNotesStatement(entries as any[]) ? `
+          <div class="info-item full-width">
+            <div class="info-label">AI assistance</div>
+            <div class="info-value">${escapeHtml(aiNotesStatement(entries as any[]) || "")}</div>
+          </div>
+        ` : ""}
         ${inspection.notes ? `
           <div class="info-item full-width">
             <div class="info-label">General Notes</div>

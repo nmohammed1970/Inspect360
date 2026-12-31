@@ -3,55 +3,31 @@ import { fileURLToPath } from 'url';
 import { resolve } from 'path';
 import { db } from "./db";
 import { adminUsers } from "@shared/schema";
-import { eq } from "drizzle-orm";
+import { validateNewPassword } from "@shared/passwordPolicy";
 import { hashPassword } from "./auth";
 
 /**
- * Seeds only the Eco Admin user on startup.
+ * Creates the platform admin, or sets their password again if they already exist.
  * Does NOT seed currencies or subscription plans.
+ *
+ * The details come from private settings (ADMIN_SEED_*), never from this file.
  */
 async function seedEcoAdmin() {
-  console.log("🌱 Seeding Eco Admin user (no currency or plans)...");
-
-  try {
-    // Seed Eco Admin User only
-    const adminEmail = "nadeem.mohammed@deffinity.com";
-    const adminPassword = "Nadeem123#!";
-    
-    const existingAdmin = await db
-      .select()
-      .from(adminUsers)
-      .where(eq(adminUsers.email, adminEmail))
-      .limit(1);
-    
-    const hashedPassword = await hashPassword(adminPassword);
-    
-    if (existingAdmin.length === 0) {
-      await db.insert(adminUsers).values({
-        email: adminEmail,
-        password: hashedPassword,
-        firstName: "Nadeem",
-        lastName: "Mohammed",
-      });
-      console.log(`✅ Created Eco Admin user: ${adminEmail}`);
-    } else {
-      // Update password to ensure it matches the seed password
-      await db
-        .update(adminUsers)
-        .set({ 
-          password: hashedPassword,
-          firstName: "Nadeem",
-          lastName: "Mohammed",
-        })
-        .where(eq(adminUsers.email, adminEmail));
-      console.log(`✓ Eco Admin user already exists, password updated: ${adminEmail}`);
-    }
-
-    console.log("✨ Eco Admin user seeding completed!");
-  } catch (error) {
-    console.error("❌ Error seeding Eco Admin user:", error);
-    throw error;
+  const email = (process.env.ADMIN_SEED_EMAIL || "").toLowerCase().trim();
+  const firstName = (process.env.ADMIN_SEED_FIRST_NAME || "Platform").trim();
+  const lastName = (process.env.ADMIN_SEED_LAST_NAME || "Admin").trim();
+  if (!email || !process.env.ADMIN_SEED_PASSWORD) {
+    throw new Error("Set ADMIN_SEED_EMAIL and ADMIN_SEED_PASSWORD in your private settings first.");
   }
+  const check = validateNewPassword(process.env.ADMIN_SEED_PASSWORD);
+  if (!check.ok) throw new Error(`ADMIN_SEED_PASSWORD: ${check.message}`);
+
+  const password = await hashPassword(check.password);
+  await db
+    .insert(adminUsers)
+    .values({ email, password, firstName, lastName })
+    .onConflictDoUpdate({ target: adminUsers.email, set: { password } });
+  console.log("Platform admin is ready.");
 }
 
 // Export the function so it can be called from server startup

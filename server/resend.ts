@@ -1,4 +1,6 @@
 import { Resend } from 'resend';
+import { LIABILITY_LABELS, NOT_DECIDED, liabilityTotals } from '@shared/comparisonLiability';
+import { JOB_OFFER_LINK_MS, signObjectUrl } from './objectAccess';
 
 let connectionSettings: any;
 
@@ -695,9 +697,14 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     slaDue?: Date | null;
     costEstimate?: number | null;
   };
+  /** e.g. "29 December 2026 at 15:40" */
+  replyBy: string;
+  /** Asked alone, or together with the rest of the team. */
+  toWholeTeam: boolean;
 }) {
   const { client, fromEmail } = await getUncachableResendClient();
-  const subject = `Work order available: ${input.workOrder.maintenanceTitle}`;
+  const { escapeHtml } = await import("./maintenance/notifyMaintenanceAdmins");
+  const subject = `Work order available: ${input.workOrder.maintenanceTitle}`.replace(/[\r\n]+/g, " ");
   const priorityColors: Record<string, string> = {
     low: "#6b7280",
     medium: "#3b82f6",
@@ -705,7 +712,11 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     urgent: "#ef4444",
   };
   const priorityColor = priorityColors[input.workOrder.priority] || "#3b82f6";
-  const photos = (input.workOrder.photoUrls || []).filter((u) => /^https?:\/\//i.test(u)).slice(0, 4);
+  const site = new URL(input.acceptUrl).origin;
+  const photos = (input.workOrder.photoUrls || [])
+    .map((u) => signObjectUrl(u.startsWith("/objects/") ? `${site}${u}` : u, JOB_OFFER_LINK_MS, site))
+    .filter((u) => /^https?:\/\//i.test(u))
+    .slice(0, 4);
   const photoHtml = photos.length
     ? `<div style="margin-top:16px;">
         <div style="font-weight:600;color:#555;margin-bottom:8px;">Photos</div>
@@ -727,12 +738,13 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;line-height:1.6;color:#333;max-width:600px;margin:0 auto;padding:20px;background:#f5f5f5;">
   <div style="background:#fff;border-radius:8px;padding:32px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
     <h1 style="margin:0 0 16px;font-size:22px;color:#1a1a1a;">Work order available</h1>
-    <p style="margin:0 0 16px;">Hi ${input.recipientName},</p>
-    <p style="margin:0 0 24px;">A new work order is available for your maintenance team. The first member to accept will be assigned.</p>
+    <p style="margin:0 0 16px;">Hi ${escapeHtml(input.recipientName)},</p>
+    <p style="margin:0 0 16px;">${input.toWholeTeam ? "A new work order is available for your maintenance team. The first member to accept will be assigned." : "You have been offered a new work order."}</p>
+    <p style="margin:0 0 24px;"><strong>Please reply by ${escapeHtml(input.replyBy)}.</strong></p>
     <div style="background:#f8f9fa;border-left:4px solid #00D5CC;padding:20px;border-radius:4px;margin-bottom:24px;">
-      <div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Title:</span> ${input.workOrder.maintenanceTitle}</div>
-      ${input.workOrder.maintenanceDescription ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Description:</span> ${input.workOrder.maintenanceDescription}</div>` : ""}
-      ${input.workOrder.propertyName ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Property:</span> ${input.workOrder.propertyName}</div>` : ""}
+      <div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Title:</span> ${escapeHtml(input.workOrder.maintenanceTitle)}</div>
+      ${input.workOrder.maintenanceDescription ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Description:</span> ${escapeHtml(input.workOrder.maintenanceDescription)}</div>` : ""}
+      ${input.workOrder.propertyName ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Property:</span> ${escapeHtml(input.workOrder.propertyName)}</div>` : ""}
       <div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Priority:</span>
         <span style="display:inline-block;background:${priorityColor};color:#fff;padding:4px 12px;border-radius:4px;font-size:12px;font-weight:600;margin-left:8px;text-transform:uppercase;">${input.workOrder.priority}</span>
       </div>
@@ -741,7 +753,7 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
       ${photoHtml}
     </div>
     <div style="text-align:center;margin:32px 0;">
-      <a href="${input.acceptUrl}" style="display:inline-block;background:linear-gradient(135deg,#00D5CC 0%,#3B7A8C 100%);color:#fff;text-decoration:none;padding:14px 32px;border-radius:6px;font-weight:600;font-size:16px;">View &amp; Accept Work Order</a>
+      <a href="${input.acceptUrl}" style="display:inline-block;background:linear-gradient(135deg,#00D5CC 0%,#3B7A8C 100%);color:#fff;text-decoration:none;padding:14px 32px;border-radius:6px;font-weight:600;font-size:16px;">View and reply</a>
     </div>
     <p style="margin:0;font-size:13px;color:#888;text-align:center;">Opening the link does not assign the job — you must tap Accept.</p>
   </div>
@@ -754,7 +766,7 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     subject,
     html,
   });
-  console.log("Work order accept offer email sent:", response);
+  if (response.error) throw new Error(response.error.message || "The email was refused");
   return response;
 }
 
@@ -899,12 +911,14 @@ export async function sendEmail({
   html,
   text,
   attachments,
+  replyTo,
 }: {
   to: string;
   subject: string;
   html?: string;
   text?: string;
   attachments?: Array<{ filename: string; content: Buffer }>;
+  replyTo?: string;
 }) {
   try {
     const { client, fromEmail } = await getUncachableResendClient();
@@ -920,6 +934,9 @@ export async function sendEmail({
     }
     if (text) {
       emailOptions.text = text;
+    }
+    if (replyTo) {
+      emailOptions.replyTo = replyTo;
     }
     if (attachments?.length) {
       emailOptions.attachments = attachments.map((a) => ({
@@ -1095,15 +1112,8 @@ interface ComparisonReportFinanceDetails {
   totalEstimatedCost: number;
   totalDepreciation: number;
   totalFinalCost: number;
-  tenantLiableAmount: number;
-  landlordLiableAmount: number;
-  sharedLiableAmount: number;
-  waivedAmount: number;
+  liability: ReturnType<typeof liabilityTotals>;
   itemsCount: number;
-  tenantLiableCount: number;
-  landlordLiableCount: number;
-  sharedCount: number;
-  waivedCount: number;
   status: string;
   signedByOperator: boolean;
   signedByTenant: boolean;
@@ -1124,45 +1134,28 @@ export async function sendComparisonReportToFinance(
   try {
     const { client, fromEmail } = await getUncachableResendClient();
     
-    const subject = `[Finance] Comparison Report - ${details.propertyName} - Liability: £${details.totalFinalCost.toFixed(2)}`;
+    const subject = `[Finance] Comparison Report - ${details.propertyName} - Tenant to pay: £${details.liability.tenant.amount.toFixed(2)}`;
     
-    const liabilityRows = [];
-    if (details.tenantLiableCount > 0) {
-      liabilityRows.push(`
+    const cell = "padding: 12px; border-bottom: 1px solid #e5e5e5;";
+    const liabilityRows = (
+      [
+        ["tenant", LIABILITY_LABELS.tenant, "#ef4444"],
+        ["landlord", LIABILITY_LABELS.landlord, "#3b82f6"],
+        ["shared", LIABILITY_LABELS.shared, "#f59e0b"],
+        ["waived", LIABILITY_LABELS.waived, "#6b7280"],
+        ["undecided", NOT_DECIDED, "#374151"],
+      ] as const
+    )
+      .filter(([key]) => details.liability[key].count > 0)
+      .map(
+        ([key, label, colour]) => `
         <tr>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; color: #ef4444; font-weight: 600;">Tenant Liable</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: center;">${details.tenantLiableCount}</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: right; font-weight: 600; color: #ef4444;">£${details.tenantLiableAmount.toFixed(2)}</td>
-        </tr>
-      `);
-    }
-    if (details.landlordLiableCount > 0) {
-      liabilityRows.push(`
-        <tr>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; color: #3b82f6; font-weight: 600;">Landlord Responsible</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: center;">${details.landlordLiableCount}</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: right; font-weight: 600; color: #3b82f6;">£${details.landlordLiableAmount.toFixed(2)}</td>
-        </tr>
-      `);
-    }
-    if (details.sharedCount > 0) {
-      liabilityRows.push(`
-        <tr>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; color: #f59e0b; font-weight: 600;">Shared Responsibility</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: center;">${details.sharedCount}</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: right; font-weight: 600; color: #f59e0b;">£${details.sharedLiableAmount.toFixed(2)}</td>
-        </tr>
-      `);
-    }
-    if (details.waivedCount > 0) {
-      liabilityRows.push(`
-        <tr>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; color: #6b7280;">Waived</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: center;">${details.waivedCount}</td>
-          <td style="padding: 12px; border-bottom: 1px solid #e5e5e5; text-align: right; color: #6b7280;">£${details.waivedAmount.toFixed(2)}</td>
-        </tr>
-      `);
-    }
+          <td style="${cell} color: ${colour}; font-weight: 600;">${label}</td>
+          <td style="${cell} text-align: center;">${details.liability[key].count}</td>
+          <td style="${cell} text-align: right; font-weight: 600; color: ${colour};">£${details.liability[key].amount.toFixed(2)}</td>
+        </tr>`,
+      );
+    const undecided = details.liability.undecided.count;
 
     const signatureStatus = details.signedByOperator && details.signedByTenant 
       ? `<span style="color: #10b981; font-weight: 600;">Fully Signed</span>` 
@@ -1194,9 +1187,9 @@ export async function sendComparisonReportToFinance(
 
     <!-- Summary Card -->
     <div style="background: linear-gradient(135deg, #00D5CC 0%, #3B7A8C 100%); color: white; padding: 24px; border-radius: 8px; margin-bottom: 24px; text-align: center;">
-      <p style="margin: 0 0 8px 0; font-size: 14px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px;">Total Liability Amount</p>
-      <p style="margin: 0; font-size: 42px; font-weight: 700;">£${details.totalFinalCost.toFixed(2)}</p>
-      <p style="margin: 12px 0 0 0; font-size: 13px; opacity: 0.85;">After depreciation of £${details.totalDepreciation.toFixed(2)}</p>
+      <p style="margin: 0 0 8px 0; font-size: 14px; opacity: 0.9; text-transform: uppercase; letter-spacing: 1px;">Tenant to pay</p>
+      <p style="margin: 0; font-size: 42px; font-weight: 700;">£${details.liability.tenant.amount.toFixed(2)}</p>
+      <p style="margin: 12px 0 0 0; font-size: 13px; opacity: 0.85;">${undecided ? `Not final: ${undecided} item${undecided === 1 ? " has" : "s have"} no decision yet.` : "Items marked as the tenant's, after depreciation."}</p>
     </div>
 
     <!-- Property Details -->
@@ -1268,7 +1261,7 @@ export async function sendComparisonReportToFinance(
         <span style="font-weight: 600; color: #10b981;">-£${details.totalDepreciation.toFixed(2)}</span>
       </div>
       <div style="display: flex; justify-content: space-between; padding: 12px 0; margin-top: 8px;">
-        <span style="font-weight: 700; font-size: 16px;">Final Amount Due</span>
+        <span style="font-weight: 700; font-size: 16px;">Total cost after depreciation, whoever pays</span>
         <span style="font-weight: 700; font-size: 20px; color: #00D5CC;">£${details.totalFinalCost.toFixed(2)}</span>
       </div>
     </div>

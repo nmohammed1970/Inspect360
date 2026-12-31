@@ -142,7 +142,7 @@ export async function listBankTransactions(
     .from(bankTransactions)
     .where(and(...conditions))
     .orderBy(desc(bankTransactions.valueDate))
-    .limit(filters.limit || 200);
+    .limit(filters.limit || 5000);
 }
 
 export async function confirmBankMatch(

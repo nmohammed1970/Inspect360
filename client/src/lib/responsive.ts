@@ -1,7 +1,7 @@
 /** Shared responsive layout class helpers (Tailwind tokens only). */
 
 /** Standard page padding for main content regions. */
-export const pagePad = "p-4 md:p-6";
+export const pagePad = "px-3.5 pb-24 pt-3.5 sm:px-6 sm:pt-6 xl:px-12";
 
 /** Dialog content: reinforce viewport-safe height/scroll (width comes from DialogContent). */
 export const dialogContentBase =
@@ -27,11 +27,11 @@ export const cardGridComfortable =
 
 /** Horizontally scrollable tabs row without wrapping collisions. */
 export const tabsListScroll =
-  "inline-flex h-auto min-h-10 w-full max-w-full justify-start overflow-x-auto flex-nowrap";
+  "inline-flex h-auto min-h-10 w-full max-w-full justify-start overflow-x-auto flex-nowrap sm:flex-wrap";
 
-/** Tab trigger: keep icon, hide label text on very narrow viewports. */
+/** Tab trigger inside a scrollable tab row: icon and name at every width. */
 export const tabTriggerResponsive =
-  "shrink-0 gap-1.5 px-2.5 sm:px-3 [&_svg]:shrink-0 [&_span.tab-label]:hidden sm:[&_span.tab-label]:inline";
+  "shrink-0 gap-1.5 px-2.5 sm:px-3 [&_svg]:shrink-0";
 
 /** Truncate long single-line labels with ellipsis. */
 export const textTruncate = "truncate min-w-0";

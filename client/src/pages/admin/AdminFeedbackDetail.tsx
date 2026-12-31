@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
@@ -144,7 +145,7 @@ export default function AdminFeedbackDetail() {
   const client = (feedback.clientContext || {}) as Record<string, unknown>;
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
+    <div className={cn("container mx-auto min-w-0 space-y-5", pagePad)}>
       <Button asChild variant="ghost" className="mb-4 -ml-2">
         <Link href="/admin/feedback">
           <ArrowLeft className="h-4 w-4 mr-2" />
@@ -157,7 +158,7 @@ export default function AdminFeedbackDetail() {
         <FeedbackTypeBadge type={feedback.type} />
         <FeedbackStatusBadge status={feedback.status} />
       </div>
-      <h1 className="text-2xl font-bold mb-6">{feedback.subject}</h1>
+      <PageHeader title={feedback.subject} className="!mt-2" />
 
       <div className="grid gap-6 xl:grid-cols-[1fr_340px]">
         <div className="space-y-6">
@@ -215,7 +216,7 @@ export default function AdminFeedbackDetail() {
                         {internal ? "Internal" : m.authorNameSnapshot || "Inspect360 team"}
                       </span>
                       <span className="text-muted-foreground">
-                        {m.createdAt ? format(new Date(m.createdAt), "dd MMM yyyy HH:mm") : ""}
+                        {m.createdAt ? format(new Date(m.createdAt), "d MMM yyyy, HH:mm") : ""}
                       </span>
                     </div>
                     <p className="text-sm whitespace-pre-wrap">{m.body}</p>
@@ -322,7 +323,7 @@ export default function AdminFeedbackDetail() {
                         </p>
                       </div>
                       <span className="text-xs text-muted-foreground whitespace-nowrap">
-                        {ev.createdAt ? format(new Date(ev.createdAt), "dd MMM HH:mm") : ""}
+                        {ev.createdAt ? format(new Date(ev.createdAt), "d MMM, HH:mm") : ""}
                       </span>
                     </div>
                   ))}

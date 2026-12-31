@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link, useParams } from "wouter";
@@ -112,7 +113,7 @@ export default function FeedbackDetailPage() {
   const publicMessages = messages.filter((m) => m.visibility === "public");
 
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-6 md:space-y-8", pagePad)}>
+    <div className={cn("container mx-auto min-w-0 space-y-5", pagePad)}>
       <Button asChild variant="ghost" className="mb-4 -ml-2">
         <Link href="/feedback">
           <ArrowLeft className="h-4 w-4 mr-2" />
@@ -125,7 +126,7 @@ export default function FeedbackDetailPage() {
         <FeedbackTypeBadge type={feedback.type} />
         <FeedbackStatusBadge status={feedback.status} />
       </div>
-      <h1 className="text-2xl font-bold mb-6">{feedback.subject}</h1>
+      <PageHeader title={feedback.subject} className="!mt-2" />
 
       <div className="grid gap-6 lg:grid-cols-[1fr_320px]">
         <div className="space-y-6">
@@ -133,7 +134,7 @@ export default function FeedbackDetailPage() {
             <CardHeader>
               <CardTitle className="text-base">Original message</CardTitle>
               <CardDescription>
-                Submitted {feedback.createdAt ? format(new Date(feedback.createdAt), "dd MMM yyyy HH:mm") : ""}
+                Submitted {feedback.createdAt ? format(new Date(feedback.createdAt), "d MMM yyyy, HH:mm") : ""}
               </CardDescription>
             </CardHeader>
             <CardContent className="space-y-4">
@@ -184,7 +185,7 @@ export default function FeedbackDetailPage() {
                           {mine ? "You" : m.authorNameSnapshot || "Inspect360 team"}
                         </span>
                         <span>
-                          {m.createdAt ? format(new Date(m.createdAt), "dd MMM yyyy HH:mm") : ""}
+                          {m.createdAt ? format(new Date(m.createdAt), "d MMM yyyy, HH:mm") : ""}
                         </span>
                       </div>
                       <p className="text-sm whitespace-pre-wrap">{m.body}</p>
@@ -255,7 +256,7 @@ export default function FeedbackDetailPage() {
             <div className="flex justify-between gap-2">
               <span className="text-muted-foreground">Updated</span>
               <span>
-                {feedback.updatedAt ? format(new Date(feedback.updatedAt), "dd MMM yyyy") : "—"}
+                {feedback.updatedAt ? format(new Date(feedback.updatedAt), "d MMM yyyy") : "—"}
               </span>
             </div>
           </CardContent>

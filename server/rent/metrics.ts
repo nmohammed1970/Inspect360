@@ -214,5 +214,5 @@ export async function listReceipts(
     .from(rentReceipts)
     .where(and(...conditions))
     .orderBy(desc(rentReceipts.receivedAt))
-    .limit(filters.limit || 200);
+    .limit(filters.limit || 5000);
 }

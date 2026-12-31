@@ -16,7 +16,7 @@ import { db } from "./db";
 import { properties, type Property } from "@shared/schema";
 import { ObjectStorageService } from "./objectStorage";
 import { toFloorPlanImageDataUrl } from "./imageForAi";
-import { getFloorPlanModel } from "./aiModels";
+import { AiTimeoutError, getFloorPlanModel, wrapOpenAIClient } from "./aiModels";
 import { extractTextFromFile } from "./documentProcessor";
 import {
   FLOOR_PLAN_MAX_BYTES,
@@ -30,8 +30,10 @@ import {
   type AiProposedRoom,
 } from "@shared/propertyRooms";
 
-function isGpt5Family(model: string): boolean {
-  return /^gpt-5/i.test(model.trim());
+/** Models that only accept the default temperature (omit custom temperature). */
+function usesFixedDefaultTemperature(model: string): boolean {
+  // Legacy gpt-5* (shutdown 11 Dec 2026) and gpt-6 successors (terra/sol/luna)
+  return /^(gpt-5|gpt-6(\.|-|$))/i.test(model.trim());
 }
 
 const FLOOR_PLAN_SYSTEM_PROMPT = `You are an expert residential floor-plan reader (estate-agent / surveyor grade).
@@ -162,10 +164,10 @@ function getOpenAI(): OpenAI {
   if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
     throw Object.assign(new Error("AI is not configured"), { status: 503 });
   }
-  return new OpenAI({
+  return wrapOpenAIClient(new OpenAI({
     baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
     apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-  });
+  }));
 }
 
 function httpError(message: string, status: number) {
@@ -308,25 +310,20 @@ async function createFloorPlanCompletion(
     response_format: { type: "json_object" },
     messages,
   };
-  // gpt-5* only allows default temperature (1); older models use 0 for stable JSON
-  if (!isGpt5Family(model)) {
+  // gpt-5* / gpt-6* only allow default temperature (1); older models use 0 for stable JSON
+  if (!usesFixedDefaultTemperature(model)) {
     params.temperature = 0;
   }
-  const response = await Promise.race([
-    client.chat.completions.create(params),
-    new Promise<never>((_, reject) =>
-      setTimeout(
-        () =>
-          reject(
-            httpError(
-              `Floor plan AI timed out after 90s (model=${model}). Try again or use a smaller image.`,
-              504,
-            ),
-          ),
-        90_000,
-      ),
-    ),
-  ]);
+  // The time limit cancels the request itself, so a slow one stops costing.
+  const response = await client.chat.completions.create(params, { timeout: 90_000 }).catch((error: unknown) => {
+    if (error instanceof AiTimeoutError) {
+      throw httpError(
+        `Floor plan AI timed out after 90s (model=${model}). Try again or use a smaller image.`,
+        504,
+      );
+    }
+    throw error;
+  });
   const content = response.choices[0]?.message?.content || "{}";
   if (!content.trim() || content.trim() === "{}") {
     throw httpError(
@@ -401,6 +398,25 @@ export async function assertPropertyAccess(
   return property;
 }
 
+async function assertPropertyEditable(propertyId: string, organizationId: string): Promise<Property> {
+  const property = await assertPropertyAccess(propertyId, organizationId);
+  const { assertHomeNotArchived } = await import("./billing/managedUnitService");
+  await assertHomeNotArchived(property);
+  return property;
+}
+
+/** The bedrooms found by AI, unless saving them would pass the unit limit. Applying the rooms explains why. */
+async function bedroomsWithinLimit(property: Property, found: number): Promise<number> {
+  const { assertUnitChange } = await import("./billing/managedUnitService");
+  try {
+    await assertUnitChange(property.organizationId, { property: { id: property.id, bedrooms: found } });
+    return found;
+  } catch (error: any) {
+    if (error?.status !== 403) throw error;
+    return property.bedrooms ?? 1;
+  }
+}
+
 export async function attachFloorPlan(input: {
   propertyId: string;
   organizationId: string;
@@ -408,7 +424,7 @@ export async function attachFloorPlan(input: {
   fileName?: string | null;
   mimeType?: string | null;
 }): Promise<Property> {
-  await assertPropertyAccess(input.propertyId, input.organizationId);
+  await assertPropertyEditable(input.propertyId, input.organizationId);
   const path = normalizeObjectPath(input.documentUrl);
   const mime = (input.mimeType || "").toLowerCase().split(";")[0].trim();
   if (mime && !isAllowedFloorPlanMime(mime)) {
@@ -446,7 +462,7 @@ export async function removeFloorPlan(input: {
   propertyId: string;
   organizationId: string;
 }): Promise<Property> {
-  await assertPropertyAccess(input.propertyId, input.organizationId);
+  await assertPropertyEditable(input.propertyId, input.organizationId);
   const [updated] = await db
     .update(properties)
     .set({
@@ -559,7 +575,7 @@ export async function analyseFloorPlan(input: {
   propertyId: string;
   organizationId: string;
 }): Promise<Property> {
-  const property = await assertPropertyAccess(input.propertyId, input.organizationId);
+  const property = await assertPropertyEditable(input.propertyId, input.organizationId);
   if (!property.floorPlanUrl) {
     throw httpError("Upload a floor plan before analysing", 400);
   }
@@ -583,7 +599,7 @@ export async function analyseFloorPlan(input: {
     const [updated] = await db
       .update(properties)
       .set({
-        bedrooms: suggestion.bedrooms,
+        bedrooms: await bedroomsWithinLimit(property, suggestion.bedrooms),
         kitchens: suggestion.kitchens,
         bathrooms: suggestion.bathrooms,
         livingRooms: suggestion.livingRooms,

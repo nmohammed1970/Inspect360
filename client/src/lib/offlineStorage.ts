@@ -16,6 +16,8 @@ interface FileRecord {
   mimeType: string;
   timestamp: number;
   metadata?: Record<string, any>;
+  /** Where it was uploaded to, once it has been. */
+  uploadedUrl?: string;
 }
 
 // API cache removed - no longer caching API responses
@@ -186,6 +188,18 @@ export class OfflineStorage {
     if (!record) return null;
 
     return new File([record.file], record.fileName, { type: record.mimeType });
+  }
+
+  /** Remembers where a kept photo went, so it is never uploaded twice. */
+  async setUploadedUrl(fileId: string, uploadedUrl: string): Promise<void> {
+    const db = await this.ensureDb();
+    const record = await this.getFile(fileId);
+    if (!record) return;
+    return new Promise((resolve, reject) => {
+      const request = db.transaction([STORES.FILES], 'readwrite').objectStore(STORES.FILES).put({ ...record, uploadedUrl });
+      request.onsuccess = () => resolve();
+      request.onerror = () => reject(request.error);
+    });
   }
 
   // API cache methods removed - no longer caching API responses

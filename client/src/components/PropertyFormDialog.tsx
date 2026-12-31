@@ -218,10 +218,10 @@ export function PropertyFormDialog({
       resetForm();
       onSuccess?.(created?.id);
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: "Failed to create property",
+        description: error.message || "Failed to create property",
         variant: "destructive",
       });
     },
@@ -273,10 +273,10 @@ export function PropertyFormDialog({
       resetForm();
       onSuccess?.(variables.id);
     },
-    onError: () => {
+    onError: (error: Error) => {
       toast({
         title: "Error",
-        description: "Failed to update property",
+        description: error.message || "Failed to update property",
         variant: "destructive",
       });
     },
@@ -470,7 +470,7 @@ export function PropertyFormDialog({
           )}
         >
           <section className="space-y-4">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            <h3 className="text-sm font-semibold text-muted-foreground">
               Basics
             </h3>
             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -580,7 +580,7 @@ export function PropertyFormDialog({
           </section>
 
           <section className="space-y-4 border-t pt-6">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            <h3 className="text-sm font-semibold text-muted-foreground">
               Floor plan
             </h3>
             <PropertyLayoutFields
@@ -615,7 +615,7 @@ export function PropertyFormDialog({
           </section>
 
           <section className="space-y-3 border-t pt-6 pb-2">
-            <h3 className="text-sm font-semibold uppercase tracking-wide text-muted-foreground">
+            <h3 className="text-sm font-semibold text-muted-foreground">
               Tags
             </h3>
             <TagInput

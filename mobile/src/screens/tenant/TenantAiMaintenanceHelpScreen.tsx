@@ -85,18 +85,23 @@ export function TenantAiMaintenanceHelpScreen({ navigation }: ListProps) {
           <ArrowLeft size={moderateScale(20)} color={themeColors.text?.primary} />
         </TouchableOpacity>
         <View style={{ flex: 1 }}>
-          <Text style={[styles.pageTitle, { color: themeColors.text?.primary }]}>AI Maintenance Help</Text>
+          <Text style={[styles.pageTitle, { color: themeColors.text?.primary }]}>Report with IVY</Text>
           <Text style={{ color: themeColors.text?.secondary, fontSize: getFontSize(13) }}>
-            Describe an issue and get suggested next steps
+            Open IVY, describe the issue, then reply yes to log a maintenance request
           </Text>
         </View>
       </View>
 
       <View style={{ paddingHorizontal: spacing.md, marginBottom: spacing.sm }}>
         <Button
-          title="New conversation"
+          title="Open IVY to report an issue"
           icon={<Plus size={16} color="#fff" />}
-          onPress={() => navigation.navigate('TenantAiMaintenanceChat', {})}
+          onPress={() =>
+            Alert.alert(
+              'Report with IVY',
+              'Open IVY from the button in the corner. Describe the issue, review the suggested fixes, then reply yes to log it as a maintenance request.',
+            )
+          }
           style={{ minHeight: getButtonHeight() }}
         />
       </View>
@@ -114,7 +119,7 @@ export function TenantAiMaintenanceHelpScreen({ navigation }: ListProps) {
         ListEmptyComponent={
           <EmptyState
             title="No conversations yet"
-            message="Start a new chat to get AI help with a maintenance issue."
+            message="Open IVY, describe the issue, then reply yes to log a maintenance request."
             icon={<MessageSquare size={moderateScale(40)} color={themeColors.text?.secondary} />}
           />
         }
@@ -247,7 +252,7 @@ export function TenantAiMaintenanceChatScreen({ navigation, route }: ChatProps) 
     });
   };
 
-  const canCreateRequest = !!chatId && !!chatQuery.data && !chatQuery.data.maintenanceRequestId && messages.length > 0;
+  const canCreateRequest = !!chatId && !!chatQuery.data && !chatQuery.data.maintenanceRequestId && chatQuery.data.status === 'awaiting_confirm';
 
   return (
     <KeyboardAvoidingView
@@ -356,7 +361,7 @@ export function TenantAiMaintenanceChatScreen({ navigation, route }: ChatProps) 
             title={
               createFromChatMutation.isPending
                 ? 'Creating…'
-                : 'Issue not resolved — create maintenance request'
+                : 'Confirm and submit request'
             }
             variant="outline"
             onPress={() => {

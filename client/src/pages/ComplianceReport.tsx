@@ -37,7 +37,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Link } from "wouter";
 import { format, differenceInDays, isPast } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, tooManyRequests } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
@@ -201,7 +201,7 @@ export default function ComplianceReport() {
       console.error("Export error:", error);
       toast({
         title: "Export failed",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -215,8 +215,9 @@ export default function ComplianceReport() {
         icon={ShieldCheck}
         leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
         }
@@ -535,7 +536,7 @@ export default function ComplianceReport() {
                             <div className="space-y-1">
                               <div className="flex items-center gap-2">
                                 <Calendar className="h-4 w-4 text-muted-foreground flex-shrink-0" />
-                                <span className="text-sm">{format(new Date(doc.expiryDate), 'MMM d, yyyy')}</span>
+                                <span className="text-sm">{format(new Date(doc.expiryDate), 'd MMM yyyy')}</span>
                               </div>
                               {doc.daysUntilExpiry !== null && doc.daysUntilExpiry >= 0 && (
                                 <div className="text-xs text-muted-foreground">
@@ -570,7 +571,7 @@ export default function ComplianceReport() {
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
                           {doc.createdAt ? (
-                            <span className="text-sm">{format(new Date(doc.createdAt), 'MMM d, yyyy')}</span>
+                            <span className="text-sm">{format(new Date(doc.createdAt), 'd MMM yyyy')}</span>
                           ) : (
                             <span className="text-muted-foreground text-sm">-</span>
                           )}

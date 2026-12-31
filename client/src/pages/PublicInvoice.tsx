@@ -61,7 +61,7 @@ export default function PublicInvoice() {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center gap-2 text-muted-foreground bg-slate-100/80">
+      <div className="min-h-screen flex items-center justify-center gap-2 text-muted-foreground app-canvas">
         <Loader2 className="h-5 w-5 animate-spin" /> Loading invoice…
       </div>
     );
@@ -69,8 +69,13 @@ export default function PublicInvoice() {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-6 text-destructive bg-slate-100/80">
-        {error instanceof Error ? error.message : "Invoice unavailable"}
+      <div className="min-h-screen flex items-center justify-center p-6 app-canvas">
+        <div className="surface-glass w-full max-w-md rounded-card p-8 text-center" role="alert">
+          <h1 className="text-xl font-semibold text-foreground">Invoice unavailable</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {error instanceof Error ? error.message : "This link is invalid or expired."}
+          </p>
+        </div>
       </div>
     );
   }

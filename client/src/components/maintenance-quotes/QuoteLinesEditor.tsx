@@ -164,11 +164,11 @@ export const QuoteLinesEditor = ({
           return (
             <div
               key={line.localId}
-              className="rounded-xl border bg-card p-4 shadow-sm"
+              className="rounded-xl border bg-white/60 p-4"
               data-testid={`quote-line-card-${index}`}
             >
               <div className="mb-3 flex items-center justify-between gap-2">
-                <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">
+                <p className="text-xs font-semibold text-muted-foreground">
                   Line Item {index + 1}
                   {line.priceBookItemId ? (
                     <span className="ml-2 font-normal normal-case tracking-normal text-muted-foreground/80">

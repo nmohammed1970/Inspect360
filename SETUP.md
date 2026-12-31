@@ -64,10 +64,21 @@ Edit your `.env` file and configure:
 
 ### 6. Run Database Migrations
 
-Push the schema to your database:
+Local empty databases only:
 ```bash
-npm run db:push
+npm run db:generate
+npm run db:migrate
 ```
+
+`db:migrate` reads `MIGRATION_DATABASE_URL` and `EXPECTED_DATABASE_NAME`. Do **not** run `npm run db:push` against Contabo Dev (`inspect360_dev`) or Production (`inspect360`). Those databases use committed SQL in `migrations/` and the GitHub Actions migrate job.
+
+After `npm run db:generate`, review the SQL and reject any drop/recreate. For every new table, add:
+
+```sql
+GRANT SELECT, INSERT, UPDATE, DELETE ON <table_name> TO inspect360;
+```
+
+On Contabo, migrations run as `creativecloud`, never as `inspect360`.
 
 #### Company module flags (Contabo)
 
@@ -189,11 +200,12 @@ The application will be available at `http://localhost:5000` (or your configured
 | `STRIPE_WEBHOOK_SECRET` | ❌ No | Stripe webhook secret |
 | `AI_INTEGRATIONS_OPENAI_BASE_URL` | ❌ No | OpenAI API base URL |
 | `AI_INTEGRATIONS_OPENAI_API_KEY` | ❌ No | OpenAI API key |
-| `AI_INSPECTION_MODEL` | ❌ No | Vision/write-up model (default `gpt-5`) |
-| `AI_CHAT_MODEL` | ❌ No | Chat/maintenance model (default `gpt-4o`) |
-| `AI_CHAT_MINI_MODEL` | ❌ No | Lightweight chat titles (default `gpt-4o-mini`) |
-| `AI_WHISPER_MODEL` | ❌ No | Transcription model (default `whisper-1`) |
-| `AI_IMAGE_MODEL` | ❌ No | Image generation model (default `dall-e-3`) |
+| `AI_INSPECTION_MODEL` | ❌ No | Vision/write-up model (default `gpt-6.1-terra`) |
+| `AI_FLOOR_PLAN_MODEL` | ❌ No | Floor-plan vision model (default `gpt-6.1-terra`) |
+| `AI_CHAT_MODEL` | ❌ No | Chat/maintenance model (default `gpt-6-luna`) |
+| `AI_CHAT_MINI_MODEL` | ❌ No | Lightweight chat titles (default `gpt-6-luna`) |
+| `AI_WHISPER_MODEL` | ❌ No | Transcription model (default `gpt-transcribe`) |
+| `AI_IMAGE_MODEL` | ❌ No | Image generation model (default `gpt-image-2.6-sunburst`) |
 | `LOCAL_STORAGE_DIR` | ❌ No | Directory for local file storage (default: `./storage`) |
 | `PUBLIC_OBJECT_SEARCH_PATHS` | ❌ No | Comma-separated paths for public object search (default: `public`) |
 | `PRIVATE_OBJECT_DIR` | ❌ No | Directory name for private objects (default: `private`) |
@@ -203,8 +215,13 @@ The application will be available at `http://localhost:5000` (or your configured
 | `REAPIT_CONNECT_URL` | ❌ No | Default `https://connect.reapit.cloud` |
 | `REAPIT_API_URL` | ❌ No | Default `https://platform.reapit.cloud` |
 | `REAPIT_REDIRECT_URI` | ❌ No | OAuth callback override |
-| `INTEGRATION_ENCRYPTION_KEY` | ❌ No | AES-256-GCM key for Reapit tokens (32-byte hex) |
+| `INTEGRATION_ENCRYPTION_KEY` | ❌ No | AES-256-GCM key for Reapit / WhatsApp tokens (32-byte hex) |
 | `ENABLE_REAPIT_WORKER` | ❌ No | Set `false` to disable the Reapit job worker |
+| `META_APP_ID` | ❌ No | Meta app id for WhatsApp Embedded Signup |
+| `META_APP_SECRET` | ❌ No | Meta app secret (server only; HMAC + code exchange; never expose to client) |
+| `META_WHATSAPP_CONFIG_ID` | ❌ No | Embedded Signup configuration id from Meta |
+| `META_GRAPH_API_VERSION` | ❌ No | Graph API version (default `v21.0`) |
+| `META_WEBHOOK_VERIFY_TOKEN` | ❌ No | Shared secret for Meta webhook GET verify; callback URL `/api/webhooks/whatsapp` |
 
 ## Next Steps
 

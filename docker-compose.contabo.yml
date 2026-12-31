@@ -12,6 +12,8 @@ services:
     image: ${IMAGE:-ghcr.io/nmohammed1970/inspect360:latest}
     container_name: inspect360
     restart: unless-stopped
+    # Time for running jobs to finish on a release (server/index.ts uses up to 30s).
+    stop_grace_period: 40s
     env_file:
       - /opt/inspect360/.env
     environment:
@@ -37,6 +39,29 @@ services:
       timeout: 5s
       retries: 3
       start_period: 40s
+
+  # Run by the release before the server is replaced: fails when an essential setting is missing.
+  preflight:
+    image: ${IMAGE:-ghcr.io/nmohammed1970/inspect360:latest}
+    profiles: ["preflight"]
+    restart: "no"
+    env_file:
+      - /opt/inspect360/.env
+    environment:
+      NODE_ENV: production
+    networks:
+      - caddy
+    command: ["node", "dist/index.js", "--check-settings"]
+
+  migrate:
+    image: ${IMAGE:-ghcr.io/nmohammed1970/inspect360:latest}
+    profiles: ["migrate"]
+    restart: "no"
+    env_file:
+      - /opt/inspect360/.env.migrate
+    command: ["node", "scripts/migrate.mjs"]
+    networks:
+      - caddy
 
 volumes:
   inspect360_storage:

@@ -4,18 +4,25 @@ import { db } from "../db";
 import { teamMembers } from "@shared/schema";
 import {
   acceptWorkOrderOffer,
+  isWithdrawnOffer,
   loadAcceptOfferContext,
   type TeamMemberOfferRow,
 } from "./workOrderAcceptOffers";
+import { rejectWorkOrderOffer, replyDeadline } from "./assignmentOfferService";
 import { storage } from "../storage";
+import { JOB_OFFER_LINK_MS, objectPathOf, signObjectUrl } from "../objectAccess";
+
+async function linkUnavailable(token: string, res: Response) {
+  return (await isWithdrawnOffer(token))
+    ? res.status(410).json({ message: "This job is no longer available to you. It has been offered or given to someone else." })
+    : res.status(404).json({ message: "Link is invalid or expired" });
+}
 
 export function registerPublicWorkOrderAcceptRoutes(app: Express) {
   app.get("/api/public/work-orders/accept/:token", async (req, res: Response) => {
     try {
       const loaded = await loadAcceptOfferContext(req.params.token);
-      if (!loaded) {
-        return res.status(404).json({ message: "Link is invalid or expired" });
-      }
+      if (!loaded) return linkUnavailable(req.params.token, res);
 
       const { workOrder, request, propertyName, propertyAddress, canAccept, alreadyAssigned } =
         loaded;
@@ -28,8 +35,9 @@ export function registerPublicWorkOrderAcceptRoutes(app: Express) {
         priority: request.priority,
         propertyName,
         propertyAddress,
-        photoUrls: Array.isArray(request.photoUrls) ? request.photoUrls : [],
+        photoUrls: (request.photoUrls || []).map((url) => signObjectUrl(objectPathOf(url) ?? url, JOB_OFFER_LINK_MS)),
         slaDue: workOrder.slaDue,
+        replyBy: await replyDeadline(workOrder.id, loaded.tokenRow.teamMemberId),
         canAccept,
         alreadyAssigned,
       });
@@ -42,9 +50,7 @@ export function registerPublicWorkOrderAcceptRoutes(app: Express) {
   app.post("/api/public/work-orders/accept/:token", async (req, res: Response) => {
     try {
       const loaded = await loadAcceptOfferContext(req.params.token);
-      if (!loaded) {
-        return res.status(404).json({ message: "Link is invalid or expired" });
-      }
+      if (!loaded) return linkUnavailable(req.params.token, res);
 
       if (!loaded.canAccept) {
         return res.status(409).json({
@@ -108,6 +114,31 @@ export function registerPublicWorkOrderAcceptRoutes(app: Express) {
     } catch (error: any) {
       console.error("[public wo accept POST]", error);
       res.status(500).json({ message: "Failed to accept work order" });
+    }
+  });
+
+  app.post("/api/public/work-orders/accept/:token/reject", async (req, res: Response) => {
+    try {
+      const loaded = await loadAcceptOfferContext(req.params.token);
+      if (!loaded) return linkUnavailable(req.params.token, res);
+      if (!loaded.canAccept) {
+        return res.status(409).json({
+          message: "This work order is no longer open for this offer.",
+          alreadyAssigned: true,
+        });
+      }
+      const reason = typeof req.body?.reason === "string" ? req.body.reason.trim() : "";
+      const result = await rejectWorkOrderOffer({
+        tokenRow: loaded.tokenRow,
+        reason: reason || null,
+      });
+      if (!result.ok) {
+        return res.status(409).json({ message: "Unable to reject this offer", reason: result.reason });
+      }
+      res.json({ status: "rejected", reoffered: result.reoffered });
+    } catch (error: any) {
+      console.error("[public wo reject POST]", error);
+      res.status(500).json({ message: "Failed to reject work order" });
     }
   });
 }

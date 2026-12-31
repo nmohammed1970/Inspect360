@@ -626,6 +626,31 @@ async function claimReminderLog(input: {
   }
 }
 
+/** Marks rent that was already late when its tenancy was imported. */
+const PAST_WHEN_IMPORTED = "past_when_imported";
+
+/**
+ * An imported lease can bring months of rent that may well have been paid elsewhere.
+ * It still shows as unpaid, but the tenant isn't chased about it automatically.
+ */
+export async function muteRemindersForPastRent(assignmentId: string): Promise<void> {
+  const today = startOfUtcDay(new Date());
+  const past = (await db.select().from(rentPeriods).where(eq(rentPeriods.tenantAssignmentId, assignmentId))).filter(
+    (p) => startOfUtcDay(new Date(p.dueDate)) < today,
+  );
+  if (!past.length) return;
+  await db
+    .insert(rentReminderLog)
+    .values(past.map((p) => ({
+      organizationId: p.organizationId,
+      rentPeriodId: p.id,
+      reminderType: PAST_WHEN_IMPORTED,
+      scheduledForDate: today.toISOString().slice(0, 10),
+      status: "skipped",
+    })))
+    .onConflictDoNothing();
+}
+
 async function markReminderSent(id: string) {
   await db
     .update(rentReminderLog)
@@ -801,8 +826,18 @@ export async function processScheduledRentReminders(): Promise<void> {
       allItems.push(...(await listRentPeriodsForProperty(settings.organizationId, pid)));
     }
 
+    const muted = new Set(
+      (
+        await db
+          .select({ id: rentReminderLog.rentPeriodId })
+          .from(rentReminderLog)
+          .where(and(eq(rentReminderLog.organizationId, settings.organizationId), eq(rentReminderLog.reminderType, PAST_WHEN_IMPORTED)))
+      ).map((row) => row.id),
+    );
+
     const propCache = new Map<string, string>();
     for (const item of allItems) {
+      if (muted.has(item.id)) continue;
       if (item.status === "collected" || item.status === "waived") continue;
       if (outstandingOf(item) <= 0) continue;
 

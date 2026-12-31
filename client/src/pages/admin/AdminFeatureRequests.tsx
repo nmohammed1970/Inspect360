@@ -180,7 +180,7 @@ export default function AdminFeatureRequests() {
                         <FeedbackStatusBadge status={row.status} />
                       </TableCell>
                       <TableCell className="text-sm text-muted-foreground whitespace-nowrap">
-                        {row.createdAt ? format(new Date(row.createdAt), "dd MMM yyyy") : "—"}
+                        {row.createdAt ? format(new Date(row.createdAt), "d MMM yyyy") : "—"}
                       </TableCell>
                     </TableRow>
                   ))}

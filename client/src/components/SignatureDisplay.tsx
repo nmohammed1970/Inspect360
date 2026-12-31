@@ -19,9 +19,9 @@ function formatSignedAt(signedAt?: string | Date | null): string | null {
   if (!signedAt) return null;
   const date = signedAt instanceof Date ? signedAt : new Date(signedAt);
   if (Number.isNaN(date.getTime())) return null;
-  return date.toLocaleDateString(undefined, {
+  return date.toLocaleDateString("en-GB", {
     year: "numeric",
-    month: "long",
+    month: "short",
     day: "numeric",
   });
 }

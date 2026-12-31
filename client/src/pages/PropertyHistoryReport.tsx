@@ -1,6 +1,8 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMemo, useState, type ReactNode } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import {
@@ -90,7 +92,7 @@ function formatDate(value: any): string {
   if (!value) return "";
   const d = new Date(value);
   if (Number.isNaN(d.getTime())) return "";
-  return d.toLocaleDateString();
+  return d.toLocaleDateString("en-GB", SHORT_DATE);
 }
 
 function prettyLabel(value: string | null | undefined): string {
@@ -414,37 +416,34 @@ export default function PropertyHistoryReport() {
 
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 sm:gap-4">
+      <PageHeader
+        icon={History}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-              <History className="h-6 w-6 sm:h-8 sm:w-8 text-primary flex-shrink-0" />
-              <span>Property History Report</span>
-            </h1>
-            <p className="text-xs sm:text-sm md:text-base text-muted-foreground mt-1">
-              Complete history for one property
-            </p>
-          </div>
-        </div>
-        <PdfActionButton
-          onClick={handleExportPdf}
-          pending={isExportingPdf}
-          disabled={!propertyId || isExportingPdf || isLoading}
-          className="self-start sm:self-auto"
-          variant="brand"
-          data-testid="button-export-property-history-pdf"
-        >
-          <FileDown className="mr-2 h-4 w-4" />
-          Export PDF
-        </PdfActionButton>
-      </div>
+        }
+        title="Property History Report"
+        description="Complete history for one property"
+        actions={
+          <PdfActionButton
+            onClick={handleExportPdf}
+            pending={isExportingPdf}
+            disabled={!propertyId || isExportingPdf || isLoading}
+            className="self-start sm:self-auto"
+            variant="brand"
+            data-testid="button-export-property-history-pdf"
+          >
+            <FileDown className="mr-2 h-4 w-4" />
+            Export PDF
+          </PdfActionButton>
+        }
+      />
 
-      <Card className="glass-card shadow-sm">
+      <Card className="surface-glass surface-glass-hover shadow-card">
         <CardHeader className="py-4">
           <CardTitle className="text-base">Property</CardTitle>
           <CardDescription>Choose a property to preview and export its history.</CardDescription>
@@ -467,7 +466,7 @@ export default function PropertyHistoryReport() {
       </Card>
 
       {!propertyId ? (
-        <Card className="glass-card shadow-sm">
+        <Card className="surface-glass surface-glass-hover shadow-card">
           <CardContent className="py-16 text-center text-muted-foreground">
             Select a property to load its inspection, tenant, compliance, maintenance, dispute, and asset history.
           </CardContent>
@@ -498,7 +497,7 @@ export default function PropertyHistoryReport() {
                 className="text-left"
                 onClick={() => document.getElementById(card.target)?.scrollIntoView({ behavior: "smooth", block: "start" })}
               >
-                <Card className="glass-card shadow-sm h-full transition-shadow hover:shadow-md cursor-pointer">
+                <Card className="surface-glass surface-glass-hover shadow-card h-full cursor-pointer">
                   <CardHeader className="pb-2">
                     <CardDescription>{card.label}</CardDescription>
                     <CardTitle className="text-2xl tabular-nums">{card.value}</CardTitle>

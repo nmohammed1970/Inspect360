@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Input } from "@/components/ui/input";
@@ -37,7 +38,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Link } from "wouter";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, tooManyRequests } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
 import { cn, sortByName } from "@/lib/utils";
@@ -177,7 +178,7 @@ export default function InventoryReport() {
       console.error("Export error:", error);
       toast({
         title: "Export failed",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -188,36 +189,33 @@ export default function InventoryReport() {
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 sm:gap-4">
+      <PageHeader
+        icon={Package}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-              <Package className="h-6 w-6 sm:h-8 sm:w-8 text-primary flex-shrink-0" />
-              <span>Inventory Report</span>
-            </h1>
-            <p className="text-xs sm:text-sm md:text-base text-muted-foreground mt-1">
-              Asset tracking and inventory management across blocks and properties
-            </p>
-          </div>
-        </div>
-        <PdfActionButton
-          onClick={handleExportPDF}
-          pending={isExporting}
-          disabled={isExporting || filteredInventory.length === 0}
-          className="self-start sm:self-auto"
-          variant="brand"
-          data-testid="button-export-pdf"
-        >
-          <FileDown className="mr-2 h-4 w-4" />
-          <span className="hidden sm:inline">Export PDF</span>
-          <span className="sm:hidden">Export</span>
-        </PdfActionButton>
-      </div>
+        }
+        title="Inventory Report"
+        description="Asset tracking and inventory management across blocks and properties"
+        actions={
+          <PdfActionButton
+            onClick={handleExportPDF}
+            pending={isExporting}
+            disabled={isExporting || filteredInventory.length === 0}
+            className="self-start sm:self-auto"
+            variant="brand"
+            data-testid="button-export-pdf"
+          >
+            <FileDown className="mr-2 h-4 w-4" />
+            <span className="hidden sm:inline">Export PDF</span>
+            <span className="sm:hidden">Export</span>
+          </PdfActionButton>
+        }
+      />
 
       {/* Summary Statistics */}
       <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-4">
@@ -291,7 +289,7 @@ export default function InventoryReport() {
                   <SelectItem value="all">All Properties</SelectItem>
                   {sortByName(properties).map((property) => (
                     <SelectItem key={property.id} value={property.id}>
-                      {property.unitNumber || property.address}
+                      {property.unitNumber || property.name || property.address}
                     </SelectItem>
                   ))}
                 </SelectContent>
@@ -388,7 +386,7 @@ export default function InventoryReport() {
                     <SelectItem value="all">All Properties</SelectItem>
                     {sortByName(properties).map((property) => (
                       <SelectItem key={property.id} value={property.id}>
-                        {property.unitNumber || property.address}
+                        {property.unitNumber || property.name || property.address}
                       </SelectItem>
                     ))}
                   </SelectContent>
@@ -449,7 +447,7 @@ export default function InventoryReport() {
       {/* Inventory Table */}
       <Card>
         <CardHeader>
-          <CardTitle>Asset Inventory ({filteredInventory.length})</CardTitle>
+          <CardTitle>Internal Inventory ({filteredInventory.length})</CardTitle>
         </CardHeader>
         <CardContent>
           {isLoading ? (
@@ -510,7 +508,7 @@ export default function InventoryReport() {
                             <Link href={`/properties/${asset.property.id}`}>
                               <div className="flex items-center gap-2 text-primary hover:underline cursor-pointer" data-testid={`link-property-${asset.id}`}>
                                 <Home className="h-4 w-4 flex-shrink-0" />
-                                <span className="text-sm">{asset.property.unitNumber}</span>
+                                <span className="text-sm">{asset.property.unitNumber || asset.property.name || asset.property.address || "View"}</span>
                               </div>
                             </Link>
                           ) : (
@@ -526,7 +524,7 @@ export default function InventoryReport() {
                                 ? "secondary"
                                 : "destructive"
                             }
-                            className="text-xs"
+                            className="text-xs capitalize"
                           >
                             {asset.condition || "Unknown"}
                           </Badge>
@@ -536,7 +534,7 @@ export default function InventoryReport() {
                         </TableCell>
                         <TableCell className="hidden md:table-cell">
                           {asset.createdAt ? (
-                            <span className="text-sm">{format(new Date(asset.createdAt), 'MMM d, yyyy')}</span>
+                            <span className="text-sm">{format(new Date(asset.createdAt), 'd MMM yyyy')}</span>
                           ) : (
                             <span className="text-muted-foreground text-sm">-</span>
                           )}

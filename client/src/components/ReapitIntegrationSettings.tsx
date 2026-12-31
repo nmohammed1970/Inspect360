@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -6,6 +7,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { Link as LinkIcon, RefreshCw } from "lucide-react";
+import { Link } from "wouter";
 import {
   Table,
   TableBody,
@@ -97,6 +99,7 @@ export default function ReapitIntegrationSettings() {
 
   const connected = data?.status === "connected";
   const counts = data?.counts || {};
+  const leftOut = data?.lastSync?.countersJson?.propertiesOverLimit || 0;
 
   return (
     <Card data-testid="card-reapit-integration">
@@ -134,7 +137,16 @@ export default function ReapitIntegrationSettings() {
             {data?.lastSync && (
               <p className="text-sm text-muted-foreground" data-testid="text-reapit-last-sync">
                 Last sync: {data.lastSync.status}
-                {data.lastSync.finishedAt ? ` · ${new Date(data.lastSync.finishedAt).toLocaleString()}` : ""}
+                {data.lastSync.finishedAt ? ` · ${new Date(data.lastSync.finishedAt).toLocaleString("en-GB", DATE_TIME)}` : ""}
+              </p>
+            )}
+            {leftOut > 0 && (
+              <p role="status" className="rounded-lg border p-3 text-sm" data-testid="text-reapit-left-out">
+                {leftOut === 1 ? "1 home was" : `${leftOut} homes were`} left out of the last sync because your plan is full.{" "}
+                <Link href="/billing" className="font-medium text-primary underline">
+                  Increase capacity
+                </Link>
+                , then sync again.
               </p>
             )}
             {data?.lastError && (
@@ -198,7 +210,7 @@ export default function ReapitIntegrationSettings() {
                       <TableCell>{formatEnumLabel(run.status)}</TableCell>
                       <TableCell>
                         {run.finishedAt || run.startedAt || run.createdAt
-                          ? new Date(run.finishedAt || run.startedAt || run.createdAt || "").toLocaleString()
+                          ? new Date(run.finishedAt || run.startedAt || run.createdAt || "").toLocaleString("en-GB", DATE_TIME)
                           : "—"}
                       </TableCell>
                       <TableCell className="text-muted-foreground text-xs">

@@ -6,6 +6,36 @@ import {
 } from "@shared/schema";
 import { db } from "../db";
 
+const STATUS_ORDER = [
+  "new",
+  "triaged",
+  "assigned",
+  "in_progress",
+  "awaiting_tenant",
+  "awaiting_approval",
+  "awaiting_third_party",
+  "resolved",
+  "closed",
+  "cancelled",
+  "duplicate",
+];
+
+const PRIORITY_ORDER = ["urgent", "high", "medium", "low"];
+
+function sortCountedRows(
+  rows: Array<{ key: string; count: number }>,
+  order: string[],
+): Array<{ key: string; count: number }> {
+  return [...rows].sort((left, right) => {
+    const leftIndex = order.indexOf(left.key);
+    const rightIndex = order.indexOf(right.key);
+    const leftRank = leftIndex === -1 ? order.length : leftIndex;
+    const rightRank = rightIndex === -1 ? order.length : rightIndex;
+    if (leftRank !== rightRank) return leftRank - rightRank;
+    return right.count - left.count;
+  });
+}
+
 export async function getCommunicationsAnalytics(
   organizationId: string,
   opts?: { days?: number },
@@ -70,20 +100,52 @@ export async function getCommunicationsAnalytics(
     .groupBy(communicationCases.ownerUserId, users.firstName, users.lastName)
     .orderBy(sql`count(*) filter (where ${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party')) desc`);
 
-  const attention = await db
-    .select()
+  const byStatusRows = await db
+    .select({
+      status: communicationCases.status,
+      count: sql<number>`count(*)`,
+    })
     .from(communicationCases)
+    .where(and(orgEq, sinceEq))
+    .groupBy(communicationCases.status);
+
+  const byPriorityRows = await db
+    .select({
+      priority: communicationCases.priority,
+      count: sql<number>`count(*)`,
+    })
+    .from(communicationCases)
+    .where(and(orgEq, sinceEq))
+    .groupBy(communicationCases.priority);
+
+  const isOverdue = sql<boolean>`((${communicationCases.firstResponseAt} is null and ${communicationCases.firstResponseDueAt} < now()) or (${communicationCases.resolvedAt} is null and ${communicationCases.resolutionDueAt} < now())) is true`;
+  const attention = await db
+    .select({
+      case: communicationCases,
+      overdue: isOverdue,
+      categoryKey: communicationCategories.key,
+      categoryLabel: communicationCategories.label,
+    })
+    .from(communicationCases)
+    .leftJoin(
+      communicationCategories,
+      eq(communicationCases.categoryId, communicationCategories.id),
+    )
     .where(
       and(
         orgEq,
         sql`${communicationCases.status} in ('new','triaged','assigned','in_progress','awaiting_tenant','awaiting_approval','awaiting_third_party')`,
         sql`(
           ${communicationCases.priority} = 'urgent'
-          OR (${communicationCases.firstResponseAt} is null and ${communicationCases.firstResponseDueAt} < now())
-          OR (${communicationCases.resolvedAt} is null and ${communicationCases.resolutionDueAt} < now())
+          OR ${isOverdue}
           OR ${communicationCases.ownerUserId} is null
         )`,
       ),
+    )
+    .orderBy(
+      sql`${isOverdue} desc`,
+      sql`array_position(array['urgent','high','medium','low'], ${communicationCases.priority}::text)`,
+      communicationCases.createdAt,
     )
     .limit(25);
 
@@ -138,6 +200,20 @@ export async function getCommunicationsAnalytics(
       label: r.categoryLabel || "Unknown",
       count: Number(r.count || 0),
     })),
+    byStatus: sortCountedRows(
+      byStatusRows.map((row) => ({
+        key: row.status || "unknown",
+        count: Number(row.count || 0),
+      })),
+      STATUS_ORDER,
+    ),
+    byPriority: sortCountedRows(
+      byPriorityRows.map((row) => ({
+        key: row.priority || "unknown",
+        count: Number(row.count || 0),
+      })),
+      PRIORITY_ORDER,
+    ),
     byTeam: byOwner.map((r) => ({
       ownerUserId: r.ownerUserId,
       name:
@@ -147,7 +223,7 @@ export async function getCommunicationsAnalytics(
       resolvedCount: Number(r.resolvedCount || 0),
       overdueCount: Number(r.overdueCount || 0),
     })),
-    attentionList: attention.map((c) => ({
+    attentionList: attention.map(({ case: c, overdue, categoryKey, categoryLabel }) => ({
       id: c.id,
       reference: c.reference,
       subject: c.subject,
@@ -156,6 +232,9 @@ export async function getCommunicationsAnalytics(
       ownerUserId: c.ownerUserId,
       firstResponseDueAt: c.firstResponseDueAt,
       resolutionDueAt: c.resolutionDueAt,
+      overdue,
+      categoryKey,
+      categoryLabel,
     })),
   };
 }

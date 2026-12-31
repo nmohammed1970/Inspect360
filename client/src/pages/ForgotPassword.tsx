@@ -88,7 +88,7 @@ export default function ForgotPassword({ portal }: ForgotPasswordProps) {
   return (
     <div className="flex min-h-dvh lg:h-dvh">
       {/* Left Column - Form */}
-      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 bg-background">
+      <div className="flex flex-1 items-start justify-center overflow-y-auto max-h-dvh p-4 md:p-8 app-canvas">
         <div className="w-full max-w-md py-4 sm:py-8">
           <div className="flex justify-center mb-6 sm:mb-8">
             <img src={BRAND_LOGO_MASTER} alt="Inspect360" className="h-12 sm:h-14 w-auto object-contain" />

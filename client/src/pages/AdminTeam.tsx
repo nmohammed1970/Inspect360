@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState } from "react";
 import { useLocation } from "wouter";
@@ -6,7 +7,11 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
-import { Plus, Trash2, Edit, Eye, EyeOff } from "lucide-react";
+import { postJson } from "@/lib/billing";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Plus, Trash2, Edit, Eye, EyeOff, Users } from "lucide-react";
+import { PageHeader } from "@/components/PageHeader";
 import {
   Table,
   TableBody,
@@ -41,6 +46,7 @@ export default function AdminTeam() {
     firstName: "",
     lastName: "",
   });
+  const [permissions, setPermissions] = useState({ canManagePricing: false, canManageSales: false });
   const [showCreatePassword, setShowCreatePassword] = useState(false);
   const [showEditPassword, setShowEditPassword] = useState(false);
 
@@ -51,7 +57,7 @@ export default function AdminTeam() {
   });
 
   // Fetch current admin user to identify "You" in the list
-  const { data: currentAdmin } = useQuery({
+  const { data: currentAdmin } = useQuery<{ id: string; canManagePricing: boolean }>({
     queryKey: ["/api/admin/me"],
     retry: false,
     throwOnError: false,
@@ -99,7 +105,17 @@ export default function AdminTeam() {
         body: JSON.stringify(data),
         credentials: "include",
       });
-      if (!response.ok) throw new Error("Failed to update admin");
+      if (!response.ok) {
+        const error = await response.json();
+        throw new Error(error.message || "Failed to update admin");
+      }
+      const changed =
+        permissions.canManagePricing !== selectedAdmin.canManagePricing ||
+        permissions.canManageSales !== selectedAdmin.canManageSales;
+      if (currentAdmin?.canManagePricing && changed) {
+        await postJson(`/api/admin/team/${id}/permissions`, permissions, "PUT");
+        await queryClient.invalidateQueries({ queryKey: ["/api/admin/me"] });
+      }
       return response.json();
     },
     onSuccess: async () => {
@@ -108,6 +124,13 @@ export default function AdminTeam() {
       toast({
         title: "Admin Updated",
         description: "Admin user has been updated successfully",
+      });
+    },
+    onError: (error: any) => {
+      toast({
+        variant: "destructive",
+        title: "Update Failed",
+        description: error.message,
       });
     },
   });
@@ -155,6 +178,7 @@ export default function AdminTeam() {
       firstName: admin.firstName,
       lastName: admin.lastName,
     });
+    setPermissions({ canManagePricing: admin.canManagePricing, canManageSales: admin.canManageSales });
     setEditDialog(true);
   };
 
@@ -190,19 +214,18 @@ export default function AdminTeam() {
   return (
     <>
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-        <Card className="min-w-0 overflow-hidden">
-          <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between space-y-0 pb-4">
-            <div className="min-w-0">
-              <CardTitle>Admin Users</CardTitle>
-              <CardDescription>
-                Manage admin accounts with access to this dashboard
-              </CardDescription>
-            </div>
-            <Button onClick={handleCreateClick} data-testid="button-create-admin" className="shrink-0 w-full sm:w-auto">
+        <PageHeader
+          icon={Users}
+          title="Admin Users"
+          description="Manage admin accounts with access to this dashboard"
+          actions={
+            <Button onClick={handleCreateClick} data-testid="button-create-admin">
               <Plus className="w-4 h-4 mr-2" />
               Add Admin
             </Button>
-          </CardHeader>
+          }
+        />
+        <Card className="min-w-0 overflow-hidden">
           <CardContent className="p-0 min-w-0">
             <div className="overflow-x-auto min-w-0">
             <Table className="min-w-[320px] [&_th]:bg-muted/40 [&_td]:py-3">
@@ -235,11 +258,15 @@ export default function AdminTeam() {
                         {currentAdmin?.id === admin.id && (
                           <span className="ml-2 text-xs text-muted-foreground">(You)</span>
                         )}
+                        <div className="mt-1 flex flex-wrap gap-1">
+                          {admin.canManagePricing ? <Badge variant="secondary">Pricing</Badge> : null}
+                          {admin.canManageSales ? <Badge variant="secondary">Sales</Badge> : null}
+                        </div>
                         <div className={cn("sm:hidden text-xs text-muted-foreground mt-0.5", textBreak)}>{admin.email}</div>
                       </TableCell>
                       <TableCell className={cn("hidden sm:table-cell", textBreak)}>{admin.email}</TableCell>
                       <TableCell className="hidden md:table-cell text-sm text-muted-foreground whitespace-nowrap">
-                        {new Date(admin.createdAt).toLocaleDateString()}
+                        {new Date(admin.createdAt).toLocaleDateString("en-GB", SHORT_DATE)}
                       </TableCell>
                       <TableCell className="text-right space-x-2 whitespace-nowrap">
                         <Button
@@ -413,6 +440,30 @@ export default function AdminTeam() {
                 </button>
               </div>
             </div>
+            <fieldset className="space-y-3 border-t pt-4" disabled={!currentAdmin?.canManagePricing}>
+              <legend className="sr-only">Billing access</legend>
+              {([
+                ["canManagePricing", "Pricing access", "Prices, contracts, credit changes and billing reports"],
+                ["canManageSales", "Sales access", "Enterprise enquiries and contact details"],
+              ] as const).map(([key, label, hint]) => (
+                <div key={key} className="flex items-start gap-2">
+                  <Checkbox
+                    id={`admin-${key}`}
+                    className="mt-0.5"
+                    checked={permissions[key]}
+                    onCheckedChange={(v) => setPermissions((p) => ({ ...p, [key]: v === true }))}
+                    data-testid={`checkbox-${key}`}
+                  />
+                  <Label htmlFor={`admin-${key}`} className="font-normal leading-snug">
+                    {label}
+                    <span className="block text-xs text-muted-foreground">{hint}</span>
+                  </Label>
+                </div>
+              ))}
+              {currentAdmin?.canManagePricing ? null : (
+                <p className="text-xs text-muted-foreground">Only an admin with pricing access can change these.</p>
+              )}
+            </fieldset>
           </div>
           <DialogFooter className={dialogFooterSticky}>
             <Button variant="outline" onClick={() => setEditDialog(false)}>

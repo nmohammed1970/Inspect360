@@ -733,7 +733,7 @@ export default function Analytics() {
           <div className="h-px flex-1 bg-border" />
         </div>
         <div className="grid gap-4 grid-cols-1 md:grid-cols-3">
-          <Card data-testid="card-priority-distribution" className="shadow-sm">
+          <Card data-testid="card-priority-distribution" className="surface-glass-panel surface-glass-hover shadow-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Priority distribution</CardTitle>
               <CardDescription>By urgency across filtered work orders</CardDescription>
@@ -770,7 +770,7 @@ export default function Analytics() {
             </CardContent>
           </Card>
 
-          <Card data-testid="card-category-distribution" className="shadow-sm">
+          <Card data-testid="card-category-distribution" className="surface-glass-panel surface-glass-hover shadow-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Category distribution</CardTitle>
               <CardDescription>Request categories on the board</CardDescription>
@@ -794,7 +794,7 @@ export default function Analytics() {
             </CardContent>
           </Card>
 
-          <Card data-testid="card-avg-resolution-time" className="shadow-sm">
+          <Card data-testid="card-avg-resolution-time" className="surface-glass-panel surface-glass-hover shadow-card">
             <CardHeader className="pb-3">
               <CardTitle className="text-base">Performance</CardTitle>
               <CardDescription>Resolution speed and completion</CardDescription>
@@ -1006,7 +1006,7 @@ export default function Analytics() {
                     <div>
                       <p className="font-medium">Work order created</p>
                       <p className="text-muted-foreground">
-                        {format(new Date(selectedWorkOrder.createdAt), "MMM d, yyyy 'at' h:mm a")}
+                        {format(new Date(selectedWorkOrder.createdAt), "d MMM yyyy, HH:mm")}
                       </p>
                     </div>
                   </div>
@@ -1024,7 +1024,7 @@ export default function Analytics() {
                       <div>
                         <p className="font-medium">{log.note}</p>
                         <p className="text-muted-foreground">
-                          {format(new Date(log.createdAt), "MMM d, yyyy 'at' h:mm a")}
+                          {format(new Date(log.createdAt), "d MMM yyyy, HH:mm")}
                           {log.timeSpentMinutes && ` - ${log.timeSpentMinutes} min`}
                         </p>
                       </div>
@@ -1044,7 +1044,7 @@ export default function Analytics() {
                     <div>
                       <p className="font-medium">Last updated</p>
                       <p className="text-muted-foreground">
-                        {format(new Date(selectedWorkOrder.updatedAt), "MMM d, yyyy 'at' h:mm a")}
+                        {format(new Date(selectedWorkOrder.updatedAt), "d MMM yyyy, HH:mm")}
                       </p>
                     </div>
                   </div>

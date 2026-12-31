@@ -27,7 +27,7 @@ export function PortfolioDataTable({
   return (
     <div
       className={cn(
-        "overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm",
+        "overflow-hidden surface-glass-panel shadow-card",
         className,
       )}
     >

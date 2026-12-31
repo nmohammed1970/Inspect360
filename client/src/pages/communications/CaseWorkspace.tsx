@@ -29,6 +29,8 @@ import {
   communicationCaseStatusTone,
   priorityTone,
 } from "@shared/statusPriorityStyles";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 type CaseDetail = {
   case: {
@@ -81,7 +83,7 @@ type CaseDetail = {
 function stamp(iso?: string | null) {
   if (!iso) return "";
   try {
-    return format(new Date(iso), "dd MMM yyyy HH:mm");
+    return format(new Date(iso), "d MMM yyyy, HH:mm");
   } catch {
     return "";
   }
@@ -432,6 +434,14 @@ export default function CaseWorkspace() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-5 md:space-y-6", pagePad)}>
+      <div className="space-y-3 surface-glass-panel p-3">
+        <IvyCueStrip
+          contextType="communications"
+          contextId={c.id}
+          paramOverlay={{ version: c.version, ownerUserId: user?.id }}
+        />
+        <IvyEntityLiveFlow communicationCaseId={c.id} />
+      </div>
       <PageHeader
         icon={MessageSquare}
         title={c.subject}
@@ -472,7 +482,7 @@ export default function CaseWorkspace() {
         }
       />
 
-      <div className="rounded-xl border border-border/70 bg-card shadow-sm px-4 py-3.5 space-y-3">
+      <div className="surface-glass rounded-card px-4 py-3.5 space-y-3">
         <div className="flex flex-wrap items-center gap-2">
           <StatusBadge tone={communicationCaseStatusTone(c.status)}>
             {prettyLabel(c.status)}
@@ -502,7 +512,7 @@ export default function CaseWorkspace() {
                   : "border-border/60 bg-muted/30",
               )}
             >
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+              <p className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                 <Clock className="h-3 w-3" />
                 First response
               </p>
@@ -526,7 +536,7 @@ export default function CaseWorkspace() {
                   : "border-border/60 bg-muted/30",
               )}
             >
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+              <p className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                 <Clock className="h-3 w-3" />
                 Resolution due
               </p>
@@ -543,7 +553,7 @@ export default function CaseWorkspace() {
           ) : null}
           {c.summary ? (
             <div className="rounded-lg border border-border/60 bg-muted/30 px-3 py-2 sm:col-span-2 lg:col-span-1">
-              <p className="text-[11px] font-medium uppercase tracking-wide text-muted-foreground flex items-center gap-1">
+              <p className="text-xs font-medium text-muted-foreground flex items-center gap-1">
                 <Building2 className="h-3 w-3" />
                 Summary
               </p>
@@ -562,7 +572,7 @@ export default function CaseWorkspace() {
               <TabsTrigger value="audit">Audit</TabsTrigger>
             </TabsList>
             <TabsContent value="conversation" className="space-y-3 mt-3">
-              <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-3 max-h-[28rem] overflow-y-auto">
+              <div className="surface-glass rounded-card p-3.5 space-y-3 max-h-[28rem] overflow-y-auto">
                 {tenantMessages.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-6 text-center">
                     No tenant-visible messages yet.
@@ -602,8 +612,8 @@ export default function CaseWorkspace() {
                   })
                 )}
               </div>
-              <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-3">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+              <div className="surface-glass rounded-card p-3.5 space-y-3">
+                <p className="text-xs font-semibold text-muted-foreground">
                   Reply to tenant
                 </p>
                 <Textarea
@@ -646,7 +656,7 @@ export default function CaseWorkspace() {
                   ))
                 )}
               </div>
-              <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-3">
+              <div className="surface-glass rounded-card p-3.5 space-y-3">
                 <Textarea
                   placeholder="Add internal note"
                   value={note}
@@ -663,7 +673,7 @@ export default function CaseWorkspace() {
               </div>
             </TabsContent>
             <TabsContent value="audit" className="mt-3">
-              <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2 max-h-[28rem] overflow-y-auto text-sm">
+              <div className="surface-glass rounded-card p-3.5 space-y-2 max-h-[28rem] overflow-y-auto text-sm">
                 {(auditQuery.data || []).map((e) => (
                   <div
                     key={e.id}
@@ -689,12 +699,30 @@ export default function CaseWorkspace() {
             <div className="rounded-xl border border-teal-200 bg-teal-50/40 shadow-sm p-3.5 space-y-2">
               <div className="flex items-center gap-2 text-sm font-semibold">
                 <Sparkles className="w-4 h-4 text-teal-700" />
-                AI suggested triage
+                IVY triage suggestion
               </div>
               <p className="text-xs text-muted-foreground">
-                Never auto-applied. Confidence{" "}
+                Employee-directed — never auto-sent. Confidence{" "}
                 {Math.round((suggestion.confidence || 0) * 100)}% · {suggestion.model}
               </p>
+              <div className="flex flex-wrap gap-1.5">
+                {suggestion.categoryKey ? (
+                  <StatusBadge tone="info">{prettyLabel(suggestion.categoryKey)}</StatusBadge>
+                ) : null}
+                {suggestion.priority ? (
+                  <StatusBadge tone={priorityTone(suggestion.priority)}>
+                    {suggestion.priority} risk
+                  </StatusBadge>
+                ) : null}
+                {suggestion.forceHumanEscalate ? (
+                  <StatusBadge tone="critical">Force human</StatusBadge>
+                ) : null}
+                {!c.tenantId ? (
+                  <StatusBadge tone="warning">Identity review</StatusBadge>
+                ) : (
+                  <StatusBadge tone="success">Identity known</StatusBadge>
+                )}
+              </div>
               <p className="text-sm">{suggestion.summary}</p>
               {suggestion.draftReply ? (
                 <p className="text-xs whitespace-pre-wrap rounded-lg border border-teal-100 bg-white/80 p-2.5">
@@ -722,7 +750,7 @@ export default function CaseWorkspace() {
             </div>
           ) : null}
 
-          <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2.5">
+          <div className="surface-glass rounded-card p-3.5 space-y-2.5">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <CheckSquare className="w-4 h-4 text-teal-700" /> Actions
             </div>
@@ -775,7 +803,7 @@ export default function CaseWorkspace() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2.5">
+          <div className="surface-glass rounded-card p-3.5 space-y-2.5">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <ShieldCheck className="w-4 h-4 text-amber-700" /> Approvals
             </div>
@@ -828,7 +856,7 @@ export default function CaseWorkspace() {
             </Button>
           </div>
 
-          <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2.5">
+          <div className="surface-glass rounded-card p-3.5 space-y-2.5">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Link2 className="w-4 h-4 text-sky-700" /> Linked records
             </div>
@@ -905,7 +933,7 @@ export default function CaseWorkspace() {
             </div>
           </div>
 
-          <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2.5">
+          <div className="surface-glass rounded-card p-3.5 space-y-2.5">
             <div className="flex items-center gap-2 text-sm font-semibold">
               <Phone className="w-4 h-4 text-sky-700" /> Log phone / email / WhatsApp
             </div>
@@ -941,7 +969,7 @@ export default function CaseWorkspace() {
           </div>
 
           {!["resolved", "closed"].includes(c.status) ? (
-            <div className="rounded-xl border border-border/70 bg-card shadow-sm p-3.5 space-y-2.5">
+            <div className="surface-glass rounded-card p-3.5 space-y-2.5">
               <label className="text-sm font-semibold">Resolution summary</label>
               <p className="text-[11px] text-muted-foreground">
                 Required before Resolve. Shown on the closed case record.

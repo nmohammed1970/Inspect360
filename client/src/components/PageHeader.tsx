@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import type { ReactNode, ComponentType, SVGProps } from "react";
 import { cn } from "@/lib/utils";
 
@@ -31,17 +32,17 @@ export function PageHeader({
 }: PageHeaderProps) {
   return (
     <div className={cn("space-y-3 min-w-0 mb-1", className)}>
-      {leading}
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
-        <div className="flex min-w-0 flex-1 items-start gap-3">
+      {leading ? <div className="-ml-3">{leading}</div> : null}
+      <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap sm:items-center sm:justify-between sm:gap-4">
+        <div className="flex min-w-0 flex-1 items-center gap-3 sm:min-w-[300px]">
           {Icon ? (
-            <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-border/80 bg-card text-primary shadow-sm">
-              <Icon className="h-4.5 w-4.5 h-[18px] w-[18px]" aria-hidden />
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[#CFF4F1] text-[#027A74] dark:bg-white/10 max-sm:hidden">
+              <Icon className="h-[22px] w-[22px]" aria-hidden />
             </div>
           ) : null}
           <div className="min-w-0 flex-1">
             <h1
-              className="text-xl font-bold tracking-tight font-heading text-foreground text-balance break-words md:text-2xl lg:text-[1.65rem]"
+              className="text-xl font-semibold leading-snug tracking-normal text-foreground text-balance break-words sm:text-2xl"
               data-testid={titleTestId}
             >
               {title}
@@ -53,6 +54,7 @@ export function PageHeader({
             ) : null}
           </div>
         </div>
+        <HeaderArt />
         {actions ? (
           <div className="flex w-full flex-wrap items-center gap-2 sm:w-auto sm:shrink-0 sm:justify-end">
             {actions}

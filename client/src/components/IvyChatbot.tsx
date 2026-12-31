@@ -1,253 +1,239 @@
-import { useState, useRef, useEffect } from "react";
-import { useMutation } from "@tanstack/react-query";
-import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
-import { Input } from "@/components/ui/input";
-import { ScrollArea } from "@/components/ui/scroll-area";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
-import { Send, Loader2, X, Sparkles, Trash2 } from "lucide-react";
-import { useToast } from "@/hooks/use-toast";
+import { useEffect, useMemo, useState } from "react";
+import { useLocation } from "wouter";
+import { useQuery } from "@tanstack/react-query";
+import { useAuth } from "@/hooks/useAuth";
 import { apiRequest } from "@/lib/queryClient";
-import { Avatar, AvatarFallback } from "@/components/ui/avatar";
+import { IvyCharacter } from "@/components/ivy/IvyCharacter";
 import {
-  Tooltip,
-  TooltipContent,
-  TooltipTrigger,
-} from "@/components/ui/tooltip";
-import { ChatMarkdown } from "@/components/ChatMarkdown";
+  IvyDigitalEmployeePanel,
+  readPanelExpandedDefault,
+} from "@/components/ivy/IvyDigitalEmployeePanel";
+import {
+  IvyIntro,
+  IvyTips,
+  shouldShowIvyIntro,
+  shouldShowIvyTips,
+} from "@/components/ivy/intro/IvyIntro";
+import { deriveIvyMood, moodToCharacterState } from "@/components/ivy/deriveIvyMood";
+import { resolveIvyPageContext } from "@/components/ivy/IvyPageContext";
+import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
+import { cn } from "@/lib/utils";
 
-interface Message {
-  id: string;
-  role: "user" | "assistant";
-  content: string;
-  timestamp: Date;
-}
+const IVY_FAB_ROLES = new Set(["owner", "clerk", "compliance", "maintenance_admin"]);
 
+/**
+ * Global IVY Digital Employee — Charlie-layout FAB + floating panel.
+ * IvyCharacter artwork is unchanged; only reuse.
+ */
 export function IvyChatbot() {
+  const { user } = useAuth();
+  const [location] = useLocation();
+  const [search, setSearch] = useState(() =>
+    typeof window !== "undefined" ? window.location.search.replace(/^\?/, "") : "",
+  );
   const [isOpen, setIsOpen] = useState(false);
-  const [message, setMessage] = useState("");
-  const [messages, setMessages] = useState<Message[]>([]);
-  const scrollRef = useRef<HTMLDivElement>(null);
-  const { toast } = useToast();
+  const [expanded, setExpanded] = useState(readPanelExpandedDefault);
+  const [showIntro, setShowIntro] = useState(false);
+  const [showTips, setShowTips] = useState(false);
+  const [fabTipVisible, setFabTipVisible] = useState(false);
+  const [idleMs, setIdleMs] = useState(0);
 
-  const sendMessageMutation = useMutation({
-    mutationFn: async ({ message }: { message: string }) => {
-      const response = await apiRequest("POST", "/api/ivy/chat", {
-        message,
-        history: messages.slice(-10).map(m => ({ role: m.role, content: m.content })),
-      });
-      return response.json();
-    },
-    onSuccess: (data) => {
-      setMessages(prev => [...prev, {
-        id: Date.now().toString(),
-        role: "assistant",
-        content: data.response,
-        timestamp: new Date(),
-      }]);
-      setMessage("");
-    },
-    onError: (error: any) => {
-      toast({
-        variant: "destructive",
-        title: "Message Failed",
-        description: error.message || "Failed to send message to Ivy",
-      });
-    },
+  const roleOk = !!user?.role && IVY_FAB_ROLES.has(user.role);
+  // Include query string so tabs like /maintenance?tab=work-orders resolve correctly
+  const page = useMemo(() => {
+    return resolveIvyPageContext(search ? `${location}?${search}` : location);
+  }, [location, search]);
+
+  const { data: status } = useQuery<{ enabled: boolean }>({
+    queryKey: ["/api/ivy/status"],
+    queryFn: async () => (await apiRequest("GET", "/api/ivy/status")).json(),
+    enabled: roleOk,
+    retry: false,
+  });
+
+  const { data: usage } = useQuery<{ asksToday?: number }>({
+    queryKey: ["/api/ivy/usage/today"],
+    queryFn: async () => (await apiRequest("GET", "/api/ivy/usage/today")).json(),
+    enabled: roleOk && !!status?.enabled,
+    staleTime: 30_000,
+    retry: false,
+  });
+
+  const attentionQuery = useMemo(() => {
+    const params = new URLSearchParams();
+    if (page.pageKey) params.set("pageKey", page.pageKey);
+    if (page.contextType) params.set("contextType", page.contextType);
+    if (page.contextId) params.set("contextId", page.contextId);
+    if (page.path) params.set("path", page.path);
+    if (page.pageKey === "property" || page.pageKey === "property_form" || page.pageKey === "property_tenants") {
+      if (page.contextId) params.set("propertyId", page.contextId);
+    }
+    const qs = params.toString();
+    return qs ? `/api/ivy/attention?${qs}` : "/api/ivy/attention";
+  }, [page.pageKey, page.contextType, page.contextId, page.path]);
+
+  const { data: attention, refetch: refetchAttention, isLoading: attentionLoading } = useQuery<{
+    highCount?: number;
+    total?: number;
+    items?: DockAttentionItem[];
+  }>({
+    queryKey: ["/api/ivy/attention", attentionQuery],
+    queryFn: async () => (await apiRequest("GET", attentionQuery)).json(),
+    enabled: roleOk && !!status?.enabled,
+    refetchInterval: 60_000,
+    staleTime: 30_000,
+    retry: false,
   });
 
   useEffect(() => {
-    if (scrollRef.current) {
-      scrollRef.current.scrollTop = scrollRef.current.scrollHeight;
-    }
-  }, [messages]);
-
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!message.trim() || sendMessageMutation.isPending) return;
-
-    const userMessage: Message = {
-      id: Date.now().toString(),
-      role: "user",
-      content: message.trim(),
-      timestamp: new Date(),
+    if (!roleOk || !status?.enabled) return;
+    const onVisible = () => {
+      if (document.visibilityState === "visible") void refetchAttention();
     };
-    setMessages(prev => [...prev, userMessage]);
-    sendMessageMutation.mutate({ message: message.trim() });
-  };
+    document.addEventListener("visibilitychange", onVisible);
+    return () => document.removeEventListener("visibilitychange", onVisible);
+  }, [roleOk, status?.enabled, refetchAttention]);
 
-  const handleClearChat = () => {
-    setMessages([]);
-  };
+  const highCount = Math.max(0, Number(attention?.highCount || 0));
+  const badgeLabel = highCount > 9 ? "9+" : highCount > 0 ? String(highCount) : null;
+  const attentionItems = Array.isArray(attention?.items) ? attention!.items! : [];
 
-  const IvyAvatar = () => (
-    <Avatar className="h-10 w-10 border-2 border-primary/20">
-      <AvatarFallback className="bg-gradient-to-br from-primary via-teal-400 to-emerald-400 text-white font-semibold text-sm">
-        <Sparkles className="h-5 w-5" />
-      </AvatarFallback>
-    </Avatar>
-  );
+  useEffect(() => {
+    const syncSearch = () => {
+      const next = window.location.search.replace(/^\?/, "");
+      setSearch((prev) => (prev === next ? prev : next));
+    };
+    syncSearch();
+    window.addEventListener("popstate", syncSearch);
+    const timer = window.setInterval(syncSearch, 400);
+    return () => {
+      window.removeEventListener("popstate", syncSearch);
+      window.clearInterval(timer);
+    };
+  }, [location]);
+
+  useEffect(() => {
+    if (!roleOk || !status?.enabled) return;
+    setShowIntro(shouldShowIvyIntro());
+    setShowTips(shouldShowIvyTips());
+  }, [roleOk, status?.enabled]);
+
+  useEffect(() => {
+    if (isOpen) {
+      setIdleMs(0);
+      return;
+    }
+    const t = window.setInterval(() => setIdleMs((ms) => ms + 5_000), 5_000);
+    return () => window.clearInterval(t);
+  }, [isOpen]);
+
+  const fabMood = deriveIvyMood({ highCount, idleMs });
+  const fabState = moodToCharacterState(fabMood);
+  const showFabTip = fabTipVisible && !showTips;
+
+  if (!roleOk) return null;
 
   return (
     <>
-      <Tooltip>
-        <TooltipTrigger asChild>
-          <button
-            onClick={() => setIsOpen(true)}
-            className="fixed bottom-6 right-6 h-14 w-14 rounded-full shadow-2xl z-[99999] bg-gradient-to-br from-primary via-teal-500 to-emerald-500 hover:from-primary/90 hover:via-teal-500/90 hover:to-emerald-500/90 border-2 border-white/30 flex items-center justify-center cursor-pointer transition-transform hover:scale-105"
-            data-testid="button-ivy-open"
-            style={{ minWidth: '56px', minHeight: '56px' }}
-          >
-            <Sparkles className="h-6 w-6 text-white" />
-          </button>
-        </TooltipTrigger>
-        <TooltipContent side="left">
-          <p>Ask Ivy — your AI operations assistant</p>
-        </TooltipContent>
-      </Tooltip>
+      {showIntro ? (
+        <IvyIntro
+          open
+          onDone={() => {
+            setShowIntro(false);
+            setShowTips(shouldShowIvyTips());
+          }}
+        />
+      ) : null}
 
-      <Dialog open={isOpen} onOpenChange={setIsOpen}>
-        <DialogContent hideCloseButton className="max-w-2xl h-[600px] p-0 flex flex-col">
-          <DialogHeader className="px-6 py-4 border-b bg-gradient-to-r from-primary/5 via-teal-500/5 to-emerald-500/5">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-3">
-                <IvyAvatar />
-                <div>
-                  <DialogTitle className="flex items-center gap-2">
-                    Ivy
-                    <span className="text-xs font-normal px-2 py-0.5 rounded-full bg-primary/10 text-primary">AI Assistant</span>
-                  </DialogTitle>
-                  <p className="text-sm text-muted-foreground">Your Operations Assistant</p>
-                </div>
-              </div>
-              <div className="flex items-center gap-2">
-                {messages.length > 0 && (
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    onClick={handleClearChat}
-                    title="Clear chat"
-                    data-testid="button-ivy-clear"
-                  >
-                    <Trash2 className="h-4 w-4 text-destructive" />
-                  </Button>
-                )}
-                <Button
-                  variant="ghost"
-                  size="icon"
-                  onClick={() => setIsOpen(false)}
-                  data-testid="button-ivy-close"
-                >
-                  <X className="h-4 w-4" />
-                </Button>
-              </div>
-            </div>
-          </DialogHeader>
-
-          <ScrollArea className="flex-1 p-6" ref={scrollRef}>
-            {messages.length === 0 ? (
-              <div className="flex flex-col items-center justify-center h-full text-center space-y-4 py-12">
-                <div className="h-20 w-20 rounded-full bg-gradient-to-br from-primary via-teal-400 to-emerald-400 flex items-center justify-center">
-                  <Sparkles className="h-10 w-10 text-white" />
-                </div>
-                <div>
-                  <h3 className="text-lg font-semibold">Hi, I'm Ivy!</h3>
-                  <p className="text-muted-foreground mt-1 max-w-sm">
-                    I can help you with properties, inspections, compliance, maintenance, teams, contacts, work orders, inventory, and community. Ask me anything about your BTR operations.
-                  </p>
-                </div>
-                <div className="grid grid-cols-2 gap-2 mt-4">
-                  {[
-                    "What inspections are overdue?",
-                    "Show me compliance status",
-                    "How many maintenance requests are open?",
-                    "List properties needing attention",
-                  ].map((suggestion) => (
-                    <Button
-                      key={suggestion}
-                      variant="outline"
-                      size="sm"
-                      className="text-xs h-auto py-2 px-3 whitespace-normal text-left"
-                      onClick={() => {
-                        setMessage(suggestion);
-                      }}
-                      data-testid={`button-suggestion-${suggestion.slice(0, 20)}`}
-                    >
-                      {suggestion}
-                    </Button>
-                  ))}
-                </div>
-              </div>
-            ) : (
-              <div className="space-y-4">
-                {messages.map((msg) => (
-                  <div
-                    key={msg.id}
-                    className={`flex gap-3 ${msg.role === "user" ? "flex-row-reverse" : ""}`}
-                  >
-                    {msg.role === "assistant" ? (
-                      <IvyAvatar />
-                    ) : (
-                      <Avatar className="h-10 w-10">
-                        <AvatarFallback className="bg-muted">You</AvatarFallback>
-                      </Avatar>
-                    )}
-                    <Card
-                      className={`p-3 max-w-[80%] ${
-                        msg.role === "user"
-                          ? "bg-primary text-primary-foreground"
-                          : "bg-muted"
-                      }`}
-                    >
-                      {msg.role === "assistant" ? (
-                        <ChatMarkdown content={msg.content} />
-                      ) : (
-                        <p className="text-sm whitespace-pre-wrap">{msg.content}</p>
-                      )}
-                    </Card>
-                  </div>
-                ))}
-                {sendMessageMutation.isPending && (
-                  <div className="flex gap-3">
-                    <IvyAvatar />
-                    <Card className="p-3 bg-muted">
-                      <div className="flex items-center gap-2">
-                        <Loader2 className="h-4 w-4 animate-spin" />
-                        <span className="text-sm text-muted-foreground">Ivy is thinking...</span>
-                      </div>
-                    </Card>
-                  </div>
-                )}
-              </div>
+      {!isOpen ? (
+        <div className="pointer-events-none fixed bottom-6 right-6 z-[99999]">
+          <span
+            className={cn(
+              "absolute bottom-full right-0 mb-2 w-max max-w-[200px] rounded-2xl bg-[color:var(--brand-deep-navy)] px-3 py-2 text-left text-xs text-white shadow-lg",
+              "pointer-events-none transition-opacity duration-150",
+              showFabTip ? "opacity-100" : "opacity-0",
             )}
-          </ScrollArea>
-
-          <div className="p-4 border-t">
-            <form onSubmit={handleSubmit} className="flex gap-2">
-              <Input
-                placeholder="Ask Ivy about your BTR operations..."
-                value={message}
-                onChange={(e) => setMessage(e.target.value)}
-                disabled={sendMessageMutation.isPending}
-                className="flex-1"
-                data-testid="input-ivy-message"
-              />
-              <Button
-                type="submit"
-                disabled={!message.trim() || sendMessageMutation.isPending}
-                className="bg-gradient-to-r from-primary to-teal-500"
-                data-testid="button-ivy-send"
+            data-testid="ivy-fab-tip"
+            aria-hidden
+          >
+            <span className="font-medium">Hi, I&apos;m IVY.</span>
+            <span className="mt-0.5 block text-white/80">Ask me anything about operations.</span>
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              setFabTipVisible(false);
+              setIsOpen(true);
+            }}
+            onPointerEnter={(event) => {
+              if (event.pointerType === "mouse") setFabTipVisible(true);
+            }}
+            onPointerLeave={() => setFabTipVisible(false)}
+            onFocus={(event) => {
+              if (event.currentTarget.matches(":focus-visible")) setFabTipVisible(true);
+            }}
+            onBlur={() => setFabTipVisible(false)}
+            className={cn(
+              "pointer-events-auto relative h-[4.75rem] w-[4.75rem] rounded-full",
+              "flex items-center justify-center overflow-visible",
+              "bg-gradient-to-b from-white via-[color:var(--brand-mist,#e5f8f7)] to-[#d7f3f1]",
+              "border-[3px] border-white",
+              "shadow-[0_10px_28px_rgba(0,51,78,0.18),0_2px_8px_rgba(0,189,184,0.18),inset_0_1px_0_rgba(255,255,255,0.9)]",
+              "cursor-pointer transition-transform duration-200 hover:scale-105",
+              "focus-visible:outline-none focus-visible:ring-4 focus-visible:ring-primary/25",
+            )}
+            style={{ minWidth: 76, minHeight: 76 }}
+            data-testid="button-ivy-open"
+            aria-label={
+              badgeLabel
+                ? `Open IVY Digital Employee. ${badgeLabel} high-priority items need attention.`
+                : "Open IVY Digital Employee. Hi, I'm IVY. Ask me anything about operations."
+            }
+          >
+            <span
+              className="pointer-events-none absolute inset-1 rounded-full bg-[radial-gradient(circle_at_35%_28%,rgba(255,255,255,0.95),transparent_55%)]"
+              aria-hidden
+            />
+            <span className="relative z-[1] drop-shadow-[0_2px_4px_rgba(0,51,78,0.12)]">
+              <IvyCharacter state={fabState} size="lg" />
+            </span>
+            {badgeLabel ? (
+              <span
+                className="absolute -top-0.5 -right-0.5 z-[2] min-w-[1.35rem] h-5 px-1.5 rounded-full bg-destructive text-destructive-foreground text-[10px] font-bold flex items-center justify-center border-2 border-white shadow-md"
+                data-testid="ivy-fab-badge"
               >
-                {sendMessageMutation.isPending ? (
-                  <Loader2 className="h-4 w-4 animate-spin" />
-                ) : (
-                  <Send className="h-4 w-4" />
-                )}
-              </Button>
-            </form>
-          </div>
-        </DialogContent>
-      </Dialog>
+                {badgeLabel}
+              </span>
+            ) : (
+              <span className="absolute bottom-1 right-1 z-[2] h-3 w-3 rounded-full border-2 border-white bg-[color:var(--brand-success)] shadow-sm" />
+            )}
+          </button>
+        </div>
+      ) : null}
+
+      {/* Attention items are announced by the badge only, so nothing covers the page; they open in the panel. */}
+      {status?.enabled && !isOpen && !showIntro && showTips ? (
+        <IvyTips visible onDismiss={() => setShowTips(false)} />
+      ) : null}
+
+      <IvyDigitalEmployeePanel
+        open={isOpen}
+        onClose={() => {
+          setIsOpen(false);
+          setExpanded(false);
+        }}
+        onMinimize={() => {
+          setIsOpen(false);
+          setExpanded(false);
+        }}
+        page={page}
+        expanded={expanded}
+        onToggleExpand={() => setExpanded((v) => !v)}
+        asksToday={usage?.asksToday ?? null}
+        attentionItems={attentionItems}
+        attentionTotal={attention?.total}
+        attentionLoading={attentionLoading}
+      />
     </>
   );
 }

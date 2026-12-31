@@ -7,7 +7,7 @@ import type { CompletionChecklistSnapshot, WorkOrder } from "@shared/schema";
 import type { IStorage } from "./storage";
 
 export type WorkOrderCompleteGateError = {
-  code: "checklist_incomplete" | "signature_required";
+  code: "checklist_incomplete" | "signature_required" | "materials_unreconciled";
   message: string;
   progress?: CompletionChecklistProgress;
 };
@@ -16,6 +16,7 @@ export type WorkOrderCompleteGateError = {
  * Hard gate before status → completed:
  * - required checklist items (if a snapshot is assigned) must be done
  * - customer signature with image must be present
+ * - materials taken from a store must be used, returned, or excused by someone in authority
  */
 export async function assertWorkOrderReadyToComplete(
   storage: IStorage,
@@ -48,5 +49,6 @@ export async function assertWorkOrderReadyToComplete(
     };
   }
 
-  return null;
+  const { completionBlock } = await import("./stock/jobs");
+  return completionBlock(workOrder);
 }

@@ -1,7 +1,9 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useState, useEffect } from "react";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -279,24 +281,23 @@ export default function KnowledgeBase() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between min-w-0">
-        <div className="flex items-start gap-3 min-w-0">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/admin")} data-testid="button-back" className="shrink-0">
-            <ArrowLeft className="h-4 w-4" />
+      <PageHeader
+        icon={BookOpen}
+        leading={
+          <Button variant="ghost" size="sm" onClick={() => navigate("/admin/dashboard")} data-testid="button-back">
+            <ArrowLeft className="mr-2 h-4 w-4" />
+            Back to Dashboard
           </Button>
-          <div className="min-w-0">
-            <h1 className="text-xl md:text-2xl lg:text-3xl font-bold flex items-center gap-2">
-              <BookOpen className="h-6 w-6 md:h-8 md:w-8 shrink-0" />
-              <span className={textTruncate}>AI Chatbot Knowledge Base</span>
-            </h1>
-            <p className="text-muted-foreground text-sm md:text-base">Manage documents for the AI assistant</p>
-          </div>
-        </div>
-        <Button onClick={() => setUploadDialog(true)} data-testid="button-upload" className="w-full sm:w-auto shrink-0">
-          <Upload className="h-4 w-4 mr-2" />
-          Upload Document
-        </Button>
-      </div>
+        }
+        title="AI Chatbot Knowledge Base"
+        description="Manage documents for the AI assistant"
+        actions={
+          <Button onClick={() => setUploadDialog(true)} data-testid="button-upload">
+            <Upload className="h-4 w-4 mr-2" />
+            Upload Document
+          </Button>
+        }
+      />
 
       <Alert>
         <FileText className="h-4 w-4" />
@@ -353,7 +354,7 @@ export default function KnowledgeBase() {
                     </TableCell>
                     <TableCell>
                       {doc.isActive ? (
-                        <Badge variant="default" className="bg-green-500">
+                        <Badge variant="success">
                           <CheckCircle className="h-3 w-3 mr-1" />
                           Active
                         </Badge>
@@ -365,7 +366,7 @@ export default function KnowledgeBase() {
                       )}
                     </TableCell>
                     <TableCell className="hidden md:table-cell text-sm text-muted-foreground whitespace-nowrap">
-                      {new Date(doc.createdAt).toLocaleDateString()}
+                      {new Date(doc.createdAt).toLocaleDateString("en-GB", SHORT_DATE)}
                     </TableCell>
                     <TableCell className="text-right">
                       <Button

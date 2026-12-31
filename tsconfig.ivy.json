@@ -1,0 +1,17 @@
+{
+  "extends": "./tsconfig.json",
+  "include": [
+    "shared/ivySchema.ts",
+    "server/ivy/**/*",
+    "server/communications/ai.ts",
+    "client/src/components/IvyChatbot.tsx",
+    "client/src/components/ivy/**/*",
+    "client/src/pages/ivy/**/*"
+  ],
+  "exclude": ["node_modules", "build", "dist", "**/*.test.ts"],
+  "compilerOptions": {
+    "incremental": false,
+    "noEmit": true,
+    "skipLibCheck": true
+  }
+}

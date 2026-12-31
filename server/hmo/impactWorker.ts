@@ -1,5 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, ne, or, isNull } from "drizzle-orm";
 import { db } from "../db";
+import { InterruptedError, isStopping, stopIfRestarting, trackWork } from "../backgroundWork";
 import { hmoPropertyProfiles, hmoRuleImpactRuns } from "@shared/schema";
 import { dispatchHmoNotification } from "./notificationDispatcher";
 import { writeHmoAuditEvent } from "./auditWriter";
@@ -19,6 +20,7 @@ export async function processQueuedRuleImpactRuns(limit = 5) {
 
   const results = [];
   for (const run of queued) {
+    if (isStopping()) break;
     results.push(await processRuleImpactRun(run.id));
   }
   return results;
@@ -33,14 +35,39 @@ export async function processRuleImpactRun(runId: string) {
   if (!run) return { runId, status: "missing" as const };
   if (run.status === "COMPLETED") return { runId, status: "already_completed" as const };
 
-  await db
+  const [claimed] = await db
     .update(hmoRuleImpactRuns)
     .set({ status: "RUNNING", startedAt: new Date() })
-    .where(eq(hmoRuleImpactRuns.id, runId));
+    .where(
+      and(
+        eq(hmoRuleImpactRuns.id, runId),
+        or(isNull(hmoRuleImpactRuns.status), and(ne(hmoRuleImpactRuns.status, "RUNNING"), ne(hmoRuleImpactRuns.status, "COMPLETED"))),
+      ),
+    )
+    .returning();
+  if (!claimed) return { runId, status: "already_running" as const };
 
+  return trackWork("hmo_impact_run", runId, async () => {
+    try {
+      return await reviewProperties(claimed);
+    } catch (error) {
+      // Goes back in the queue and carries on with the properties that are left.
+      if (error instanceof InterruptedError) {
+        await db.update(hmoRuleImpactRuns).set({ status: "QUEUED" }).where(eq(hmoRuleImpactRuns.id, runId));
+        return { runId, status: "interrupted" as const };
+      }
+      throw error;
+    }
+  });
+}
+
+async function reviewProperties(run: typeof hmoRuleImpactRuns.$inferSelect) {
+  const runId = run.id;
   const summary = (run.summaryJson || {}) as {
     propertyIds?: string[];
     selective?: boolean;
+    /** Properties already done when an earlier run was interrupted. */
+    reviewedPropertyIds?: string[];
   };
   const propertyIds = Array.isArray(summary.propertyIds) ? summary.propertyIds : [];
   const ruleVersions = await hmoStorage.listRuleVersions(run.organizationId);
@@ -49,11 +76,13 @@ export async function processRuleImpactRun(runId: string) {
     String(rule?.classification || "").toLowerCase().includes("guidance") ||
     Boolean((rule?.requirementsJson as any)?.guidanceOnly);
 
-  let completed = 0;
   const errors: string[] = [];
-  const reviewedPropertyIds: string[] = [];
+  const reviewedPropertyIds: string[] = [...(summary.reviewedPropertyIds ?? [])];
+  let completed = reviewedPropertyIds.length;
 
   for (const propertyId of propertyIds) {
+    if (reviewedPropertyIds.includes(propertyId)) continue;
+    stopIfRestarting();
     try {
       await writeHmoAuditEvent({
         organizationId: run.organizationId,
@@ -98,6 +127,10 @@ export async function processRuleImpactRun(runId: string) {
 
       completed += 1;
       reviewedPropertyIds.push(propertyId);
+      await db
+        .update(hmoRuleImpactRuns)
+        .set({ summaryJson: { ...summary, reviewedPropertyIds } })
+        .where(eq(hmoRuleImpactRuns.id, runId));
     } catch (error: any) {
       errors.push(`${propertyId}: ${error?.message || "failed"}`);
     }

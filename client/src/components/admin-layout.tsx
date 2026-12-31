@@ -21,14 +21,14 @@ export function AdminLayout({ children }: AdminLayoutProps) {
       <div className="flex h-screen w-full min-w-0">
         <AdminSidebar />
         <div className="flex flex-col flex-1 min-w-0">
-          <header className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b bg-card/95 backdrop-blur-sm shrink-0">
+          <header className="flex items-center justify-between gap-2 p-3 sm:p-4 border-b surface-chrome-blur shrink-0">
             <div className="flex items-center gap-2 sm:gap-4 min-w-0 flex-1">
               <SidebarTrigger data-testid="button-admin-sidebar-toggle" className="shrink-0" />
               <AppBreadcrumbs />
             </div>
             <AdminProfileMenu />
           </header>
-          <main className="flex-1 overflow-auto bg-mist/40 dark:bg-background min-w-0">
+          <main className="flex-1 overflow-auto app-canvas min-w-0">
             {children}
           </main>
         </div>

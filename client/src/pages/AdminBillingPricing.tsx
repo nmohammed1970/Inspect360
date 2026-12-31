@@ -30,6 +30,8 @@ import {
 import { cn } from "@/lib/utils";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
+import { ManagedUnitPricingVersions } from "@/components/billing/ManagedUnitPricingVersions";
+import { formatGbp, minorToPounds, poundsToMinor } from "@/lib/billing";
 
 type PriceVersion = {
   id: string;
@@ -69,23 +71,6 @@ type AdminCatalog = {
 
 /** Catalog seed rule: yearly = monthly × 10 (2 months free), except PAYG. */
 const YEARLY_FROM_MONTHLY = 10;
-
-function minorToPounds(minor: number) {
-  return (minor / 100).toFixed(2);
-}
-
-function poundsToMinor(pounds: string) {
-  const n = Number(pounds);
-  if (!Number.isFinite(n) || n < 0) return null;
-  return Math.round(n * 100);
-}
-
-function formatGbp(minor: number) {
-  return new Intl.NumberFormat("en-GB", {
-    style: "currency",
-    currency: "GBP",
-  }).format(minor / 100);
-}
 
 function tabLabel(tab: string) {
   if (tab === "property_management") return "Property Management";
@@ -354,7 +339,7 @@ export default function AdminBillingPricing() {
   }
 
   return (
-    <div className={cn(pagePad, "max-w-6xl mx-auto space-y-6")}>
+    <div className={cn(pagePad, "min-w-0 space-y-6")}>
       <PageHeader
         icon={Tags}
         title="Billing catalog"
@@ -405,8 +390,8 @@ export default function AdminBillingPricing() {
                       className={cn(
                         "ml-2 border-0",
                         v.status === "published"
-                          ? "bg-emerald-500/15 text-emerald-700 dark:text-emerald-400"
-                          : "bg-amber-500/15 text-amber-800 dark:text-amber-300",
+                          ? "bg-emerald-100 text-emerald-700"
+                          : "bg-amber-100 text-amber-800",
                       )}
                     >
                       {v.status}
@@ -661,22 +646,23 @@ export default function AdminBillingPricing() {
         </CardContent>
       </Card>
 
+      <ManagedUnitPricingVersions />
+
       {/* Platform config */}
       <Card className="shadow-none">
         <CardHeader>
           <CardTitle className="text-lg">Platform config</CardTitle>
-          <CardDescription>Trial, credits, and enquire defaults</CardDescription>
+          <CardDescription>Credits, money-back, and enquire defaults</CardDescription>
         </CardHeader>
         <CardContent className="space-y-4">
           <div className="grid gap-4 sm:grid-cols-2">
             {[
-              ["trial_days", "Trial days"],
-              ["trial_inspection_credits", "Trial inspection credits"],
-              ["trial_sms_credits", "Trial SMS credits"],
               ["photos_per_credit", "Photos per credit"],
               ["enquire_calendly_url", "Enquire Calendly URL"],
               ["auto_topup_max_per_month", "Auto top-up max / month"],
               ["payment_failure_readonly_days", "Payment failure → read-only days"],
+              ["money_back_days", "Money-back days"],
+              ["money_back_enabled", "Money-back enabled (true/false)"],
             ].map(([key, label]) => (
               <div key={key} className="space-y-1.5">
                 <Label htmlFor={key}>{label}</Label>

@@ -255,7 +255,7 @@ export function formatHmoDate(value: string | Date | null | undefined): string {
   if (!value) return "Not set";
   const d = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(d.getTime())) return String(value);
-  return d.toLocaleDateString(undefined, { day: "numeric", month: "short", year: "numeric" });
+  return d.toLocaleDateString("en-GB", { day: "numeric", month: "short", year: "numeric" });
 }
 
 /** Human titles for assessment check IDs. */

@@ -15,26 +15,26 @@ export type SemanticTone =
 
 /** Soft tinted pill classes (border + bg + text) using brand CSS variables. */
 export const SEMANTIC_TONE_CLASS: Record<SemanticTone, string> = {
-  muted: "border-slate-300 bg-slate-100 text-slate-600",
-  info: "border-sky-300 bg-sky-50 text-sky-800",
-  success: "border-emerald-300 bg-emerald-50 text-emerald-800",
-  warning: "border-amber-300 bg-amber-50 text-amber-900",
-  critical: "border-red-300 bg-red-50 text-red-700",
-  action: "border-orange-300 bg-orange-50 text-orange-800",
-  primary: "border-teal-300 bg-teal-50 text-teal-800",
-  urgent: "border-rose-400 bg-rose-100 text-rose-800",
+  muted: "border-[#A9B8C9] bg-[#E3E8EF] text-[#3E5372]",
+  info: "border-[#5F82B3] bg-[#DCE5F0] text-[#013765]",
+  success: "border-[#3FA968] bg-[#E6F6EC] text-[#1F6B3A]",
+  warning: "border-[#F5B13D] bg-[#FFEBC7] text-[#8F5200]",
+  critical: "border-[#EC6A6F] bg-[#FCDDDF] text-[#B91C22]",
+  action: "border-[#978FE6] bg-[#E5E2FC] text-[#433AA8]",
+  primary: "border-[#2FCBC3] bg-[#CFF4F1] text-[#027A74]",
+  urgent: "border-[#EC6A6F] bg-[#FCDDDF] text-[#B91C22]",
 };
 
 /** Solid-ish background classes for denser badges (work-order boards, etc.). */
 export const SEMANTIC_TONE_SOLID_CLASS: Record<SemanticTone, string> = {
-  muted: "bg-slate-100 text-slate-600 border-transparent",
-  info: "bg-sky-100 text-sky-800 border-transparent",
-  success: "bg-emerald-100 text-emerald-800 border-transparent",
-  warning: "bg-amber-100 text-amber-900 border-transparent",
-  critical: "bg-red-100 text-red-700 border-transparent",
-  action: "bg-orange-100 text-orange-800 border-transparent",
-  primary: "bg-teal-100 text-teal-800 border-transparent",
-  urgent: "bg-rose-100 text-rose-800 border-transparent",
+  muted: "bg-[#E3E8EF] text-[#3E5372] border-transparent",
+  info: "bg-[#DCE5F0] text-[#013765] border-transparent",
+  success: "bg-[#E6F6EC] text-[#1F6B3A] border-transparent",
+  warning: "bg-[#FFEBC7] text-[#8F5200] border-transparent",
+  critical: "bg-[#FCDDDF] text-[#B91C22] border-transparent",
+  action: "bg-[#E5E2FC] text-[#433AA8] border-transparent",
+  primary: "bg-[#CFF4F1] text-[#027A74] border-transparent",
+  urgent: "bg-[#FCDDDF] text-[#B91C22] border-transparent",
 };
 
 export type BadgeVariantName =

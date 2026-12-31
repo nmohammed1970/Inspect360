@@ -292,6 +292,8 @@ export default function ComplianceDocumentCalendar({
         size="icon"
         className="h-6 w-6"
         onClick={() => setSelectedYear((y) => y - 1)}
+        aria-label="Previous year"
+        title="Previous year"
         data-testid="button-doc-prev-year"
       >
         <ChevronLeft className="h-4 w-4" />
@@ -307,6 +309,8 @@ export default function ComplianceDocumentCalendar({
         size="icon"
         className="h-6 w-6"
         onClick={() => setSelectedYear((y) => y + 1)}
+        aria-label="Next year"
+        title="Next year"
         data-testid="button-doc-next-year"
       >
         <ChevronRight className="h-4 w-4" />
@@ -498,7 +502,7 @@ export default function ComplianceDocumentCalendar({
             <div className="min-w-[800px]">
               <div
                 className="grid gap-2 mb-2"
-                style={{ gridTemplateColumns: "200px repeat(12, 1fr) 100px" }}
+                style={{ gridTemplateColumns: "200px repeat(12, 1fr) 128px" }}
               >
                 <div className="font-semibold text-sm p-2">Document Type</div>
                 {monthAbbreviations.map((month) => (
@@ -515,7 +519,7 @@ export default function ComplianceDocumentCalendar({
                   <div
                     key={docType.documentType}
                     className="grid gap-2 mb-2 items-center"
-                    style={{ gridTemplateColumns: "200px repeat(12, 1fr) 100px" }}
+                    style={{ gridTemplateColumns: "200px repeat(12, 1fr) 128px" }}
                   >
                     <div
                       className="text-sm font-medium p-2 truncate"
@@ -534,17 +538,13 @@ export default function ComplianceDocumentCalendar({
                           !hasDocs
                             ? "outline"
                             : docType.status === "valid" || docType.status === "no_expiry"
-                              ? "default"
+                              ? "success"
                               : docType.status === "expiring_soon"
-                                ? "secondary"
+                                ? "warning"
                                 : "destructive"
                         }
                         className={`${
-                          !hasDocs
-                            ? "text-muted-foreground"
-                            : docType.status === "valid" || docType.status === "no_expiry"
-                              ? "bg-green-600"
-                              : ""
+                          hasDocs ? "" : "text-muted-foreground"
                         } min-w-[100px] inline-flex justify-center`}
                       >
                         {!hasDocs

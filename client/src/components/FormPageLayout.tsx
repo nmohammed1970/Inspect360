@@ -21,7 +21,7 @@ export function FormPageLayout({
   children,
   actions,
   className,
-  /** Optional width override. Default matches list pages (full container, no max-w cap). */
+  /** Optional width override. Default matches list pages (full width). */
   maxWidthClassName,
 }: {
   icon?: IconComponent;
@@ -35,7 +35,9 @@ export function FormPageLayout({
   maxWidthClassName?: string;
 }) {
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad, maxWidthClassName, className)}>
+    <div className={cn("container mx-auto min-w-0", pagePad, className)}>
+      {/* The page container is made full width by the app shell, so the column is capped here. */}
+      <div className={cn("mx-auto min-w-0 space-y-4 md:space-y-6", maxWidthClassName)}>
       <PageHeader
         icon={icon}
         leading={
@@ -49,14 +51,15 @@ export function FormPageLayout({
         title={title}
         description={description}
       />
-      <div className="space-y-6 rounded-lg border border-border/80 bg-card p-4 shadow-sm md:p-6">
+      <div className="space-y-6 surface-glass-panel p-4 md:p-7">
         {children}
       </div>
       {actions ? (
-        <div className="sticky bottom-0 z-10 -mx-4 border-t bg-background/95 px-4 py-4 backdrop-blur supports-[backdrop-filter]:bg-background/80 sm:-mx-0 sm:rounded-lg sm:border sm:px-6 md:pr-40">
+        <div className="sticky bottom-0 z-10 -mx-3.5 border-t bg-white/85 px-3.5 py-4 shadow-card backdrop-blur-lg dark:bg-background/90 sm:-mx-0 sm:rounded-card sm:border sm:px-6 md:pr-40">
           <div className="flex flex-col-reverse gap-2 sm:flex-row sm:justify-end">{actions}</div>
         </div>
       ) : null}
+      </div>
     </div>
   );
 }

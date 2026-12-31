@@ -1,6 +1,7 @@
 import { useState, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Input } from "@/components/ui/input";
@@ -36,7 +37,7 @@ import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTr
 import { Link } from "wouter";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
-import { apiRequest } from "@/lib/queryClient";
+import { apiRequest, tooManyRequests } from "@/lib/queryClient";
 import { pagePad } from "@/lib/responsive";
 import { reportTableClass } from "@/components/data-table";
 import { occupancyBadgeVariant } from "@shared/inspectionLabels";
@@ -178,7 +179,7 @@ export default function PropertiesReport() {
       console.error("Export error:", error);
       toast({
         title: "Export failed",
-        description: "Failed to generate PDF report. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to generate PDF report. Please try again.",
         variant: "destructive",
       });
     } finally {
@@ -189,36 +190,33 @@ export default function PropertiesReport() {
   return (
     <div className={cn("container mx-auto min-w-0", pagePad, "space-y-4 md:space-y-6")}>
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-        <div className="flex items-center gap-2 sm:gap-4">
+      <PageHeader
+        icon={Home}
+        leading={
           <Link href="/reports">
-            <Button variant="ghost" size="icon" className="h-9 w-9 sm:h-10 sm:w-10" data-testid="button-back">
-              <ArrowLeft className="h-4 w-4 sm:h-5 sm:w-5" />
+            <Button variant="ghost" size="sm" data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back to Reports
             </Button>
           </Link>
-          <div>
-            <h1 className="text-xl sm:text-2xl md:text-3xl font-bold tracking-tight flex items-center gap-2">
-              <Home className="h-6 w-6 sm:h-8 sm:w-8 text-primary flex-shrink-0" />
-              <span>Properties Report</span>
-            </h1>
-            <p className="text-xs sm:text-sm md:text-base text-muted-foreground mt-1">
-              Property portfolio overview with maintenance and inspection data
-            </p>
-          </div>
-        </div>
-        <PdfActionButton
-          onClick={handleExportPDF}
-          pending={isExporting}
-          disabled={isExporting || filteredProperties.length === 0}
-          className="self-start sm:self-auto"
-          variant="brand"
-          data-testid="button-export-pdf"
-        >
-          <FileDown className="mr-2 h-4 w-4" />
-          <span className="hidden sm:inline">Export PDF</span>
-          <span className="sm:hidden">Export</span>
-        </PdfActionButton>
-      </div>
+        }
+        title="Properties Report"
+        description="Property portfolio overview with maintenance and inspection data"
+        actions={
+          <PdfActionButton
+            onClick={handleExportPDF}
+            pending={isExporting}
+            disabled={isExporting || filteredProperties.length === 0}
+            className="self-start sm:self-auto"
+            variant="brand"
+            data-testid="button-export-pdf"
+          >
+            <FileDown className="mr-2 h-4 w-4" />
+            <span className="hidden sm:inline">Export PDF</span>
+            <span className="sm:hidden">Export</span>
+          </PdfActionButton>
+        }
+      />
 
       {/* Summary Statistics */}
       <div className="grid gap-3 sm:gap-4 grid-cols-2 md:grid-cols-4">
@@ -429,8 +427,8 @@ export default function PropertiesReport() {
                         </TableCell>
                         <TableCell data-testid={`text-unit-${property.id}`}>
                           <Link href={`/properties/${property.id}`}>
-                            <span className="text-primary hover:underline cursor-pointer text-sm" data-testid={`link-property-${property.id}`}>
-                              {property.unitNumber || property.address || "View"}
+                            <span className="text-primary hover:underline cursor-pointer text-sm inline-block min-w-[7rem]" data-testid={`link-property-${property.id}`}>
+                              {property.unitNumber || property.name || property.address || "View"}
                             </span>
                           </Link>
                         </TableCell>
@@ -475,7 +473,7 @@ export default function PropertiesReport() {
                         <TableCell className="hidden xl:table-cell" data-testid={`text-last-inspection-${property.id}`}>
                           {property.lastInspection ? (
                             <span className="text-sm">
-                              {format(new Date(property.lastInspection.scheduledDate || property.lastInspection.createdAt), 'MMM d, yyyy')}
+                              {format(new Date(property.lastInspection.scheduledDate || property.lastInspection.createdAt), 'd MMM yyyy')}
                             </span>
                           ) : (
                             <span className="text-muted-foreground text-sm">Never</span>

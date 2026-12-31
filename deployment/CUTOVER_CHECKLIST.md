@@ -8,6 +8,8 @@ Use after dry-run migration succeeds. Keep GoDaddy warm 48–72 hours for rollba
 - [ ] Contabo: Caddy installed, owns 80/443 (Coolify Traefik stopped)
 - [ ] Network `caddy` has `postgres` + `inspect360`
 - [ ] `/opt/inspect360/.env` complete (`DATABASE_URL` host = `postgres`)
+- [ ] `/opt/inspect360/.env.migrate` complete (`creativecloud`, database `inspect360`)
+- [ ] Existing databases have the Drizzle baseline marked applied; do not run baseline `CREATE TABLE` on live data
 - [ ] Image deploys via GitHub Actions (or manual compose up)
 - [ ] Dry-run DB restore + storage copy verified on Contabo
 - [ ] `caddy validate` OK with `portal.inspect360.ai` site block ready

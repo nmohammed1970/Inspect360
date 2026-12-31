@@ -28,7 +28,7 @@ function FactCell({
 }) {
   return (
     <div className={cn("min-w-0 space-y-1", className)}>
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-muted-foreground">
+      <p className="text-xs font-semibold text-muted-foreground">
         {label}
       </p>
       <div className="text-sm font-semibold text-foreground break-words">{children}</div>

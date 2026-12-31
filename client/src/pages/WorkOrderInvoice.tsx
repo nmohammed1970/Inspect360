@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useEffect, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -739,7 +740,7 @@ export default function WorkOrderInvoice() {
                         {formatMoneyMinor(p.amountMinor, invoice.currency)}
                       </p>
                       <p className="text-xs text-muted-foreground">
-                        {new Date(p.paidAt).toLocaleDateString("en-GB")}
+                        {new Date(p.paidAt).toLocaleDateString("en-GB", SHORT_DATE)}
                       </p>
                     </div>
                     <p className="text-xs text-muted-foreground">
@@ -780,7 +781,7 @@ const SummaryTile = ({
   <Card className="overflow-hidden">
     <CardContent className="p-4 space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className="text-xs text-muted-foreground">{label}</p>
         {icon}
       </div>
       <p className={cn("font-semibold leading-snug", emphasize && "text-lg text-primary")}>

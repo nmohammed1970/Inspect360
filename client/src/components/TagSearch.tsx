@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Search, Building, Home, Users, FileText, Package, Wrench, Tag as TagIcon, X } from "lucide-react";
@@ -116,8 +117,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                   variant={selectedTags.find(t => t.id === tag.id) ? "default" : "outline"}
                   className="cursor-pointer gap-1"
                   style={{
-                    backgroundColor: selectedTags.find(t => t.id === tag.id) ? tag.color || undefined : undefined,
-                    borderColor: tag.color || undefined,
+                    backgroundColor: selectedTags.find(t => t.id === tag.id) ? tag.color || undefined : tag.color ? `${tag.color}26` : undefined,
                   }}
                   onClick={() => handleTagSelect(tag)}
                   data-testid={`tag-filter-${tag.id}`}
@@ -161,7 +161,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={block.id}
                             onClick={() => handleNavigate(`/blocks`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-block-${block.id}`}
                           >
                             <div>
@@ -186,7 +186,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={property.id}
                             onClick={() => handleNavigate(`/properties`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-property-${property.id}`}
                           >
                             <div>
@@ -211,7 +211,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={user.id}
                             onClick={() => handleNavigate(`/team`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-user-${user.id}`}
                           >
                             <div>
@@ -236,13 +236,13 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={doc.id}
                             onClick={() => handleNavigate(`/compliance`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-compliance-${doc.id}`}
                           >
                             <div>
                               <p className="font-medium">{doc.documentType}</p>
                               <p className="text-sm text-muted-foreground">
-                                {doc.issueDate && new Date(doc.issueDate).toLocaleDateString()}
+                                {doc.issueDate && new Date(doc.issueDate).toLocaleDateString("en-GB", SHORT_DATE)}
                               </p>
                             </div>
                           </button>
@@ -251,19 +251,19 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                     </div>
                   )}
 
-                  {/* Asset Inventory */}
+                  {/* Internal Inventory */}
                   {searchResults.assetInventory.length > 0 && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 text-sm font-medium text-muted-foreground">
                         <Package className="h-4 w-4" />
-                        Asset Inventory ({searchResults.assetInventory.length})
+                        Internal Inventory ({searchResults.assetInventory.length})
                       </div>
                       <div className="space-y-1">
                         {searchResults.assetInventory.map(asset => (
                           <button
                             key={asset.id}
                             onClick={() => handleNavigate(`/inventory`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-asset-${asset.id}`}
                           >
                             <div>
@@ -288,7 +288,7 @@ export function TagSearch({ open, onOpenChange }: TagSearchProps) {
                           <button
                             key={request.id}
                             onClick={() => handleNavigate(`/maintenance`)}
-                            className="w-full flex items-center justify-between p-2 hover-elevate rounded-md text-left"
+                            className="w-full flex items-center justify-between p-2 surface-glass-row rounded-md text-left"
                             data-testid={`result-maintenance-${request.id}`}
                           >
                             <div>

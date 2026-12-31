@@ -183,12 +183,11 @@ async function classifyWithOpenAI(
     const baseURL = process.env.AI_INTEGRATIONS_OPENAI_BASE_URL;
     const apiKey = process.env.AI_INTEGRATIONS_OPENAI_API_KEY || process.env.OPENAI_API_KEY;
     if (!apiKey) return null;
-    const client = new OpenAI({
+    const { getChatMiniModel, wrapOpenAIClient } = await import("./aiModels");
+    const client = wrapOpenAIClient(new OpenAI({
       apiKey,
       ...(baseURL ? { baseURL } : {}),
-    });
-
-    const { getChatMiniModel } = await import("./aiModels");
+    }));
     const model = getChatMiniModel();
 
     const top = candidates.slice(0, 16);

@@ -1,0 +1,77 @@
+/* Communications analytics: what portal-page.css and rent.css don't already cover.
+   Sizes and colours match Requirements/inspector-portal-handoff/css/pages/analytics.css. */
+
+.ca-actions { flex-wrap: wrap; }
+.ca-actions .rent-segments button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; padding: 0 12px; font-size: 13px; white-space: nowrap; }
+.ca-actions .rent-segments svg { width: 15px; height: 15px; }
+.ca-period button { min-width: 44px; }
+.ca-note b { color: var(--pp-navy); font-weight: 600; }
+
+.ca-kpis { grid-template-columns: repeat(5, minmax(0, 1fr)); margin-bottom: 0; }
+.ca-kpis + .rent-two { margin-top: 14px; }
+.ca-kpis .rent-kpi-value { font-size: 28px; line-height: 1 !important; }
+.ca-note { display: flex; align-items: flex-start; gap: 7px; margin: 12px 2px 16px !important; color: var(--pp-muted); font-size: 12.5px; }
+.ca-note svg { flex: none; width: 15px; height: 15px; margin-top: 1px; }
+
+.ca-card { display: flex; flex-direction: column; }
+.ca-card + .ca-card:not(.rent-two > *) { margin-top: 14px; }
+.ca-nothing { display: flex; flex: 1; flex-direction: column; align-items: center; justify-content: center; gap: 4px; padding: 22px 12px 18px; text-align: center; }
+
+.ca-bars { display: flex; flex-direction: column; gap: 14px; padding: 4px 2px 6px; }
+.ca-bars li { display: grid; grid-template-columns: 150px minmax(0, 1fr) 72px; align-items: center; gap: 12px; }
+.ca-bar-label { display: flex; align-items: center; gap: 7px; min-width: 0; font-size: 13.5px; font-weight: 600; }
+.ca-bar-label > span { min-width: 0; overflow-wrap: anywhere; }
+.ca-bar-label svg { flex: none; width: 16px; height: 16px; color: var(--pp-muted); }
+.ca-bar { height: 10px; overflow: hidden; border-radius: 999px; background: #e6ecf2; }
+.ca-bar span { display: block; height: 100%; border-radius: 999px; background: var(--pp-teal); }
+.ca-bars li:hover .ca-bar span { background: #03a19a; }
+.ca-bar-count { display: flex; align-items: baseline; justify-content: flex-end; gap: 6px; font-variant-numeric: tabular-nums; }
+.ca-bar-count b { font-size: 15px; }
+.ca-bar-count span { min-width: 30px; color: var(--pp-muted); font-size: 12.5px; text-align: right; }
+
+.ca-owners { width: 100%; border-collapse: collapse; font-size: 13.5px; }
+.ca-owners :is(th, td) { padding: 10px 8px; border-bottom: 1px solid rgba(1, 55, 101, 0.08); color: var(--pp-navy); font-weight: 600; font-variant-numeric: tabular-nums; text-align: right; }
+.ca-owners thead th { padding-top: 4px; color: var(--pp-muted); font-size: 12px; white-space: nowrap; }
+.ca-owners th:first-child { padding-left: 2px; text-align: left; overflow-wrap: anywhere; }
+.ca-owners tbody tr:last-child > * { border-bottom: 0; }
+.ca-owners .is-unassigned { color: #8f5200; }
+
+.ca-cases li { display: flex; align-items: center; gap: 14px; padding: 12px 2px; }
+.ca-cases li + li { border-top: 1px solid rgba(1, 55, 101, 0.08); }
+.ca-cases li:last-child { padding-bottom: 2px; }
+.ca-case { flex: 1; min-width: 0; }
+.ca-case-top { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.ca-case-ref { color: #3e5372; font-size: 12.5px; font-weight: 700; letter-spacing: 0.02em; }
+.ca-case-title { margin: 3px 0 7px !important; font-size: 15px; font-weight: 600; overflow-wrap: anywhere; }
+.ca-case-title a:hover { text-decoration: underline; text-underline-offset: 3px; }
+.ca-case-title a:focus-visible,
+.ca-actions button:focus-visible { border-radius: 8px; outline: 2px solid var(--pp-teal); outline-offset: 2px; }
+.ca-case-category { display: inline-flex; align-items: center; gap: 5px; margin-left: 2px; color: var(--pp-muted); font-size: 13px; }
+.ca-case-category svg { width: 15px; height: 15px; }
+.ca-clear { display: flex; align-items: center; gap: 12px; padding: 6px 2px 4px; }
+.ca-clear > span { display: flex; flex: none; align-items: center; justify-content: center; width: 40px; height: 40px; border-radius: 11px; }
+.ca-clear > span svg { width: 21px; height: 21px; }
+
+@container (max-width: 1000px) {
+  .ca-kpis { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+  .ca-kpis > :nth-child(-n + 3) { grid-column: span 2; }
+  .ca-kpis > :nth-child(n + 4) { grid-column: span 3; }
+}
+@container (max-width: 620px) {
+  .pp-head .ca-actions { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; margin-top: 12px; }
+  .ca-actions .rent-segments { display: grid; grid-column: 1 / -1; grid-template-columns: 1fr 1fr; }
+  .ca-actions .ca-period { grid-template-columns: repeat(3, 1fr); }
+  .ca-actions .rent-segments button { min-height: 40px; }
+  .pp-band-sub.ca-period-name { display: block; font-size: 12px; }
+  .ca-kpis { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .ca-kpis > :nth-child(n) { grid-column: auto; }
+  .ca-kpis > :last-child { grid-column: 1 / -1; }
+  .ca-kpis .rent-kpi-label { display: flex; align-items: center; min-height: 32px; }
+  .ca-kpis .rent-kpi-value { font-size: 24px; }
+  .ca-bars li { grid-template-columns: minmax(0, 1fr) 64px; row-gap: 6px; }
+  .ca-bar { grid-row: 2; grid-column: 1 / -1; }
+  .ca-owners { font-size: 13px; }
+  .ca-owners :is(th, td) { padding: 10px 4px; }
+  .ca-cases li { flex-direction: column; align-items: stretch; gap: 10px; }
+  .ca-cases .pp-btn { min-height: 44px; }
+}

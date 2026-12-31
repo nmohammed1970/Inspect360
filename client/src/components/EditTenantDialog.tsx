@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useState, useEffect } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -940,7 +941,7 @@ export default function EditTenantDialog({
                     <Badge
                       key={tag.id}
                       variant={selectedTags.includes(tag.id) ? "default" : "outline"}
-                      className="cursor-pointer hover-elevate"
+                      className="cursor-pointer surface-glass-row"
                       onClick={() => handleToggleTag(tag.id)}
                       style={
                         selectedTags.includes(tag.id) && tag.color
@@ -1000,7 +1001,7 @@ export default function EditTenantDialog({
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium truncate">{attachment.fileName}</p>
                           <p className="text-xs text-muted-foreground">
-                            {formatFileSize(attachment.fileSize)} · {new Date(attachment.createdAt).toLocaleDateString()}
+                            {formatFileSize(attachment.fileSize)} · {new Date(attachment.createdAt).toLocaleDateString("en-GB", SHORT_DATE)}
                           </p>
                         </div>
                       </div>

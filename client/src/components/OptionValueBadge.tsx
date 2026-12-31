@@ -14,8 +14,8 @@ export function OptionValueBadge({ label, colorHex, className }: Props) {
   return (
     <span
       className={cn(
-        "inline-flex items-center rounded-full border px-2.5 py-0.5 text-sm font-medium tracking-normal",
-        !style && "border-border bg-muted/40 text-foreground",
+        "inline-flex items-center rounded-full px-2.5 py-0.5 text-sm font-medium tracking-normal",
+        !style && "bg-muted text-foreground",
         className,
       )}
       style={style || undefined}

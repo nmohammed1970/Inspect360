@@ -6,7 +6,7 @@ export function FeedbackStatusBadge({ status }: { status: string }) {
   return (
     <span
       className={cn(
-        "whitespace-nowrap inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-none shadow-none",
+        "whitespace-nowrap inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none shadow-none",
         meta.className,
       )}
     >
@@ -20,7 +20,7 @@ export function FeedbackTypeBadge({ type }: { type: string }) {
   return (
     <span
       className={cn(
-        "whitespace-nowrap inline-flex items-center rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-none shadow-none",
+        "whitespace-nowrap inline-flex items-center rounded-full px-2.5 py-0.5 text-[11px] font-medium leading-none shadow-none",
         meta.className,
       )}
     >

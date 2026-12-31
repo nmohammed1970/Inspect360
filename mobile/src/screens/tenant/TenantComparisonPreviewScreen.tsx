@@ -32,6 +32,7 @@ import { getAPI_URL } from '../../services/api';
 import { formatCurrency } from '../../lib/formatCurrency';
 import type { TenantComparisonsStackParamList } from '../../navigation/types';
 import type { TenantHomeStackParamList } from '../../navigation/types';
+import { liabilityLabel, liabilityTotals } from '../../../../shared/comparisonLiability';
 
 type Props =
   | NativeStackScreenProps<TenantComparisonsStackParamList, 'TenantComparisonPreview'>
@@ -281,7 +282,7 @@ export default function TenantComparisonPreviewScreen({ navigation, route }: Pro
   }
 
   const propertyTitle = report.property?.name || report.propertyName || 'Comparison report';
-  const totalCost = formatCost(report.totalEstimatedCost);
+  const totalCost = formatCost(liabilityTotals(items).tenant.amount);
   const comments: TenantComparisonComment[] = commentsQuery.data ?? [];
 
   return (
@@ -332,7 +333,7 @@ export default function TenantComparisonPreviewScreen({ navigation, route }: Pro
           </Text>
           {totalCost != null ? (
             <Text style={{ color: themeColors.text?.primary, marginTop: 6, fontWeight: '700' }}>
-              Your estimated liability: {totalCost}
+              You are asked to pay: {totalCost}
             </Text>
           ) : null}
           {report.tenantSignature ? (
@@ -391,7 +392,7 @@ export default function TenantComparisonPreviewScreen({ navigation, route }: Pro
                 {item.status ? (
                   <Text style={{ color: themeColors.text?.secondary, fontSize: getFontSize(12), marginTop: 2 }}>
                     Status: {String(item.status).replace(/_/g, ' ')}
-                    {item.liabilityDecision ? ` · Liability: ${item.liabilityDecision}` : ''}
+                    {` · ${liabilityLabel(item)}`}
                   </Text>
                 ) : null}
                 {summary ? (
@@ -403,7 +404,7 @@ export default function TenantComparisonPreviewScreen({ navigation, route }: Pro
                       lineHeight: getFontSize(18),
                     }}
                   >
-                    {summary}
+                    Written by AI: {summary}
                   </Text>
                 ) : null}
 
@@ -424,7 +425,7 @@ export default function TenantComparisonPreviewScreen({ navigation, route }: Pro
                   ) : null}
                   {finalCost != null ? (
                     <View style={styles.costCell}>
-                      <Text style={styles.costLabel}>Your liability</Text>
+                      <Text style={styles.costLabel}>After depreciation</Text>
                       <Text style={[styles.costValue, { color: themeColors.text?.primary, fontWeight: '700' }]}>
                         {finalCost}
                       </Text>

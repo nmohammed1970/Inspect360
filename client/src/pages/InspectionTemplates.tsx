@@ -2,6 +2,7 @@ import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogFooter } from "@/components/ui/dialog";
@@ -243,44 +244,36 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
   const content = (
     <>
       {/* Header */}
-      <div className="flex items-center justify-between">
-        <div>
-          {!embedded && (
-            <>
-              <h1 className="text-4xl font-semibold tracking-tight">Inspection Templates</h1>
-              <p className="text-muted-foreground mt-2">
-                Create reusable inspection templates with flexible JSON-based structures
-              </p>
-            </>
-          )}
-          {embedded && (
-            <>
-              <h2 className="text-2xl font-semibold">Inspection Templates</h2>
-              <p className="text-muted-foreground text-sm mt-1">
-                Create and manage your inspection templates
-              </p>
-            </>
-          )}
-        </div>
-        <div className="flex items-center gap-3">
-          <Button
-            variant="outline"
-            onClick={() => setIsCategoryDialogOpen(true)}
-            data-testid="button-manage-categories"
-          >
-            <Layers className="w-4 h-4 mr-2" />
-            Categories
-          </Button>
-          <Button
-            onClick={handleCreateTemplate}
-            size="lg"
-            data-testid="button-create-template"
-          >
-            <Plus className="w-5 h-5 mr-2" />
-            New Template
-          </Button>
-        </div>
-      </div>
+      {(() => {
+        const actions = (
+          <>
+            <Button
+              variant="outline"
+              onClick={() => setIsCategoryDialogOpen(true)}
+              data-testid="button-manage-categories"
+            >
+              <Layers className="w-4 h-4 mr-2" />
+              Categories
+            </Button>
+            <Button onClick={handleCreateTemplate} data-testid="button-create-template">
+              <Plus className="w-4 h-4 mr-2" />
+              New Template
+            </Button>
+          </>
+        );
+        const description = "Build the forms your team fills in on an inspection";
+        return embedded ? (
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 className="text-lg font-semibold">Inspection Templates</h2>
+              <p className="mt-1 text-sm text-muted-foreground">{description}</p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2">{actions}</div>
+          </div>
+        ) : (
+          <PageHeader icon={Layers} title="Inspection Templates" description={description} actions={actions} />
+        );
+      })()}
 
       <FiltersSection
         headingId="inspection-templates-filters-heading"
@@ -455,7 +448,7 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
             return (
               <Card
                 key={template.id}
-                className="shadow-sm rounded-xl hover-elevate transition-all"
+                className="shadow-sm rounded-xl surface-glass-row transition-all"
                 data-testid={`card-template-${template.id}`}
               >
                 <CardHeader>
@@ -466,7 +459,7 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
                       </CardTitle>
                       <div className="flex items-center gap-2 mt-2">
                         {category && (
-                          <Badge variant="outline" style={{ borderColor: category.color || "#5AB5E8" }}>
+                          <Badge variant="outline" style={{ backgroundColor: `${category.color || "#5AB5E8"}26` }}>
                             {category.name}
                           </Badge>
                         )}
@@ -481,6 +474,7 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
                       onCheckedChange={(checked) => {
                         toggleActiveMutation.mutate({ id: template.id, isActive: checked });
                       }}
+                      aria-label={`${template.name} is active`}
                       data-testid={`switch-active-${template.id}`}
                     />
                   </div>
@@ -506,6 +500,8 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
                       variant="outline"
                       size="sm"
                       onClick={() => cloneTemplateMutation.mutate(template.id)}
+                      aria-label={`Copy ${template.name}`}
+                      title="Copy"
                       data-testid={`button-clone-template-${template.id}`}
                     >
                       <Copy className="w-4 h-4" />
@@ -514,6 +510,8 @@ export default function InspectionTemplates({ embedded = false }: InspectionTemp
                       variant="outline"
                       size="sm"
                       onClick={() => setTemplateToDelete(template)}
+                      aria-label={`Delete ${template.name}`}
+                      title="Delete"
                       data-testid={`button-delete-template-${template.id}`}
                     >
                       <Trash2 className="w-4 h-4 text-destructive" />

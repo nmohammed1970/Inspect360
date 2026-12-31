@@ -1,3 +1,4 @@
+import { announceNewRepair, tenantReportPriority } from "../maintenance/safetyAlerts";
 import type { Express, Request, Response, NextFunction } from "express";
 import { eq } from "drizzle-orm";
 import {
@@ -38,10 +39,7 @@ import {
   resolveCase,
   toPublicCase,
 } from "./service";
-import {
-  linkWorkOrderFromCase,
-  scheduleMaintenanceCaseBridge,
-} from "./maintenanceBridge";
+import { linkWorkOrderFromCase, scheduleMaintenanceCaseBridge } from "./maintenanceBridge";
 import { generateTriageSuggestion, shouldForceHumanTriage } from "./ai";
 import { getCommunicationsAnalytics } from "./analytics";
 import {
@@ -55,6 +53,7 @@ import {
 } from "./channels";
 import { pauseSlaTimer, resumeSlaTimer } from "./sla";
 import { writeCommunicationAudit } from "./audit";
+import { isTenantPlace } from "../tenantAccess";
 
 function orgId(req: any): string {
   return req.user?.organizationId || "";
@@ -245,11 +244,13 @@ export function registerCommunicationsRoutes(app: Express) {
         priority: req.query.priority as string | undefined,
         categoryId: req.query.categoryId as string | undefined,
         propertyId: req.query.propertyId as string | undefined,
+        blockId: req.query.blockId as string | undefined,
         tenantId: req.query.tenantId as string | undefined,
         q: req.query.q as string | undefined,
         cursor: req.query.cursor as string | undefined,
         limit: req.query.limit ? Number(req.query.limit) : 50,
         includeClosed: req.query.includeClosed === "1",
+        overdueOnly: req.query.overdue === "1",
         ownerUserId: user.id,
       });
       res.json(result);
@@ -901,6 +902,96 @@ export function registerCommunicationsRoutes(app: Express) {
     },
   );
 
+  /** Operator override / reject of IVY suggestion — requires audit reason. */
+  app.post(
+    "/api/communications/cases/:id/ai/override",
+    ...staffGate,
+    async (req: any, res) => {
+      try {
+        const user = await loadStaffUser(req, res);
+        if (!user) return;
+        const reason = String(req.body?.reason || "").trim();
+        if (!reason) {
+          return res.status(400).json({ message: "reason is required for override" });
+        }
+        const version = Number(req.body?.version);
+        if (!Number.isFinite(version)) {
+          return res.status(400).json({ message: "version required" });
+        }
+        const decision = String(req.body?.decision || "rejected");
+        if (!["rejected", "overridden", "escalated"].includes(decision)) {
+          return res.status(400).json({ message: "decision must be rejected|overridden|escalated" });
+        }
+
+        const detail = await getCaseDetail(user.organizationId!, req.params.id);
+        if (!detail?.case) return res.status(404).json({ message: "Case not found" });
+        const storedSuggestion =
+          (detail.case as any).aiSuggestionJson &&
+          typeof (detail.case as any).aiSuggestionJson === "object"
+            ? (detail.case as any).aiSuggestionJson
+            : {};
+        const existingSuggestion = {
+          ...storedSuggestion,
+          ...(req.body?.suggestion && typeof req.body.suggestion === "object"
+            ? req.body.suggestion
+            : {}),
+        };
+        const patch: Record<string, unknown> = {
+          aiSuggestionJson: {
+            ...existingSuggestion,
+            humanDecision: decision,
+            overrideReason: reason,
+            decidedBy: user.id,
+            decidedAt: new Date().toISOString(),
+          },
+        };
+        if (req.body?.applyCategoryId) patch.categoryId = req.body.applyCategoryId;
+        if (req.body?.applyPriority) patch.priority = req.body.applyPriority;
+        if (req.body?.applySummary) patch.summary = req.body.applySummary;
+
+        const updated = await patchCase({
+          organizationId: user.organizationId!,
+          caseId: req.params.id,
+          version,
+          actorUserId: user.id,
+          patch: patch as any,
+          reason: `ai_suggestion_${decision}:${reason}`,
+        });
+        if (!updated) return res.status(404).json({ message: "Case not found" });
+
+        await writeCommunicationAudit({
+          organizationId: user.organizationId!,
+          caseId: req.params.id,
+          eventType: "ai_suggestion_override",
+          after: { decision, reason },
+          actor: { actorType: "user", actorId: user.id },
+        });
+
+        // Optional: escalate safety into IVY operational case (Assistant propose only)
+        if (decision === "escalated" || existingSuggestion?.forceHumanEscalate) {
+          try {
+            const { createOperationalCase } = await import("../ivy/workflowService");
+            await createOperationalCase({
+              organizationId: user.organizationId!,
+              userId: user.id,
+              caseType: "communications",
+              title: `Escalated inbox case ${req.params.id}`,
+              summary: reason,
+              severity: "urgent",
+              linkedCommunicationCaseId: req.params.id,
+            });
+          } catch (e: any) {
+            console.warn("[comms] IVY case link skipped:", e?.message);
+          }
+        }
+
+        res.json(updated);
+      } catch (error) {
+        handleErr(res, error, "Failed to override AI suggestion");
+      }
+    },
+  );
+
   // ---- Activity timelines ----
   app.get(
     "/api/communications/tenants/:id/activity",
@@ -1017,8 +1108,27 @@ export function registerCommunicationsRoutes(app: Express) {
           );
         }
 
-        await markChannelEventProcessed(event.id, "processed");
-        res.status(202).json({ ok: true, eventId: event.id });
+        let pipeline: any = null;
+        if (organizationId && !req.body?.deliveryStatus) {
+          const { runInboundTriagePipeline } = await import("./triagePipeline");
+          pipeline = await runInboundTriagePipeline({
+            organizationId: String(organizationId),
+            eventId: event.id,
+            subject: req.body?.subject,
+            body: req.body?.body || req.body?.text,
+            fromAddress: req.body?.fromAddress || req.body?.from,
+            tenantId: req.body?.tenantId || null,
+            propertyId: req.body?.propertyId || null,
+            channel: provider,
+          });
+          // Identity-pending events stay unprocessed for the review queue
+          if (pipeline.status !== "pending_identity") {
+            // pipeline marks processed when case created/updated
+          }
+        } else {
+          await markChannelEventProcessed(event.id, "processed");
+        }
+        res.status(202).json({ ok: true, eventId: event.id, pipeline });
       } catch (error) {
         handleErr(res, error, "Webhook processing failed");
       }
@@ -1139,6 +1249,9 @@ export function registerCommunicationsRoutes(app: Express) {
         if (!subject || !body) {
           return res.status(400).json({ message: "Subject and description required" });
         }
+        if (!(await isTenantPlace(user.id, req.body))) {
+          return res.status(403).json({ message: "You can only send requests about your own home" });
+        }
 
         const shortcut = String(req.body?.shortcut || req.body?.categoryKey || "general");
 
@@ -1151,31 +1264,27 @@ export function registerCommunicationsRoutes(app: Express) {
               .status(400)
               .json({ message: "Property or block required for repair requests" });
           }
+          const { repairTypeFor } = await import("../maintenance/repairTypes");
+          const category = await repairTypeFor(user.organizationId!, req.body?.repairType);
           const request = await storage.createMaintenanceRequest({
             organizationId: user.organizationId!,
+            category,
             propertyId,
             blockId,
             reportedBy: user.id,
             title: subject,
             description: body,
-            priority: req.body?.priority || "medium",
+            priority: tenantReportPriority(
+              subject,
+              body,
+              ["low", "medium", "high", "urgent"].includes(req.body?.priority) ? req.body.priority : "medium",
+            ),
             photoUrls: req.body?.photoUrls || null,
             source: "tenant_portal",
           } as any);
+          void announceNewRepair(request, { fromTenant: true });
 
-          scheduleMaintenanceCaseBridge({
-            organizationId: user.organizationId!,
-            maintenanceRequestId: request.id,
-            title: request.title,
-            description: request.description,
-            priority: request.priority,
-            propertyId: request.propertyId,
-            blockId: request.blockId,
-            reportedByUserId: user.id,
-            source: "tenant_portal",
-          });
-
-          // Wait briefly for bridge so tenant gets a case reference
+          // Await the bridge so the tenant gets exactly one case reference.
           const bridged = await (
             await import("./maintenanceBridge")
           ).ensureCaseLinkedToMaintenanceRequest({
@@ -1190,6 +1299,16 @@ export function registerCommunicationsRoutes(app: Express) {
             tenantId: user.id,
             source: "tenant_portal",
           });
+
+          // A team handles this type of repair, so open the job with that team on it.
+          if (category && (await storage.getTeamByCategory(user.organizationId!, category))) {
+            const { scheduleMaintenancePipelineAfterConfirm } = await import("../maintenance/autopilotPipeline");
+            await scheduleMaintenancePipelineAfterConfirm({
+              organizationId: user.organizationId!,
+              maintenanceRequestId: request.id,
+              reportedByUserId: user.id,
+            }).catch((error) => console.error("[maintenance-pipeline] failed to open the job", error));
+          }
 
           return res.status(201).json({
             maintenanceRequest: request,

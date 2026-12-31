@@ -117,7 +117,7 @@ export function FixfloSyncButton({
             <button
               type="button"
               onClick={() => setIsDialogOpen(true)}
-              className="inline-flex items-center gap-1 rounded-full border border-border bg-muted/60 px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
+              className="inline-flex items-center gap-1 rounded-full bg-muted px-2.5 py-0.5 text-[11px] font-medium text-muted-foreground transition-colors hover:bg-muted hover:text-foreground"
               data-testid={`button-sync-fixflo-${requestId}`}
             >
               <RefreshCw className="h-3 w-3" />

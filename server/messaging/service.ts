@@ -9,8 +9,10 @@ import {
   isNull,
   lt,
   ne,
+  notInArray,
   or,
   sql,
+  type SQL,
 } from "drizzle-orm";
 import { db } from "../db";
 import { storage } from "../storage";
@@ -141,7 +143,21 @@ export async function touchLastSeen(userId: string, force = false) {
   await db.update(users).set({ lastSeenAt: now, updatedAt: now }).where(eq(users.id, userId));
 }
 
-export async function getDirectory(organizationId: string, selfId: string, q?: string) {
+type Self = Pick<typeof users.$inferSelect, "id" | "email" | "role" | "organizationId">;
+
+/**
+ * Who may be looked up and written to. Tenants: staff and contractors, not other tenants.
+ * Contractors: staff, and the tenants of homes they have work to do in. Staff: everyone.
+ */
+async function reachableBy(self: Self): Promise<SQL | undefined> {
+  if (self.role === "tenant") return ne(users.role, "tenant");
+  if (self.role !== "contractor") return undefined;
+  const { contractorTenantIds } = await import("../contractorAccess");
+  return or(notInArray(users.role, ["tenant", "contractor"]), inArray(users.id, [...(await contractorTenantIds(self))]));
+}
+
+export async function getDirectory(organizationId: string, self: Self, q?: string) {
+  const reachable = await reachableBy(self);
   const pattern = q?.trim() ? `%${q.trim()}%` : null;
   const rows = await db
     .select()
@@ -150,13 +166,14 @@ export async function getDirectory(organizationId: string, selfId: string, q?: s
       and(
         eq(users.organizationId, organizationId),
         eq(users.isActive, true),
-        ne(users.id, selfId),
+        ne(users.id, self.id),
+        reachable,
         pattern
           ? or(
               ilike(users.firstName, pattern),
               ilike(users.lastName, pattern),
-              ilike(users.email, pattern),
-              ilike(users.username, pattern),
+              reachable ? undefined : ilike(users.email, pattern),
+              reachable ? undefined : ilike(users.username, pattern),
             )
           : undefined,
       ),
@@ -431,12 +448,12 @@ export async function getConversationDetail(
 
 export async function createOrGetConversation(input: {
   organizationId: string;
-  createdById: string;
+  createdBy: Self;
   participantIds: string[];
   title?: string;
 }) {
   const uniqueOthers = [...new Set(input.participantIds)].filter(
-    (id) => id !== input.createdById,
+    (id) => id !== input.createdBy.id,
   );
   if (uniqueOthers.length === 0) {
     throw httpError("Select at least one other participant", 400);
@@ -449,14 +466,15 @@ export async function createOrGetConversation(input: {
       and(
         eq(users.organizationId, input.organizationId),
         eq(users.isActive, true),
+        await reachableBy(input.createdBy),
         inArray(users.id, uniqueOthers),
       ),
     );
   if (orgUsers.length !== uniqueOthers.length) {
-    throw httpError("One or more participants are invalid", 400);
+    throw httpError("You can't start a chat with one or more of these people", 403);
   }
 
-  const allIds = [input.createdById, ...uniqueOthers];
+  const allIds = [input.createdBy.id, ...uniqueOthers];
   const isDirect = allIds.length === 2;
   const directKey = isDirect ? buildDirectKey(allIds) : null;
 
@@ -472,7 +490,7 @@ export async function createOrGetConversation(input: {
       )
       .limit(1);
     if (existing) {
-      return getConversationDetail(input.organizationId, input.createdById, existing.id);
+      return getConversationDetail(input.organizationId, input.createdBy.id, existing.id);
     }
   }
 
@@ -487,7 +505,7 @@ export async function createOrGetConversation(input: {
       type: isDirect ? "direct" : "group",
       title: isDirect ? null : input.title!.trim(),
       directKey,
-      createdById: input.createdById,
+      createdById: input.createdBy.id,
     })
     .returning();
 
@@ -499,7 +517,7 @@ export async function createOrGetConversation(input: {
     })),
   );
 
-  return getConversationDetail(input.organizationId, input.createdById, created.id);
+  return getConversationDetail(input.organizationId, input.createdBy.id, created.id);
 }
 
 export async function listMessages(input: {

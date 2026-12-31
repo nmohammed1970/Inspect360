@@ -11,7 +11,7 @@ import { organizations } from "@shared/schema";
 import { db } from "../db";
 import { storage } from "../storage";
 import { getConfigValue, setConfigValue } from "./catalogService";
-import { getPlanForOrg } from "./planLimits";
+import { getPlanForOrg, isBillingPaidAccessBlocked } from "./planLimits";
 
 const ESSENTIALS_ACTIVE_STATUSES = [
   "trialing",
@@ -104,9 +104,29 @@ export async function getCompanyModulePlanContext(
   organizationId: string,
 ): Promise<CompanyModulePlanContext> {
   await ensureEssentialsIncludesTenantPortal();
+  const { ensureOperatorOnManagedUnit, isInspectionCompanyPlan } = await import("./managedUnitService");
+  await ensureOperatorOnManagedUnit(organizationId);
   const { plan, sub } = await getPlanForOrg(organizationId);
   const planCode = sub?.planCode ?? null;
   const planStatus = sub?.status ?? null;
+  if (!isInspectionCompanyPlan(planCode) && sub?.customerSegment !== "inspection_company") {
+    return {
+      planCode,
+      planStatus,
+      locked: false,
+      companyModuleAccess: companyModuleAccessFromPlan(
+        {
+          tenant_portal: true,
+          compliance: true,
+          work_orders: true,
+          hmo: true,
+          communications: true,
+          block_management: true,
+        },
+        { hmoAddon: true },
+      ),
+    };
+  }
   return {
     planCode,
     planStatus,
@@ -116,6 +136,14 @@ export async function getCompanyModulePlanContext(
       { hmoAddon: !!sub?.hmoAddon },
     ),
   };
+}
+
+/**
+ * An unpaid subscription switches every module off, so "off" no longer means the company chose it.
+ * Repair reporting then stays open for tenants. Inspection-only plans never had it.
+ */
+export function unpaidAccountKeepsRepairs(plan: Pick<CompanyModulePlanContext, "planCode" | "planStatus">): boolean {
+  return isBillingPaidAccessBlocked(plan.planStatus) && !(plan.planCode || "").startsWith("ai_");
 }
 
 /**
@@ -159,6 +187,9 @@ export async function enforceDisallowedCompanyModules(
   }
   if (!access.communications?.allowed && (org as any).communicationsEnabled) {
     patch.communicationsEnabled = false;
+  }
+  if (!access.block_management?.allowed && (org as any).blockManagementEnabled) {
+    patch.blockManagementEnabled = false;
   }
   if (Object.keys(patch).length === 0) return false;
   await storage.updateOrganization(organizationId, patch as any);

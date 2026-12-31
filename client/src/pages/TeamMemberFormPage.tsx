@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation, useRoute } from "wouter";
-import { FileText, Upload, Users, X } from "lucide-react";
+import { Eye, EyeOff, FileText, Upload, Users, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -134,6 +134,7 @@ export default function TeamMemberFormPage() {
   const [email, setEmail] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [phone, setPhone] = useState("");
   const [role, setRole] = useState("clerk");
   const [skillsText, setSkillsText] = useState("");
@@ -229,29 +230,29 @@ export default function TeamMemberFormPage() {
       let memberId = userId;
       if (userId) {
         const payload: Record<string, unknown> = {
-          firstName,
-          lastName,
-          email,
-          username,
-          phone: phone || null,
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          username: username.trim(),
+          phone: phone.trim(),
           role,
           skills,
-          education: education || null,
+          education: education.trim(),
           certificateUrls,
         };
         if (password) payload.password = password;
-        await apiRequest("PATCH", `/api/users/${userId}`, payload);
+        await apiRequest("PATCH", `/api/team/${userId}`, payload);
       } else {
-        const res = await apiRequest("POST", "/api/users", {
-          firstName,
-          lastName,
-          email,
-          username,
+        const res = await apiRequest("POST", "/api/team", {
+          firstName: firstName.trim(),
+          lastName: lastName.trim(),
+          email: email.trim(),
+          username: username.trim(),
           password,
-          phone: phone || null,
+          phone: phone.trim() || undefined,
           role,
           skills,
-          education: education || null,
+          education: education.trim() || undefined,
           certificateUrls,
         });
         const created = await res.json();
@@ -391,13 +392,25 @@ export default function TeamMemberFormPage() {
             </div>
             <div>
               <Label required={!userId}>{userId ? "New Password (optional)" : "Password"}</Label>
-              <Input
-                type="password"
-                value={password}
-                onChange={(e) => setPassword(e.target.value)}
-                autoComplete="new-password"
-                data-testid="input-password"
-              />
+              <div className="relative">
+                <Input
+                  type={showPassword ? "text" : "password"}
+                  value={password}
+                  onChange={(e) => setPassword(e.target.value)}
+                  autoComplete="new-password"
+                  data-testid="input-password"
+                  className="pr-10"
+                />
+                <button
+                  type="button"
+                  onClick={() => setShowPassword((visible) => !visible)}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground hover:text-foreground"
+                  data-testid="button-toggle-password"
+                  aria-label={showPassword ? "Hide password" : "Show password"}
+                >
+                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                </button>
+              </div>
             </div>
             <div>
               <Label>Phone</Label>

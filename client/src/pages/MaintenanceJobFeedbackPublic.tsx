@@ -59,7 +59,7 @@ const MaintenanceJobFeedbackPublic = () => {
 
   if (isLoading) {
     return (
-      <div className="min-h-screen flex items-center justify-center">
+      <div className="app-canvas min-h-screen flex items-center justify-center">
         <Loader2 className="h-8 w-8 animate-spin text-primary" />
       </div>
     );
@@ -67,7 +67,7 @@ const MaintenanceJobFeedbackPublic = () => {
 
   if (error || !data) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4">
+      <div className="app-canvas min-h-screen flex items-center justify-center p-4">
         <Card className="max-w-md w-full">
           <CardHeader>
             <CardTitle>Feedback unavailable</CardTitle>
@@ -84,7 +84,7 @@ const MaintenanceJobFeedbackPublic = () => {
 
   if (done || data.alreadySubmitted) {
     return (
-      <div className="min-h-screen flex items-center justify-center p-4 bg-muted/30">
+      <div className="app-canvas min-h-screen flex items-center justify-center p-4">
         <Card className="max-w-md w-full">
           <CardHeader>
             <CardTitle>Thank you</CardTitle>
@@ -103,7 +103,7 @@ const MaintenanceJobFeedbackPublic = () => {
   }
 
   return (
-    <div className="min-h-screen flex items-center justify-center p-4 bg-muted/30">
+    <div className="app-canvas min-h-screen flex items-center justify-center p-4">
       <Card className="max-w-md w-full" data-testid="page-maintenance-job-feedback-public">
         <CardHeader>
           <CardTitle>How did we do?</CardTitle>

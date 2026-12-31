@@ -399,8 +399,8 @@ function TenantMainNavigator() {
     tenantTabNavigationRef.current = navigation;
   };
 
-  // When entitlement is locked, hide module tabs (Home + Profile remain) — parity with web locked paths
-  const showMaintenance = flags.maintenanceEnabled && !entitlementLocked;
+  // When entitlement is locked, hide module tabs. Home, Profile and reporting a repair always remain, as on the web.
+  const showMaintenance = flags.maintenanceEnabled;
   const showComparison = flags.comparisonEnabled && !entitlementLocked;
   const showCommunity = flags.communityEnabled && !entitlementLocked;
 

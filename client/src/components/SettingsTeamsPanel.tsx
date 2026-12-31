@@ -13,8 +13,19 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Plus, Edit2, Trash2, Users, Mail, X } from "lucide-react";
+import { Plus, Edit2, Trash2, Users, Mail, X, Clock } from "lucide-react";
+import { StatusBadge } from "@/components/StatusBadge";
+import { TeamMemberAvailabilityDialog } from "@/components/TeamMemberAvailabilityDialog";
+import {
+  MaintenanceTeamMemberSheets,
+  type SelectedMaintenanceMember,
+} from "@/components/MaintenanceTeamMemberSheets";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import {
+  maintenanceMemberDisplayName,
+  resolveMaintenanceMemberUserId,
+} from "@/lib/maintenanceTeamMember";
+import { cn } from "@/lib/utils";
 import { z } from "zod";
 import type { InspectionCategory } from "@shared/schema";
 
@@ -61,6 +72,7 @@ interface TeamMember {
     lastName: string;
     email: string;
     type: string;
+    linkedUserId?: string | null;
   } | null;
 }
 
@@ -91,6 +103,24 @@ export default function SettingsTeamsPanel() {
   const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
   const [editingTeam, setEditingTeam] = useState<Team | null>(null);
   const [deletingTeam, setDeletingTeam] = useState<Team | null>(null);
+  const [availabilityTarget, setAvailabilityTarget] = useState<{
+    teamId: string;
+    memberId: string;
+    memberName: string;
+  } | null>(null);
+  const [selectedMember, setSelectedMember] = useState<SelectedMaintenanceMember>(null);
+
+  const { data: teamAvailability = [] } = useQuery<
+    Array<{
+      team: { id: string };
+      members: Array<{
+        member: TeamMember;
+        availability: { isAvailable?: boolean | null }[];
+      }>;
+    }>
+  >({
+    queryKey: ["/api/team-availability"],
+  });
 
   // Fetch teams
   const { data: teams = [], isLoading: teamsLoading } = useQuery<Team[]>({
@@ -114,9 +144,18 @@ export default function SettingsTeamsPanel() {
     queryKey: ['/api/contacts'],
   });
 
-  // Fetch inspection categories
-  const { data: inspectionCategories = [] } = useQuery<InspectionCategory[]>({
-    queryKey: ['/api/inspection-categories'],
+  const openMemberDetail = (member: TeamMember) => {
+    const userId = resolveMaintenanceMemberUserId(member, staffUsers);
+    setSelectedMember({
+      userId,
+      contactId: member.contactId,
+      email: member.user?.email || member.contact?.email || null,
+    });
+  };
+
+  // Repair types a team can handle (Settings → Repair Types)
+  const { data: repairTypes = [] } = useQuery<InspectionCategory[]>({
+    queryKey: ['/api/repair-types'],
   });
 
   // Create team mutation - uses single atomic endpoint
@@ -127,6 +166,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team created successfully",
@@ -151,6 +191,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team updated successfully",
@@ -174,6 +215,7 @@ export default function SettingsTeamsPanel() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['/api/teams'] });
+      queryClient.invalidateQueries({ queryKey: ['/api/team-availability'] });
       toast({
         title: "Success",
         description: "Team deleted successfully",
@@ -327,6 +369,50 @@ export default function SettingsTeamsPanel() {
                         </span>
                       </div>
                     </div>
+                    <div className="mt-3 space-y-1">
+                      {(teamAvailability.find((row) => row.team.id === team.id)?.members || []).map((row) => {
+                        const name = maintenanceMemberDisplayName(row.member);
+                        const isSelected =
+                          selectedMember?.userId === resolveMaintenanceMemberUserId(row.member, staffUsers) ||
+                          (!!row.member.contactId && selectedMember?.contactId === row.member.contactId);
+                        return (
+                          <div
+                            key={row.member.id}
+                            className={cn(
+                              "flex items-center justify-between text-sm rounded-md px-2 py-1.5 cursor-pointer transition-colors hover:bg-muted/70",
+                              isSelected && "bg-muted",
+                            )}
+                            data-testid={`row-maintenance-member-${row.member.id}`}
+                            onClick={() => openMemberDetail(row.member)}
+                          >
+                            <span className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+                              <span className="break-words">{name}</span>
+                              {!row.availability?.some((day) => day.isAvailable) ? (
+                                <StatusBadge tone="warning" title="Set their hours under Availability, or they will not be offered jobs one at a time.">
+                                  No working hours set
+                                </StatusBadge>
+                              ) : null}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={(event) => {
+                                event.stopPropagation();
+                                setAvailabilityTarget({
+                                  teamId: team.id,
+                                  memberId: row.member.id,
+                                  memberName: name,
+                                });
+                              }}
+                            >
+                              <Clock className="h-3.5 w-3.5 mr-1" />
+                              Availability
+                            </Button>
+                          </div>
+                        );
+                      })}
+                    </div>
                   </div>
                   <div className="flex gap-2">
                     <Button
@@ -352,6 +438,21 @@ export default function SettingsTeamsPanel() {
           ))}
         </div>
       )}
+
+      {availabilityTarget && (
+        <TeamMemberAvailabilityDialog
+          open={!!availabilityTarget}
+          onOpenChange={(open) => !open && setAvailabilityTarget(null)}
+          teamId={availabilityTarget.teamId}
+          memberId={availabilityTarget.memberId}
+          memberName={availabilityTarget.memberName}
+        />
+      )}
+
+      <MaintenanceTeamMemberSheets
+        selectedMember={selectedMember}
+        onSelectedMemberChange={setSelectedMember}
+      />
 
       {/* Create Team Dialog */}
       <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
@@ -475,12 +576,17 @@ export default function SettingsTeamsPanel() {
                 name="categories"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Maintenance Categories</FormLabel>
+                    <FormLabel>Repair types</FormLabel>
                     <FormDescription>
-                      Assign categories to auto-route work orders to this team
+                      Repairs of these types go to this team
                     </FormDescription>
                     <div className="space-y-2">
-                      {inspectionCategories.map((category) => (
+                      {repairTypes.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          There are no repair types yet. Add them in Settings under Repair Types.
+                        </p>
+                      ) : null}
+                      {repairTypes.map((category) => (
                         <div key={category.id} className="flex items-center space-x-2">
                           <Checkbox
                             checked={field.value?.includes(category.name)}
@@ -673,12 +779,17 @@ export default function SettingsTeamsPanel() {
                 name="categories"
                 render={({ field }) => (
                   <FormItem>
-                    <FormLabel>Maintenance Categories</FormLabel>
+                    <FormLabel>Repair types</FormLabel>
                     <FormDescription>
-                      Assign categories to auto-route work orders to this team
+                      Repairs of these types go to this team
                     </FormDescription>
                     <div className="space-y-2 max-h-40 overflow-y-auto">
-                      {inspectionCategories.map((category) => (
+                      {repairTypes.length === 0 ? (
+                        <p className="text-sm text-muted-foreground">
+                          There are no repair types yet. Add them in Settings under Repair Types.
+                        </p>
+                      ) : null}
+                      {repairTypes.map((category) => (
                         <div key={category.id} className="flex items-center space-x-2">
                           <Checkbox
                             checked={field.value?.includes(category.name)}

@@ -2,10 +2,16 @@ import type { Express, Response, NextFunction } from "express";
 import { and, desc, eq, inArray, or } from "drizzle-orm";
 import { isAuthenticated, requireCompanyModule, requireRole } from "../auth";
 import { db } from "../db";
+import { contractorScope } from "../contractorAccess";
 import { storage } from "../storage";
 import {
+  blocks,
   maintenanceInvoices,
   maintenanceQuotes,
+  maintenanceRequests,
+  properties,
+  workOrders,
+  type User,
 } from "@shared/schema";
 
 function rejectTenant(req: any, res: Response, next: NextFunction) {
@@ -16,6 +22,39 @@ function rejectTenant(req: any, res: Response, next: NextFunction) {
 }
 
 const HISTORY_LIMIT = 40;
+
+/** Adds what the job is and where, so a list of references can be read. */
+async function withJobs<T extends { workOrderId: string }>(organizationId: string, lists: T[][]) {
+  const ids = [...new Set(lists.flat().map((row) => row.workOrderId))];
+  const jobs = ids.length
+    ? await db
+        .select({
+          id: workOrders.id,
+          jobTitle: maintenanceRequests.title,
+          propertyName: properties.name,
+          blockName: blocks.name,
+        })
+        .from(workOrders)
+        .innerJoin(maintenanceRequests, eq(workOrders.maintenanceRequestId, maintenanceRequests.id))
+        .leftJoin(properties, eq(maintenanceRequests.propertyId, properties.id))
+        .leftJoin(blocks, eq(maintenanceRequests.blockId, blocks.id))
+        .where(and(eq(workOrders.organizationId, organizationId), inArray(workOrders.id, ids)))
+    : [];
+  const byId = new Map(jobs.map((job) => [job.id, job]));
+  return lists.map((rows) =>
+    rows.map((row) => {
+      const job = byId.get(row.workOrderId);
+      return { ...row, jobTitle: job?.jobTitle ?? null, propertyName: job?.propertyName ?? job?.blockName ?? null };
+    }),
+  );
+}
+
+/** Which quotes and invoices this person sees: a contractor only those on their own jobs. */
+async function documentsFor(user: User) {
+  const jobIds = user.role === "contractor" ? [...(await contractorScope(user)).workOrderIds] : null;
+  return (table: typeof maintenanceQuotes | typeof maintenanceInvoices) =>
+    and(eq(table.organizationId, user.organizationId!), jobIds ? inArray(table.workOrderId, jobIds) : undefined);
+}
 
 export function registerMaintenanceFinanceRoutes(app: Express) {
   const ownerGuards = [
@@ -46,6 +85,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
     async (req: any, res: Response) => {
       try {
         const organizationId = req.user.organizationId as string;
+        const theirs = await documentsFor(req.user);
 
         const [awaitingCustomer, customerAccepted, outstanding, drafts] =
           await Promise.all([
@@ -54,7 +94,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
               .from(maintenanceQuotes)
               .where(
                 and(
-                  eq(maintenanceQuotes.organizationId, organizationId),
+                  theirs(maintenanceQuotes),
                   inArray(maintenanceQuotes.status, [
                     "sent",
                     "customer_changes_requested",
@@ -66,7 +106,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
               .from(maintenanceQuotes)
               .where(
                 and(
-                  eq(maintenanceQuotes.organizationId, organizationId),
+                  theirs(maintenanceQuotes),
                   eq(maintenanceQuotes.status, "accepted"),
                 ),
               ),
@@ -75,7 +115,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
               .from(maintenanceInvoices)
               .where(
                 and(
-                  eq(maintenanceInvoices.organizationId, organizationId),
+                  theirs(maintenanceInvoices),
                   inArray(maintenanceInvoices.paymentStatus, [
                     "unpaid",
                     "partially_paid",
@@ -88,7 +128,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
               .from(maintenanceInvoices)
               .where(
                 and(
-                  eq(maintenanceInvoices.organizationId, organizationId),
+                  theirs(maintenanceInvoices),
                   eq(maintenanceInvoices.status, "draft"),
                 ),
               ),
@@ -120,21 +160,22 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
     async (req: any, res: Response) => {
       try {
         const organizationId = req.user.organizationId as string;
+        const theirs = await documentsFor(req.user);
 
         const [
-          awaitingCustomer,
-          customerAccepted,
-          quoteHistory,
-          outstanding,
-          drafts,
-          invoiceHistory,
+          awaitingRows,
+          acceptedRows,
+          quoteHistoryRows,
+          outstandingRows,
+          draftRows,
+          invoiceHistoryRows,
         ] = await Promise.all([
           db
             .select()
             .from(maintenanceQuotes)
             .where(
               and(
-                eq(maintenanceQuotes.organizationId, organizationId),
+                theirs(maintenanceQuotes),
                 inArray(maintenanceQuotes.status, [
                   "sent",
                   "customer_changes_requested",
@@ -147,7 +188,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceQuotes)
             .where(
               and(
-                eq(maintenanceQuotes.organizationId, organizationId),
+                theirs(maintenanceQuotes),
                 eq(maintenanceQuotes.status, "accepted"),
               ),
             )
@@ -157,7 +198,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceQuotes)
             .where(
               and(
-                eq(maintenanceQuotes.organizationId, organizationId),
+                theirs(maintenanceQuotes),
                 inArray(maintenanceQuotes.status, [
                   "declined",
                   "converted",
@@ -174,7 +215,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceInvoices)
             .where(
               and(
-                eq(maintenanceInvoices.organizationId, organizationId),
+                theirs(maintenanceInvoices),
                 inArray(maintenanceInvoices.paymentStatus, [
                   "unpaid",
                   "partially_paid",
@@ -188,7 +229,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceInvoices)
             .where(
               and(
-                eq(maintenanceInvoices.organizationId, organizationId),
+                theirs(maintenanceInvoices),
                 eq(maintenanceInvoices.status, "draft"),
               ),
             )
@@ -198,7 +239,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceInvoices)
             .where(
               and(
-                eq(maintenanceInvoices.organizationId, organizationId),
+                theirs(maintenanceInvoices),
                 or(
                   eq(maintenanceInvoices.paymentStatus, "paid"),
                   eq(maintenanceInvoices.status, "void"),
@@ -208,6 +249,12 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .orderBy(desc(maintenanceInvoices.updatedAt))
             .limit(HISTORY_LIMIT),
         ]);
+
+        const [[awaitingCustomer, customerAccepted, quoteHistory], [outstanding, drafts, invoiceHistory]] =
+          await Promise.all([
+            withJobs(organizationId, [awaitingRows, acceptedRows, quoteHistoryRows]),
+            withJobs(organizationId, [outstandingRows, draftRows, invoiceHistoryRows]),
+          ]);
 
         const pendingOwnerApproval: typeof awaitingCustomer = [];
         const quotes = {
@@ -252,6 +299,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
     async (req: any, res: Response) => {
       try {
         const organizationId = req.user.organizationId as string;
+        const theirs = await documentsFor(req.user);
         const property = await storage.getProperty(req.params.propertyId);
         if (!property || property.organizationId !== organizationId) {
           return res.status(404).json({ message: "Property not found" });
@@ -263,7 +311,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceQuotes)
             .where(
               and(
-                eq(maintenanceQuotes.organizationId, organizationId),
+                theirs(maintenanceQuotes),
                 eq(maintenanceQuotes.propertyId, property.id),
               ),
             )
@@ -273,7 +321,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceInvoices)
             .where(
               and(
-                eq(maintenanceInvoices.organizationId, organizationId),
+                theirs(maintenanceInvoices),
                 eq(maintenanceInvoices.propertyId, property.id),
               ),
             )
@@ -294,6 +342,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
     async (req: any, res: Response) => {
       try {
         const organizationId = req.user.organizationId as string;
+        const theirs = await documentsFor(req.user);
         const block = await storage.getBlock(req.params.blockId);
         if (!block || block.organizationId !== organizationId) {
           return res.status(404).json({ message: "Block not found" });
@@ -305,7 +354,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceQuotes)
             .where(
               and(
-                eq(maintenanceQuotes.organizationId, organizationId),
+                theirs(maintenanceQuotes),
                 eq(maintenanceQuotes.blockId, block.id),
               ),
             )
@@ -315,7 +364,7 @@ export function registerMaintenanceFinanceRoutes(app: Express) {
             .from(maintenanceInvoices)
             .where(
               and(
-                eq(maintenanceInvoices.organizationId, organizationId),
+                theirs(maintenanceInvoices),
                 eq(maintenanceInvoices.blockId, block.id),
               ),
             )

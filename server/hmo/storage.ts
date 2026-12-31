@@ -2440,8 +2440,15 @@ export async function approveRuleVersion(input: {
       approvedAt: new Date(),
       updatedAt: new Date(),
     })
-    .where(eq(hmoRuleVersions.id, input.ruleVersionId))
+    .where(
+      and(
+        eq(hmoRuleVersions.id, input.ruleVersionId),
+        // Same scope as the rule list: the company's own rules and the shared ones.
+        or(isNull(hmoRuleVersions.organizationId), eq(hmoRuleVersions.organizationId, input.organizationId)),
+      ),
+    )
     .returning();
+  if (!row) throw new Error("Rule not found");
   await writeHmoAuditEvent({
     organizationId: input.organizationId,
     actorType: "user",

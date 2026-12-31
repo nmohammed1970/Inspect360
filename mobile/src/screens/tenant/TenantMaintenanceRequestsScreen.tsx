@@ -1,3 +1,4 @@
+import { useTenantEntitlement } from '../../hooks/useTenantEntitlement';
 import React, { useCallback } from 'react';
 import {
   View,
@@ -23,6 +24,7 @@ import { getFontSize, getButtonHeight, moderateScale } from '../../utils/respons
 import type { TenantMaintenanceStackParamList } from '../../navigation/types';
 
 export default function TenantMaintenanceRequestsScreen() {
+  const { locked } = useTenantEntitlement();
   const theme = useTheme();
   const themeColors = theme?.colors ?? colors;
   const insets = useSafeAreaInsets();
@@ -86,13 +88,15 @@ export default function TenantMaintenanceRequestsScreen() {
           onPress={() => navigation.navigate('TenantCreateRequest')}
           style={{ flex: 1, minHeight: getButtonHeight() }}
         />
-        <Button
-          title="AI Help"
-          variant="outline"
-          icon={<MessageSquare size={16} color={themeColors.primary?.DEFAULT} />}
-          onPress={() => navigation.navigate('TenantAiMaintenanceHelp')}
-          style={{ flex: 1, minHeight: getButtonHeight() }}
-        />
+        {locked ? null : (
+          <Button
+            title="Report with IVY"
+            variant="outline"
+            icon={<MessageSquare size={16} color={themeColors.primary?.DEFAULT} />}
+            onPress={() => navigation.navigate('TenantAiMaintenanceHelp')}
+            style={{ flex: 1, minHeight: getButtonHeight() }}
+          />
+        )}
       </View>
 
       <FlatList
@@ -108,7 +112,7 @@ export default function TenantMaintenanceRequestsScreen() {
         ListEmptyComponent={
           <EmptyState
             title="No maintenance requests yet"
-            message="Log a request or ask AI Maintenance Help for guidance."
+            message="Log a request or open IVY to report an issue."
             icon={<Wrench size={moderateScale(40)} color={themeColors.text?.secondary} />}
           />
         }

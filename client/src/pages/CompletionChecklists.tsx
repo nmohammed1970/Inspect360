@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useMemo, useState } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { useLocation } from "wouter";
@@ -70,19 +71,17 @@ export default function CompletionChecklists({ embedded = false }: CompletionChe
   return (
     <div className={cn(embedded ? "space-y-4" : pagePad, "space-y-6")}>
       {!embedded && (
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div>
-            <h1 className="text-2xl font-semibold tracking-tight">Completion checklists</h1>
-            <p className="text-sm text-muted-foreground mt-1">
-              Finish-the-job steps crews complete on an inspection. Attach a list to an inspection
-              template so new jobs get a frozen copy.
-            </p>
-          </div>
-          <Button onClick={openCreate} data-testid="button-create-completion-checklist">
-            <Plus className="h-4 w-4 mr-2" />
-            New checklist
-          </Button>
-        </div>
+        <PageHeader
+          icon={ListChecks}
+          title="Completion checklists"
+          description="Finish-the-job steps crews complete on an inspection. Attach a list to an inspection template so new jobs get a frozen copy."
+          actions={
+            <Button onClick={openCreate} data-testid="button-create-completion-checklist">
+              <Plus className="h-4 w-4 mr-2" />
+              New checklist
+            </Button>
+          }
+        />
       )}
 
       {embedded && (

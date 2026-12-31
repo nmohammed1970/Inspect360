@@ -24,6 +24,14 @@ import { FiltersSection } from "@/components/FiltersSection";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { MetricSummaryCard } from "@/components/workspace";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
+
+const STATUS_LABELS: Record<string, string> = {
+  current: "Current",
+  expiring: "Expiring Soon",
+  expired: "Expired",
+  no_expiry: "No expiry date",
+};
 
 export default function Compliance() {
   const [selectedDoc, setSelectedDoc] = useState<string | null>(null);
@@ -31,7 +39,10 @@ export default function Compliance() {
   
   // Filter and sort state
   const [filterType, setFilterType] = useState<string>("all");
-  const [filterStatus, setFilterStatus] = useState<string>("all");
+  const [filterStatus, setFilterStatus] = useState<string>(() => {
+    const status = new URLSearchParams(window.location.search).get("status");
+    return status && status in STATUS_LABELS ? status : "all";
+  });
   const [filterProperty, setFilterProperty] = useState<string>("all");
   const [filterBlock, setFilterBlock] = useState<string>("all");
   const [searchTerm, setSearchTerm] = useState<string>("");
@@ -46,8 +57,11 @@ export default function Compliance() {
   const urlParams = new URLSearchParams(searchParams);
   const propertyIdFromUrl = urlParams.get("propertyId");
   const blockIdFromUrl = urlParams.get("blockId");
+  const statusFromUrl = urlParams.get("status");
   const documentIdFromUrl = urlParams.get("documentId");
+  const missingTypeFromUrl = urlParams.get("missingType");
   const shouldCreate = urlParams.get("create");
+  const focusAppliedRef = useRef<string | null>(null);
 
   // Apply property/block filter from URL (e.g. Properties card → /compliance?propertyId=...)
   // This applies to EVERY property/block link, not only new ones.
@@ -59,7 +73,20 @@ export default function Compliance() {
       setFilterBlock(blockIdFromUrl);
       setFilterProperty("all");
     }
-  }, [propertyIdFromUrl, blockIdFromUrl]);
+    if (statusFromUrl && statusFromUrl in STATUS_LABELS) {
+      setFilterStatus(statusFromUrl);
+    }
+  }, [propertyIdFromUrl, blockIdFromUrl, statusFromUrl]);
+
+  useEffect(() => {
+    if (!documentIdFromUrl && !missingTypeFromUrl) return;
+    setFilterType("all");
+    setFilterStatus("all");
+    setSearchTerm("");
+    setSortBy("expiry");
+    setSortOrder("asc");
+    focusAppliedRef.current = null;
+  }, [documentIdFromUrl, missingTypeFromUrl]);
 
   // URL context always wins so a property/block Compliance link cannot show org-wide docs
   const effectivePropertyFilter = propertyIdFromUrl || filterProperty;
@@ -144,11 +171,12 @@ export default function Compliance() {
   const { data: compliancePage, isLoading, isFetching } = useQuery<{
     items: ComplianceDocument[];
     total: number;
-    counts: { total: number; expired: number; dueSoon: number; valid: number; expiring: number };
+    page: number;
+    counts: { total: number; expired: number; dueSoon: number; valid: number; expiring: number; noExpiry?: number };
     documentTypes: string[];
     calendar: Array<{ id: string; documentType: string; validFrom?: string | Date | null; expiryDate: string | Date | null; documentUrl: string | null; createdAt: string | Date | null }>;
   }>({
-    queryKey: ["/api/compliance", "page", page, debouncedSearch, filterType, filterStatus, effectivePropertyFilter, effectiveBlockFilter, sortBy, sortOrder],
+    queryKey: ["/api/compliance", "page", page, debouncedSearch, filterType, filterStatus, effectivePropertyFilter, effectiveBlockFilter, sortBy, sortOrder, documentIdFromUrl],
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -162,6 +190,9 @@ export default function Compliance() {
       if (filterStatus !== "all") params.set("status", filterStatus);
       if (effectivePropertyFilter !== "all") params.set("propertyId", effectivePropertyFilter);
       if (effectiveBlockFilter !== "all") params.set("blockId", effectiveBlockFilter);
+      if (documentIdFromUrl && focusAppliedRef.current !== documentIdFromUrl) {
+        params.set("focusId", documentIdFromUrl);
+      }
       const res = await fetch(`/api/compliance?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load compliance documents");
       return res.json();
@@ -219,21 +250,31 @@ export default function Compliance() {
     },
   });
 
-  const openComplianceEdit = (doc: ComplianceDocument) => {
+  const openComplianceEdit = (doc: { id: string }) => {
     setLocation(`/compliance/${doc.id}/edit`);
   };
 
-  // Open document edit page when linked with ?documentId=
-  const openedDocumentIdRef = useRef<string | null>(null);
+  useEffect(() => {
+    if (compliancePage?.page && documentIdFromUrl && compliancePage.page !== page) {
+      setPage(compliancePage.page);
+    }
+  }, [compliancePage?.page, documentIdFromUrl, page]);
+
   useEffect(() => {
     if (!documentIdFromUrl || !documents.length) return;
-    if (openedDocumentIdRef.current === documentIdFromUrl) return;
     const doc = documents.find((d) => d.id === documentIdFromUrl);
     if (!doc) return;
-    openedDocumentIdRef.current = documentIdFromUrl;
+    focusAppliedRef.current = documentIdFromUrl;
     setSelectedDoc(doc.id);
-    openComplianceEdit(doc);
+    const timer = window.setTimeout(() => scrollToIvyRecord(`compliance-doc-${doc.id}`), 80);
+    return () => window.clearTimeout(timer);
   }, [documentIdFromUrl, documents]);
+
+  useEffect(() => {
+    if (!missingTypeFromUrl) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord("compliance-missing"), 80);
+    return () => window.clearTimeout(timer);
+  }, [missingTypeFromUrl, propertyIdFromUrl, blockIdFromUrl]);
 
   // Redirect legacy ?create=true links to the shared upload page
   useEffect(() => {
@@ -295,7 +336,7 @@ export default function Compliance() {
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
       <PageHeader
         icon={FileText}
-        title={<span data-testid="heading-compliance">Compliance Center</span>}
+        title={<span data-testid="heading-compliance">Compliance</span>}
         description={
           propertyIdFromUrl
             ? `Documents for ${getPropertyName(propertyIdFromUrl) || "this property"}`
@@ -343,7 +384,7 @@ export default function Compliance() {
         )}
         {filterStatus !== "all" && (
           <Badge variant="secondary" className="gap-1">
-            Status: {filterStatus === "current" ? "Current" : filterStatus === "expiring" ? "Expiring Soon" : "Expired"}
+            Status: {STATUS_LABELS[filterStatus]}
             <button
               onClick={() => setFilterStatus("all")}
               className="ml-1 hover:bg-destructive/20 rounded-full p-0.5"
@@ -423,9 +464,9 @@ export default function Compliance() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
-                    <SelectItem value="current">Current</SelectItem>
-                    <SelectItem value="expiring">Expiring Soon</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
+                    {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -563,9 +604,9 @@ export default function Compliance() {
                   </SelectTrigger>
                   <SelectContent>
                     <SelectItem value="all">All Status</SelectItem>
-                    <SelectItem value="current">Current</SelectItem>
-                    <SelectItem value="expiring">Expiring Soon</SelectItem>
-                    <SelectItem value="expired">Expired</SelectItem>
+                    {Object.entries(STATUS_LABELS).map(([value, label]) => (
+                      <SelectItem key={value} value={value}>{label}</SelectItem>
+                    ))}
                   </SelectContent>
                 </Select>
               </div>
@@ -660,7 +701,7 @@ export default function Compliance() {
           )}
           {filterStatus !== "all" && (
             <Badge variant="secondary" className="gap-1">
-              Status: {filterStatus === "current" ? "Current" : filterStatus === "expiring" ? "Expiring Soon" : "Expired"}
+              Status: {STATUS_LABELS[filterStatus]}
               <button
                 onClick={() => setFilterStatus("all")}
                 className="ml-1 hover:bg-destructive/20 rounded-full p-0.5"
@@ -731,6 +772,20 @@ export default function Compliance() {
         />
       </div>
 
+      {(complianceCounts.noExpiry ?? 0) > 0 && filterStatus !== "no_expiry" && (
+        <Alert>
+          <AlertTriangle className="h-4 w-4" />
+          <AlertDescription className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            {complianceCounts.noExpiry === 1
+              ? "1 certificate has no expiry date, so nobody gets a reminder for it."
+              : `${complianceCounts.noExpiry} certificates have no expiry date, so nobody gets reminders for them.`}
+            <Button variant="outline" size="sm" onClick={() => setFilterStatus("no_expiry")} data-testid="button-show-no-expiry">
+              Show {complianceCounts.noExpiry === 1 ? "it" : "them"}
+            </Button>
+          </AlertDescription>
+        </Alert>
+      )}
+
       {complianceCounts.expiring > 0 && (
         <Alert className="border-[color:var(--brand-warning)]/40 bg-[color:var(--brand-warning)]/10">
           <AlertTriangle className="h-4 w-4 text-[color:var(--brand-warning)]" />
@@ -751,7 +806,9 @@ export default function Compliance() {
               : doc.createdAt
                 ? new Date(doc.createdAt).toISOString()
                 : null,
-            expiryDate: doc.expiryDate,
+            expiryDate: doc.expiryDate
+              ? new Date(doc.expiryDate).toISOString()
+              : null,
             documentUrl: doc.documentUrl || '',
             createdAt: doc.createdAt ? new Date(doc.createdAt).toISOString() : new Date().toISOString(),
           }))}
@@ -760,10 +817,41 @@ export default function Compliance() {
       </div>
 
       <div className="space-y-4">
+        {missingTypeFromUrl ? (
+          <Card
+            id="compliance-missing"
+            className={cn("border-amber-300", IVY_FOCUS_CLASS)}
+            data-testid="card-missing-compliance"
+          >
+            <CardContent className="p-4 md:p-6 space-y-3">
+              <div className="flex items-start gap-3">
+                <AlertTriangle className="w-5 h-5 text-amber-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 space-y-1">
+                  <p className="font-semibold">Missing {missingTypeFromUrl}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {propertyIdFromUrl
+                      ? `${getPropertyName(propertyIdFromUrl) || "This property"} has no ${missingTypeFromUrl} on file.`
+                      : blockIdFromUrl
+                        ? `${getBlockName(blockIdFromUrl) || "This block"} has no ${missingTypeFromUrl} on file.`
+                        : `No ${missingTypeFromUrl} is on file for this record.`}
+                  </p>
+                </div>
+              </div>
+              <Link
+                href={`${newComplianceHref}${newComplianceHref.includes("?") ? "&" : "?"}documentType=${encodeURIComponent(missingTypeFromUrl)}`}
+              >
+                <Button size="sm" data-testid="button-upload-missing-document">
+                  <Upload className="w-4 h-4 mr-2" />
+                  Upload {missingTypeFromUrl}
+                </Button>
+              </Link>
+            </CardContent>
+          </Card>
+        ) : null}
         <h2 className="text-lg md:text-xl font-semibold" data-testid="heading-current">
           Documents ({complianceCounts.total})
         </h2>
-
+        
         {isLoading ? (
           <Card>
             <CardContent className="p-8 text-center text-muted-foreground">
@@ -792,6 +880,7 @@ export default function Compliance() {
                 onAddTag={(docId, tagId) => addTagMutation.mutate({ docId, tagId })}
                 onRemoveTag={(docId, tagId) => removeTagMutation.mutate({ docId, tagId })}
                 onEdit={openComplianceEdit}
+                highlighted={documentIdFromUrl === doc.id}
               />
             ))}
           </div>
@@ -804,9 +893,9 @@ export default function Compliance() {
           onPageChange={setPage}
           noun="documents"
         />
-      </div>
+              </div>
 
-    </div>
+                </div>
   );
 }
 

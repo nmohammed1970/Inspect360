@@ -1,5 +1,5 @@
-import { Link } from "wouter";
-import { useEffect, useState, useMemo } from "react";
+import { Link, useSearch } from "wouter";
+import { useEffect, useState, useMemo, useRef } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -24,6 +24,7 @@ import { BlockSelect, PropertySelect } from "@/components/SearchableSelect";
 import { parsePhoneNumber, combinePhoneNumber, getPhoneCodeForCountry, normalizePhoneForStorage } from "@shared/phoneCountryCodes";
 import { useLocale } from "@/contexts/LocaleContext";
 import { cn } from "@/lib/utils";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { pagePad, dialogContentBase, formGrid2, dialogFooterSticky, cardGrid } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { LIST_PAGE_SIZE, ListPagination, useDebouncedValue } from "@/components/ListPagination";
@@ -72,6 +73,8 @@ export default function Contacts() {
 
   const [page, setPage] = useState(1);
   const debouncedSearch = useDebouncedValue(searchTerm);
+  const contactIdFromUrl = new URLSearchParams(useSearch()).get("contactId");
+  const contactFocusAppliedRef = useRef<string | null>(null);
 
   useEffect(() => {
     setPage(1);
@@ -83,7 +86,7 @@ export default function Contacts() {
     page: number;
     pageSize: number;
   }>({
-    queryKey: ["/api/contacts", "page", page, debouncedSearch, filterType, filterTag, filterBlock, filterProperty],
+    queryKey: ["/api/contacts", "page", page, debouncedSearch, filterType, filterTag, filterBlock, filterProperty, contactIdFromUrl],
     placeholderData: (previous) => previous,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -95,6 +98,9 @@ export default function Contacts() {
       if (filterTag !== "all") params.set("tagId", filterTag);
       if (filterBlock !== "all") params.set("blockId", filterBlock);
       if (filterProperty !== "all") params.set("propertyId", filterProperty);
+      if (contactIdFromUrl && contactFocusAppliedRef.current !== contactIdFromUrl) {
+        params.set("focusId", contactIdFromUrl);
+      }
       const res = await fetch(`/api/contacts?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load contacts");
       return res.json();
@@ -102,6 +108,30 @@ export default function Contacts() {
   });
   const contacts = contactPage?.items ?? [];
   const contactTotal = contactPage?.total ?? 0;
+
+  useEffect(() => {
+    if (!contactIdFromUrl) return;
+    setSearchTerm("");
+    setFilterType("all");
+    setFilterTag("all");
+    setFilterBlock("all");
+    setFilterProperty("all");
+    contactFocusAppliedRef.current = null;
+  }, [contactIdFromUrl]);
+
+  useEffect(() => {
+    if (contactPage?.page && contactIdFromUrl && contactPage.page !== page) {
+      setPage(contactPage.page);
+    }
+  }, [contactPage?.page, contactIdFromUrl, page]);
+
+  useEffect(() => {
+    if (!contactIdFromUrl || !contacts.length) return;
+    if (!contacts.some((contact) => contact.id === contactIdFromUrl)) return;
+    contactFocusAppliedRef.current = contactIdFromUrl;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`contact-${contactIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [contactIdFromUrl, contacts]);
 
   const { data: allTags } = useQuery<TagType[]>({
     queryKey: ["/api/tags"],
@@ -350,12 +380,7 @@ export default function Contacts() {
   if (isLoading) {
     return (
       <div className={cn("container mx-auto min-w-0", pagePad)}>
-        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-          <div className="min-w-0 flex-1">
-            <h1 className="text-xl md:text-2xl lg:text-3xl font-bold">Contacts</h1>
-            <p className="text-sm md:text-base text-muted-foreground">Loading contacts...</p>
-          </div>
-        </div>
+        <PageHeader icon={Users} title="Contacts" description="Loading contacts..." />
       </div>
     );
   }
@@ -369,9 +394,9 @@ export default function Contacts() {
         actions={
           <Link href="/contacts/new">
             <Button className="w-full sm:w-auto shrink-0" data-testid="button-add-contact">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Contact
-            </Button>
+                <Plus className="w-4 h-4 mr-2" />
+                Add Contact
+              </Button>
           </Link>
         }
       />
@@ -431,7 +456,7 @@ export default function Contacts() {
             className="w-full sm:w-auto sm:min-w-0 sm:max-w-[14rem]"
             onValueChange={(value) => {
               setFilterBlock(value || "all");
-              setFilterProperty("all");
+                setFilterProperty("all");
             }}
             data-testid="select-filter-block"
           />
@@ -538,7 +563,7 @@ export default function Contacts() {
                     placeholder="All Blocks"
                     onValueChange={(value) => {
                       setFilterBlock(value || "all");
-                      setFilterProperty("all");
+                        setFilterProperty("all");
                     }}
                     data-testid="select-filter-block-mobile"
                   />
@@ -589,9 +614,9 @@ export default function Contacts() {
               {!searchTerm && filterType === "all" && filterBlock === "all" && filterProperty === "all" && (
                 <Link href="/contacts/new">
                   <Button data-testid="button-add-first-contact">
-                    <Plus className="w-4 h-4 mr-2" />
-                    Add Your First Contact
-                  </Button>
+                  <Plus className="w-4 h-4 mr-2" />
+                  Add Your First Contact
+                </Button>
                 </Link>
               )}
             </CardContent>
@@ -599,7 +624,15 @@ export default function Contacts() {
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 md:gap-4">
             {filteredContacts.map((contact) => (
-              <Card key={contact.id} className="rounded-lg border-border/80 shadow-sm" data-testid={`card-contact-${contact.id}`}>
+              <Card
+                key={contact.id}
+                id={`contact-${contact.id}`}
+                className={cn(
+                  "surface-glass-panel shadow-card",
+                  contactIdFromUrl === contact.id && IVY_FOCUS_CLASS,
+                )}
+                data-testid={`card-contact-${contact.id}`}
+              >
                 <CardContent className="p-3 md:p-6 space-y-3 md:space-y-4">
                   <div className="flex items-start justify-between gap-2 md:gap-3">
                     <div className="flex items-center gap-2 md:gap-3 flex-1 min-w-0">
@@ -624,21 +657,25 @@ export default function Contacts() {
                     </div>
 
                     <div className="flex gap-1 shrink-0">
-                      <Link href={`/contacts/${contact.id}/edit`}>
-                        <Button
-                          size="icon"
-                          variant="ghost"
-                          className="h-8 w-8 md:h-10 md:w-10"
-                          data-testid={`button-edit-${contact.id}`}
-                        >
-                          <Edit className="w-3 h-3 md:w-4 md:h-4" />
-                        </Button>
+                      <Link href={`/contacts/${contact.id}/edit`} aria-label={`Edit ${contact.firstName} ${contact.lastName}`}>
+                      <Button
+                        size="icon"
+                        variant="ghost"
+                        className="h-8 w-8 md:h-10 md:w-10"
+                        aria-label={`Edit ${contact.firstName} ${contact.lastName}`}
+                        title="Edit"
+                        data-testid={`button-edit-${contact.id}`}
+                      >
+                        <Edit className="w-3 h-3 md:w-4 md:h-4" />
+                      </Button>
                       </Link>
                       <Button
                         size="icon"
                         variant="ghost"
                         className="h-8 w-8 md:h-10 md:w-10"
                         onClick={() => setContactToDelete(contact)}
+                        aria-label={`Delete ${contact.firstName} ${contact.lastName}`}
+                        title="Delete"
                         data-testid={`button-delete-${contact.id}`}
                       >
                         <Trash2 className="w-3 h-3 md:w-4 md:h-4 text-destructive" />

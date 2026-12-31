@@ -12,7 +12,8 @@ import {
   Pencil,
   Wrench,
 } from "lucide-react";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { SurfaceCard } from "@/components/surface";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
@@ -25,7 +26,10 @@ import {
   CommandItem,
 } from "@/components/ui/command";
 import { StatusBadge } from "@/components/StatusBadge";
+import { CertificateReview, type ReviewedCertificate } from "@/components/CertificateReview";
 import type { Tag } from "@shared/schema";
+import { IVY_FOCUS_CLASS } from "@/lib/ivyRecordFocus";
+import { cn } from "@/lib/utils";
 
 export type ComplianceDocumentCardDoc = {
   id: string;
@@ -36,7 +40,7 @@ export type ComplianceDocumentCardDoc = {
   blockId?: string | null;
   sourceWorkOrderId?: string | null;
   createdAt?: string | Date | null;
-};
+} & ReviewedCertificate;
 
 export function complianceDocumentStatusBadge(doc: ComplianceDocumentCardDoc) {
   const now = new Date();
@@ -47,7 +51,7 @@ export function complianceDocumentStatusBadge(doc: ComplianceDocumentCardDoc) {
     if (start > today) {
       return (
         <StatusBadge tone="muted" appearance="solid" testId={`badge-status-${doc.id}`}>
-          Starts {formatDate(from, "PP")}
+          Starts {formatDate(from, "d MMM yyyy")}
         </StatusBadge>
       );
     }
@@ -55,8 +59,8 @@ export function complianceDocumentStatusBadge(doc: ComplianceDocumentCardDoc) {
 
   if (!doc.expiryDate) {
     return (
-      <StatusBadge tone="muted" appearance="solid" testId={`badge-status-${doc.id}`}>
-        No Expiry
+      <StatusBadge tone="warning" appearance="solid" testId={`badge-status-${doc.id}`}>
+        No expiry date
       </StatusBadge>
     );
   }
@@ -106,6 +110,7 @@ type ComplianceDocumentCardProps = {
   onEdit: (doc: ComplianceDocumentCardDoc) => void;
   /** Hide property/block chips when the page already provides that context */
   hideEntityChips?: boolean;
+  highlighted?: boolean;
 };
 
 export function ComplianceDocumentCard({
@@ -120,13 +125,20 @@ export function ComplianceDocumentCard({
   onRemoveTag,
   onEdit,
   hideEntityChips = false,
+  highlighted = false,
 }: ComplianceDocumentCardProps) {
   const [tagPopoverOpen, setTagPopoverOpen] = useState(false);
   const tagsEnabled = Boolean(onExpandTags && onAddTag && onRemoveTag);
   const availableTags = allTags.filter((tag) => !docTags.some((dt) => dt.id === tag.id));
 
   return (
-    <Card className="rounded-lg border-border/80 shadow-sm" data-testid={`card-document-${doc.id}`}>
+    <SurfaceCard
+      intensity="panel"
+      lift
+      id={`compliance-doc-${doc.id}`}
+      className={cn(highlighted && IVY_FOCUS_CLASS)}
+      data-testid={`card-document-${doc.id}`}
+    >
       <CardHeader className="p-4 md:p-6">
         <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between sm:gap-4">
           <div className="min-w-0 flex-1 space-y-2">
@@ -156,7 +168,7 @@ export function ComplianceDocumentCard({
                 <div className="flex items-center gap-1.5">
                   <Calendar className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
                   <span data-testid={`text-valid-from-${doc.id}`}>
-                    From {formatDate(new Date(doc.validFrom.toString()), "PPP")}
+                    From {formatDate(new Date(doc.validFrom.toString()), "d MMM yyyy")}
                   </span>
                 </div>
               ) : null}
@@ -165,7 +177,7 @@ export function ComplianceDocumentCard({
                 <div className="flex items-center gap-1.5">
                   <Calendar className="w-3 h-3 md:w-4 md:h-4 shrink-0" />
                   <span data-testid={`text-expiry-date-${doc.id}`}>
-                    Expires {formatDate(new Date(doc.expiryDate.toString()), "PPP")}
+                    Expires {formatDate(new Date(doc.expiryDate.toString()), "d MMM yyyy")}
                   </span>
                 </div>
               ) : null}
@@ -180,6 +192,8 @@ export function ComplianceDocumentCard({
                 </div>
               ) : null}
             </div>
+
+            <CertificateReview doc={doc} />
 
             {tagsEnabled ? (
               <div className="flex flex-wrap items-center gap-2">
@@ -304,10 +318,10 @@ export function ComplianceDocumentCard({
       {doc.createdAt ? (
         <CardContent className="pt-0 px-4 md:px-6 pb-4 md:pb-6">
           <p className="text-xs md:text-sm text-muted-foreground">
-            Uploaded {formatDate(new Date(doc.createdAt.toString()), "PPP")}
+            Uploaded {formatDate(new Date(doc.createdAt.toString()), "d MMM yyyy")}
           </p>
         </CardContent>
       ) : null}
-    </Card>
+    </SurfaceCard>
   );
 }

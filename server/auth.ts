@@ -15,7 +15,9 @@ import {
   addDaysUtc,
   isCaptureAllowedWhenCreditsExpired,
   isLockedApiPath,
+  isSafetyOpenPath,
   lockPayload,
+  TENANT_LOCK_MESSAGE,
 } from "@shared/entitlements";
 import {
   COMPANY_MODULE_META,
@@ -25,6 +27,10 @@ import {
 } from "@shared/companyModules";
 import { getOrganizationAccessStatus, recordEntitlementEvent } from "./entitlementService";
 import { validateNewPassword } from "@shared/passwordPolicy";
+import { contractorGate } from "./contractorAccess";
+import { tenantGate } from "./tenantAccess";
+import { requestLimits, takeLimit } from "./rateLimits";
+import { beginLogin, clearLoginAttempts, TOO_MANY_LOGINS, unknownPasswordHash } from "./loginProtection";
 import {
   FORGOT_PASSWORD_GENERIC_SUCCESS,
   generateResetCode,
@@ -44,20 +50,9 @@ declare global {
 
 const scryptAsync = promisify(scrypt);
 
-type RateBucket = { count: number; windowStart: number };
-const authRateLimits = new Map<string, RateBucket>();
-
-/** Simple in-memory rate limit. Returns false when the key is over the limit. */
-export function consumeAuthRateLimit(key: string, max: number, windowMs: number): boolean {
-  const now = Date.now();
-  const bucket = authRateLimits.get(key);
-  if (!bucket || now - bucket.windowStart >= windowMs) {
-    authRateLimits.set(key, { count: 1, windowStart: now });
-    return true;
-  }
-  if (bucket.count >= max) return false;
-  bucket.count += 1;
-  return true;
+/** Returns false when the key is over the limit. */
+export async function consumeAuthRateLimit(key: string, max: number, windowMs: number): Promise<boolean> {
+  return (await takeLimit(key, max, windowMs)).allowed;
 }
 
 // Password hashing utilities
@@ -233,11 +228,23 @@ export async function getUserIdFromRequest(req: { headers: { cookie?: string } }
   }
 }
 
+/** scrypt hash and salt, as written by hashPassword. */
+const PASSWORD_HASH = /^[0-9a-f]{128}\.[0-9a-f]+$/;
+
 export async function setupAuth(app: Express) {
   app.set("trust proxy", 1);
+  // Last line of defence: a user row sent whole must never carry its password hash or reset code.
+  app.set("json replacer", (key: string, value: unknown) =>
+    key === "resetToken" ||
+    key === "resetTokenExpiry" ||
+    (key === "password" && typeof value === "string" && PASSWORD_HASH.test(value))
+      ? undefined
+      : value,
+  );
   app.use(getSession());
   app.use(passport.initialize());
   app.use(passport.session());
+  app.use("/api", tenantGate, contractorGate, requestLimits);
 
   // Configure passport-local strategy to use email instead of username
   passport.use(
@@ -423,6 +430,28 @@ export async function setupAuth(app: Express) {
             console.error("Warning: Failed to record trial creation:", auditError);
           }
 
+          // Partner Programme: lock referral attribution at organisation registration.
+          try {
+            const { lockAttributionAtRegistration } = await import(
+              "./partnerProgramme/attributionService"
+            );
+            const referralToken =
+              (typeof req.body?.referralToken === "string" && req.body.referralToken) ||
+              (typeof req.cookies?.i360_ref === "string" && req.cookies.i360_ref) ||
+              null;
+            const referralCode =
+              (typeof req.body?.referralCode === "string" && req.body.referralCode) ||
+              (typeof req.query?.ref === "string" && req.query.ref) ||
+              null;
+            await lockAttributionAtRegistration({
+              customerOrganizationId: organization.id,
+              referralToken,
+              referralCode,
+            });
+          } catch (refErr) {
+            console.warn("[partner] attribution lock skipped:", refErr);
+          }
+
           // Grant welcome credits that expire with the trial. They are not paid entitlement.
           try {
             const batches = await storage.getCreditBatchesByOrganization(organization.id);
@@ -464,6 +493,13 @@ export async function setupAuth(app: Express) {
             console.error("Warning: Failed to enable trial modules:", moduleError);
           }
 
+          try {
+            const { provisionNewOperatorCapacity } = await import("./billing/managedUnitService");
+            await provisionNewOperatorCapacity(organization.id);
+          } catch (capacityError) {
+            console.error("Warning: Failed to set default managed-unit capacity:", capacityError);
+          }
+
           // Create default inspection templates from platform catalog
           try {
             const { seedOrganizationFromCatalog } = await import("./platformTemplatesService");
@@ -494,7 +530,7 @@ export async function setupAuth(app: Express) {
             });
 
             // Create sample tenant user "Joe Bloggs"
-            const tenantPassword = await hashPassword("password123");
+            const tenantPassword = await unknownPasswordHash();
             const joeBloggs = await storage.createUser({
               email: `joe.bloggs+${uniqueSuffix}@inspect360.demo`,
               username: `joe_bloggs_${uniqueSuffix}`,
@@ -578,13 +614,17 @@ export async function setupAuth(app: Express) {
   });
 
   // Login endpoint
-  app.post("/api/login", (req, res, next) => {
+  app.post("/api/login", async (req, res, next) => {
     try {
       // Validate input
       loginUserSchema.parse(req.body);
 
+      const attempt = await beginLogin(req, "user", req.body.email);
+      if (!attempt) return res.status(429).json({ message: TOO_MANY_LOGINS });
+
       passport.authenticate("local", (err: any, user: DbUser | false, info: any) => {
         if (err) {
+          attempt.failedToCheck();
           console.error('[LOGIN ERROR] Authentication error:', err);
           return next(err);
         }
@@ -593,6 +633,7 @@ export async function setupAuth(app: Express) {
             message: info?.message || "Invalid username. Please try again or register.",
           });
         }
+        attempt.passed();
 
         // Regenerate session to avoid conflicts with existing sessions
         // This allows the same user to be logged in from multiple devices/locations
@@ -702,7 +743,7 @@ export async function setupAuth(app: Express) {
       }
 
       const clientKey = `forgot:${String(req.ip || "unknown")}:${normalizedEmail}`;
-      if (!consumeAuthRateLimit(clientKey, 5, 15 * 60 * 1000)) {
+      if (!(await consumeAuthRateLimit(clientKey, 5, 15 * 60 * 1000))) {
         return res.status(429).json({
           message: "Too many password reset requests. Please try again later.",
         });
@@ -769,7 +810,7 @@ export async function setupAuth(app: Express) {
       }
 
       const clientKey = `reset:${String(req.ip || "unknown")}:${normalizedEmail}`;
-      if (!consumeAuthRateLimit(clientKey, 10, 15 * 60 * 1000)) {
+      if (!(await consumeAuthRateLimit(clientKey, 10, 15 * 60 * 1000))) {
         return res.status(429).json({
           message: "Too many reset attempts. Please try again later.",
         });
@@ -793,6 +834,7 @@ export async function setupAuth(app: Express) {
       const hashedPassword = await hashPassword(passwordCheck.password);
       await storage.updatePassword(user.id, hashedPassword);
       await storage.clearResetToken(user.id);
+      clearLoginAttempts("user", user.email);
 
       res.json({ message: "Password reset successfully" });
     } catch (error) {
@@ -838,7 +880,9 @@ export async function isAuthenticated(req: any, res: any, next: any) {
         const method = String(req.method || "GET").toUpperCase();
         const isSafeMethod = ["GET", "HEAD", "OPTIONS"].includes(method);
 
-        if (organization && isLockedApiPath(requestPath)) {
+        const safetyOpen = isSafetyOpenPath(req.user.role, method, requestPath);
+
+        if (organization && !safetyOpen && isLockedApiPath(requestPath)) {
           try {
             const access = await getOrganizationAccessStatus(organization.id);
             if (access?.locked && (access.code === "TRIAL_EXPIRED" || access.code === "CREDITS_EXPIRED")) {
@@ -849,7 +893,7 @@ export async function isAuthenticated(req: any, res: any, next: any) {
               ) {
                 // continue
               } else {
-                return res.status(403).json(lockPayload(access.code));
+                return res.status(403).json(lockPayload(access.code, req.user.role));
               }
             }
           } catch (error) {
@@ -883,12 +927,15 @@ export async function isAuthenticated(req: any, res: any, next: any) {
                 const blockAllMutations = billingStatus === "read_only";
                 if (
                   !isSafeMethod &&
+                  !safetyOpen &&
                   !requestPath.startsWith("/api/billing") &&
                   (blockAllMutations || isLockedApiPath(requestPath))
                 ) {
                   return res.status(403).json({
                     code: blockAllMutations ? "BILLING_READ_ONLY" : "BILLING_INACTIVE",
-                    message: blockAllMutations
+                    message: req.user.role === "tenant"
+                      ? TENANT_LOCK_MESSAGE
+                      : blockAllMutations
                       ? "Account is read-only due to payment failure. Update billing to continue."
                       : "Your subscription is inactive. Update billing to continue.",
                   });
@@ -952,9 +999,20 @@ export function requireCompanyModule(moduleKey: CompanyModuleKey) {
           planStatus: plan.planStatus,
         })
       ) {
+        const { unpaidAccountKeepsRepairs } = await import("./billing/companyModulePlanLocks");
+        if (
+          moduleKey === "maintenance" &&
+          unpaidAccountKeepsRepairs(plan) &&
+          (req.user.role !== "tenant" || org?.tenantPortalMaintenanceEnabled !== false) &&
+          isSafetyOpenPath(req.user.role, req.method, String(req.originalUrl || req.path))
+        ) {
+          return next();
+        }
         const label = COMPANY_MODULE_META[moduleKey].label;
         return res.status(403).json({
-          message: plan.locked
+          message: req.user.role === "tenant"
+            ? TENANT_LOCK_MESSAGE
+            : plan.locked
             ? PROPERTY_BUNDLE_UPGRADE_MESSAGE
             : `${label} is disabled for your organization`,
           code: plan.locked ? "PROPERTY_PLAN_REQUIRED" : "COMPANY_MODULE_DISABLED",

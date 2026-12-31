@@ -2108,7 +2108,7 @@ export default function InspectionCaptureScreen() {
               ) : (
                 <View style={styles.actionButtonContainer}>
                   <Button
-                    title="AI Analyze"
+                    title={aiAnalysisStatus?.status === 'failed' ? 'Try again' : 'AI Analyze'}
                     onPress={() => startAIAnalysis.mutate()}
                     disabled={!!(startAIAnalysis.isPending || !isOnline)}
                     variant="default"

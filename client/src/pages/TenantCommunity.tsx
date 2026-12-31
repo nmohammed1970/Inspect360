@@ -1,3 +1,4 @@
+import { HeaderArt } from "@/components/HeaderArt";
 import { useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from "@/components/ui/card";
@@ -27,7 +28,8 @@ import {
 } from "@/components/ui/breadcrumb";
 import { format } from "date-fns";
 import { cn } from "@/lib/utils";
-import { pagePad, textBreak, dialogFooterSticky, dialogContentBase, cardGrid } from "@/lib/responsive";
+import { textBreak, dialogFooterSticky, dialogContentBase } from "@/lib/responsive";
+import { TenantBand, TenantEmpty, TenantFlow, TenantLoading, TenantPageHeader } from "@/components/tenant/tenantUi";
 
 interface CommunityGroup {
   id: string;
@@ -191,20 +193,12 @@ export default function TenantCommunity() {
   const requiresRulesAcceptance = rulesData && rulesData.version > 0 && !rulesData.hasAccepted;
 
   if (rulesLoading || groupsLoading) {
-    return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-        <Skeleton className="h-12 w-64" />
-        <div className="grid grid-cols-1 md:grid-cols-2 gap-6">
-          <Skeleton className="h-48" />
-          <Skeleton className="h-48" />
-        </div>
-      </div>
-    );
+    return <TenantLoading variant="list" />;
   }
 
   if (selectedThread && threadDetail) {
     return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
+      <div className="tp-page space-y-4 md:space-y-6 min-w-0">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem>
@@ -230,15 +224,16 @@ export default function TenantCommunity() {
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div className="flex-1 min-w-0">
-            <h1 className={cn("text-xl md:text-2xl font-bold flex items-center gap-2", textBreak)} data-testid="text-thread-title">
+            <h1 className="tp-title flex items-center gap-2" data-testid="text-thread-title">
               {threadDetail.isPinned && <Pin className="h-5 w-5 text-primary shrink-0" />}
               {threadDetail.isLocked && <Lock className="h-5 w-5 text-muted-foreground shrink-0" />}
               {threadDetail.title}
             </h1>
-            <p className="text-muted-foreground text-sm">
-              Posted by {threadDetail.creatorName} {format(new Date(threadDetail.createdAt), "PPp")}
+            <p className="tp-subtitle">
+              Posted by {threadDetail.creatorName} {format(new Date(threadDetail.createdAt), "d MMM yyyy, HH:mm")}
             </p>
           </div>
+          <HeaderArt />
           <Button
             variant="ghost"
             size="sm"
@@ -280,7 +275,7 @@ export default function TenantCommunity() {
                   <div>
                     <span className="font-medium" data-testid={`text-post-author-${post.id}`}>{post.creatorName}</span>
                     <span className="text-muted-foreground text-sm ml-2">
-                      {format(new Date(post.createdAt), "PPp")}
+                      {format(new Date(post.createdAt), "d MMM yyyy, HH:mm")}
                       {post.isEdited && " (edited)"}
                     </span>
                   </div>
@@ -408,7 +403,7 @@ export default function TenantCommunity() {
 
   if (selectedGroup) {
     return (
-      <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
+      <div className="tp-page space-y-4 md:space-y-6 min-w-0">
         <Breadcrumb>
           <BreadcrumbList>
             <BreadcrumbItem>
@@ -430,9 +425,10 @@ export default function TenantCommunity() {
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div className="flex-1 min-w-0">
-            <h1 className={cn("text-xl md:text-2xl font-bold", textBreak)} data-testid="text-group-name">{selectedGroup.name}</h1>
-            <p className={cn("text-muted-foreground", textBreak)}>{selectedGroup.description}</p>
+            <h1 className="tp-title" data-testid="text-group-name">{selectedGroup.name}</h1>
+            <p className="tp-subtitle">{selectedGroup.description}</p>
           </div>
+          <HeaderArt />
           {selectedGroup.isMember && !requiresRulesAcceptance && (
             <Button onClick={() => setShowCreateThread(true)} data-testid="button-new-thread" className="w-full sm:w-auto shrink-0">
               <Plus className="h-4 w-4 mr-2" />
@@ -485,7 +481,7 @@ export default function TenantCommunity() {
             {threads.map((thread) => (
               <Card
                 key={thread.id}
-                className="hover-elevate cursor-pointer"
+                className="surface-glass-row cursor-pointer"
                 onClick={() => setSelectedThread(thread.id)}
                 data-testid={`card-thread-${thread.id}`}
               >
@@ -512,7 +508,7 @@ export default function TenantCommunity() {
                     </span>
                     <span className="flex items-center gap-1">
                       <Clock className="h-3 w-3" />
-                      {format(new Date(thread.lastActivityAt), "PP")}
+                      {format(new Date(thread.lastActivityAt), "d MMM yyyy")}
                     </span>
                     <span>by {thread.creatorName}</span>
                   </div>
@@ -568,39 +564,29 @@ export default function TenantCommunity() {
   }
 
   return (
-    <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")}>
-      <Breadcrumb>
-        <BreadcrumbList>
-          <BreadcrumbItem>
-            <BreadcrumbLink className="cursor-pointer" onClick={() => navigate("/dashboard")}>Home</BreadcrumbLink>
-          </BreadcrumbItem>
-          <BreadcrumbSeparator />
-          <BreadcrumbItem>
-            <BreadcrumbPage>Community</BreadcrumbPage>
-          </BreadcrumbItem>
-        </BreadcrumbList>
-      </Breadcrumb>
-
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 sm:gap-4">
-        <div className="min-w-0">
-          <h1 className="text-xl md:text-2xl font-bold" data-testid="text-community-title">Community</h1>
-          <p className="text-muted-foreground">Connect with your neighbors</p>
-        </div>
-        <Button
-          onClick={() => {
-            if (requiresRulesAcceptance) {
-              setShowRulesDialog(true);
-            } else {
-              setShowCreateGroup(true);
-            }
-          }}
-          data-testid="button-create-group"
-          className="w-full sm:w-auto shrink-0"
-        >
-          <Plus className="h-4 w-4 mr-2" />
-          Create Group
-        </Button>
-      </div>
+    <div className="tp-page space-y-4 md:space-y-6 min-w-0">
+      <TenantPageHeader
+        title="Community"
+        subtitle="Connect with your neighbours"
+        testId="text-community-title"
+        icon={<Users className="h-5 w-5" />}
+        actions={
+          <Button
+            onClick={() => {
+              if (requiresRulesAcceptance) {
+                setShowRulesDialog(true);
+              } else {
+                setShowCreateGroup(true);
+              }
+            }}
+            data-testid="button-create-group"
+            className="w-full sm:w-auto shrink-0"
+          >
+            <Plus className="h-4 w-4 mr-2" />
+            Create group
+          </Button>
+        }
+      />
 
       {requiresRulesAcceptance && (
         <Card className="border-primary/50 bg-primary/5">
@@ -621,64 +607,88 @@ export default function TenantCommunity() {
         </Card>
       )}
 
+      <TenantBand
+        icon={<Users className="h-5 w-5" />}
+        title="Community groups"
+        subtitle="Groups for your building"
+        tone="purple"
+        extra={
+          <span className="tp-pill tp-pill-purple">
+            {groups.length} group{groups.length === 1 ? "" : "s"}
+          </span>
+        }
+      >
       {groups.length === 0 ? (
-        <Card>
-          <CardContent className="pt-6 text-center">
-            <Users className="h-16 w-16 mx-auto mb-4 text-muted-foreground opacity-50" />
-            <h3 className="text-lg font-semibold mb-2">No Community Groups Yet</h3>
-            <p className="text-muted-foreground mb-4">
-              Be the first to create a community group for your building!
-            </p>
-          </CardContent>
-        </Card>
+        <div className="tp-card">
+          <TenantEmpty
+            icon={<Users className="h-5 w-5" />}
+            title="No community groups yet"
+            description="Be the first to create a community group for your building!"
+            action={
+              <Button
+                onClick={() => {
+                  if (requiresRulesAcceptance) {
+                    setShowRulesDialog(true);
+                  } else {
+                    setShowCreateGroup(true);
+                  }
+                }}
+              >
+                <Plus className="h-4 w-4" />
+                Create group
+              </Button>
+            }
+          >
+            <TenantFlow
+              steps={[
+                { title: "Create a group", detail: "Give it a name and a purpose" },
+                { title: "Neighbours join", detail: "Everyone in your building can see it" },
+                { title: "Chat and share", detail: "Events, parcels, tips and more" },
+              ]}
+            />
+          </TenantEmpty>
+        </div>
       ) : (
-        <div className={cardGrid}>
+        <div className="tp-ggrid">
           {groups.map((group) => (
-            <Card
+            <button
               key={group.id}
-              className="hover-elevate cursor-pointer overflow-hidden"
+              type="button"
+              className="tp-gc"
               onClick={() => setSelectedGroup(group)}
               data-testid={`card-group-${group.id}`}
             >
               {group.coverImageUrl && (
-                <div className="relative h-32 w-full">
+                <div className="relative mb-3 h-32 w-full overflow-hidden rounded-lg">
                   <img
                     src={group.coverImageUrl}
                     alt={group.name}
-                    className="w-full h-full object-cover"
+                    className="h-full w-full object-cover"
                     data-testid={`img-group-banner-${group.id}`}
                     crossOrigin="anonymous"
                     onError={(e) => {
-                      // Hide image on error (banner might be private or missing)
                       const target = e.target as HTMLImageElement;
-                      target.style.display = 'none';
+                      target.style.display = "none";
                     }}
                   />
-                  <div className="absolute inset-0 bg-gradient-to-t from-background/80 to-transparent" />
                 </div>
               )}
-              <CardHeader className={group.coverImageUrl ? "pt-3" : ""}>
-                <div className="flex items-center gap-3">
-                  <div className="p-2 bg-primary/10 rounded-lg">
-                    <Users className="h-5 w-5 text-primary" />
-                  </div>
-                  <div className="flex-1 min-w-0">
-                    <CardTitle className="text-base truncate" data-testid={`text-group-name-${group.id}`}>
-                      {group.name}
-                    </CardTitle>
-                    {group.isMember && (
-                      <Badge variant="secondary" className="mt-1">Member</Badge>
-                    )}
-                  </div>
-                  <ChevronRight className="h-5 w-5 text-muted-foreground shrink-0" />
+              <div className="flex items-center gap-3">
+                <div className="tp-gc-icon">
+                  <Users className="h-5 w-5" />
                 </div>
-              </CardHeader>
-              {group.description && (
-                <CardContent className="pt-0">
-                  <p className="text-sm text-muted-foreground line-clamp-2">{group.description}</p>
-                </CardContent>
-              )}
-              <CardFooter className="text-xs text-muted-foreground gap-4 flex-wrap">
+                <div className="min-w-0 flex-1">
+                  <p className="truncate text-sm font-semibold" data-testid={`text-group-name-${group.id}`}>
+                    {group.name}
+                  </p>
+                  {group.isMember ? <p className="tp-subtitle">Member</p> : null}
+                </div>
+                <ChevronRight className="h-5 w-5 shrink-0" style={{ color: "#4B5D75" }} />
+              </div>
+              {group.description ? (
+                <p className="mt-2 line-clamp-2 text-sm" style={{ color: "#4B5D75" }}>{group.description}</p>
+              ) : null}
+              <div className="mt-3 flex flex-wrap gap-4 border-t pt-3 text-xs" style={{ color: "#4B5D75", borderColor: "#ECF0F4" }}>
                 <span className="flex items-center gap-1">
                   <Users className="h-3 w-3" />
                   {group.memberCount} members
@@ -687,11 +697,12 @@ export default function TenantCommunity() {
                   <MessageSquare className="h-3 w-3" />
                   {group.postCount} posts
                 </span>
-              </CardFooter>
-            </Card>
+              </div>
+            </button>
           ))}
         </div>
       )}
+      </TenantBand>
 
       <Dialog open={showRulesDialog} onOpenChange={setShowRulesDialog}>
         <DialogContent className={cn(dialogContentBase, "max-w-lg max-h-[80vh]")}>
@@ -764,9 +775,9 @@ Violations may result in content removal or loss of community privileges.`}
       <Dialog open={showCreateGroup} onOpenChange={setShowCreateGroup}>
         <DialogContent className={dialogContentBase}>
           <DialogHeader>
-            <DialogTitle>Create Community Group</DialogTitle>
+            <DialogTitle>Create a group</DialogTitle>
             <DialogDescription>
-              Create a new discussion group for your building community. Groups require approval from the property manager.
+              For neighbours in your building. Groups require approval from the property manager.
             </DialogDescription>
           </DialogHeader>
           <div className="space-y-4 py-4">

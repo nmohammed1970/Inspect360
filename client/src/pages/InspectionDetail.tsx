@@ -1,3 +1,4 @@
+import { PageHeader } from "@/components/PageHeader";
 import { useParams, Link, useLocation } from "wouter";
 import { useBackHref } from "@/navigation";
 import { useQuery, useMutation } from "@tanstack/react-query";
@@ -16,7 +17,8 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { ArrowLeft, Calendar, MapPin, User, CheckCircle, Sparkles, Trash2, Pencil, Loader2 } from "lucide-react";
+import { AiAnalysisProblem } from "@/components/TryAgain";
+import { ArrowLeft, Calendar, MapPin, User, CheckCircle, ClipboardCheck, Sparkles, Trash2, Pencil, Loader2 } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ASSIGNED_INVENTORY_CLERK_LABEL } from "@shared/roleLabels";
 import {
@@ -41,6 +43,8 @@ import {
   repeatableCountsFromEntries,
 } from "@shared/inspectionProgress";
 import { repeatableCountsFromPropertyLayout } from "@shared/propertyLayout";
+import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
+import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 export default function InspectionDetail() {
   const { id } = useParams<{ id: string }>();
@@ -332,42 +336,52 @@ export default function InspectionDetail() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-      <div className="flex flex-col sm:flex-row sm:items-start gap-3 md:gap-4">
-        <Link href={backHref} className="shrink-0">
-          <Button variant="ghost" size="icon" data-testid="button-back">
-            <ArrowLeft className="w-4 h-4" />
+      <PageHeader
+        icon={ClipboardCheck}
+        title="Inspection Details"
+        titleTestId="text-page-title"
+        description={inspection.property?.name || inspection.block?.name}
+        leading={
+          <Button variant="ghost" size="sm" asChild>
+            <Link href={backHref} data-testid="button-back">
+              <ArrowLeft className="mr-2 h-4 w-4" />
+              Back
+            </Link>
           </Button>
-        </Link>
-        <div className="flex-1 min-w-0">
-          <h1 className="text-xl md:text-2xl lg:text-3xl font-bold truncate" data-testid="text-page-title">
-            Inspection Details
-          </h1>
-          <p className="text-xs md:text-sm text-muted-foreground truncate">
-            {inspection.property?.name || inspection.block?.name}
-          </p>
-        </div>
-        <div className="flex items-center gap-2 flex-wrap shrink-0">
-          {inspection.status !== "completed" && (
+        }
+        actions={
+          <>
+            {inspection.status !== "completed" && (
+              <Button
+                onClick={requestMarkComplete}
+                disabled={completeInspection.isPending || completingAction !== null || sendingToTenantAction !== null}
+                data-testid="button-complete"
+                className="w-full sm:w-auto"
+              >
+                <CheckCircle className="w-4 h-4 mr-2" />
+                {completingAction ? "Completing..." : "Mark Complete"}
+              </Button>
+            )}
             <Button
-              onClick={requestMarkComplete}
-              disabled={completeInspection.isPending || completingAction !== null || sendingToTenantAction !== null}
-              data-testid="button-complete"
-              className="w-full sm:w-auto"
+              variant="destructive"
+              size="icon"
+              onClick={() => setShowDeleteDialog(true)}
+              aria-label="Delete inspection"
+              title="Delete inspection"
+              data-testid="button-delete-inspection"
             >
-              <CheckCircle className="w-4 h-4 mr-2" />
-              {completingAction ? "Completing..." : "Mark Complete"}
+              <Trash2 className="w-4 h-4" />
             </Button>
-          )}
-          <Button
-            variant="destructive"
-            size="icon"
-            onClick={() => setShowDeleteDialog(true)}
-            data-testid="button-delete-inspection"
-          >
-            <Trash2 className="w-4 h-4" />
-          </Button>
+          </>
+        }
+      />
+
+      {id ? (
+        <div className="space-y-3 surface-glass-panel p-3">
+          <IvyCueStrip contextType="inspection" contextId={id} />
+          <IvyEntityLiveFlow inspectionId={id} />
         </div>
-      </div>
+      ) : null}
 
       {id ? <LinkedCasesPanel entityType="inspection" entityId={id} /> : null}
 
@@ -375,8 +389,8 @@ export default function InspectionDetail() {
         <Card>
           <CardHeader className="flex flex-row items-center justify-between gap-2 space-y-0">
             <CardTitle>Inspection Information</CardTitle>
-            <Link href={`/inspections/${id}/edit`}>
-              <Button variant="ghost" size="icon" data-testid="button-edit-inspection">
+            <Link href={`/inspections/${id}/edit`} aria-label="Edit inspection">
+              <Button variant="ghost" size="icon" aria-label="Edit inspection" title="Edit inspection" data-testid="button-edit-inspection">
                 <Pencil className="w-4 h-4" />
               </Button>
             </Link>
@@ -394,7 +408,7 @@ export default function InspectionDetail() {
               <Calendar className="w-4 h-4 text-muted-foreground" />
               <span className="text-sm">
                 {inspection.scheduledDate
-                  ? locale.formatDate(new Date(inspection.scheduledDate), "PPP")
+                  ? locale.formatDate(new Date(inspection.scheduledDate), "d MMM yyyy")
                   : "Not scheduled"}
               </span>
             </div>
@@ -402,10 +416,11 @@ export default function InspectionDetail() {
               <div className="flex items-center gap-2">
                 <CheckCircle className="w-4 h-4 text-muted-foreground" />
                 <span className="text-sm">
-                  Completed: {locale.formatDate(new Date(inspection.completedDate), "PPP")}
+                  Completed: {locale.formatDate(new Date(inspection.completedDate), "d MMM yyyy")}
                 </span>
               </div>
             )}
+            {id && <AiAnalysisProblem inspectionId={id} />}
           </CardContent>
         </Card>
 

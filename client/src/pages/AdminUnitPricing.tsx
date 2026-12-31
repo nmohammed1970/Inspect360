@@ -1,6 +1,8 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -14,7 +16,7 @@ import {
 } from "@/components/ui/select";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
-import { Loader2, Save } from "lucide-react";
+import { Loader2, Save, Tags } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { pagePad, formGrid2 } from "@/lib/responsive";
 
@@ -121,12 +123,12 @@ export default function AdminUnitPricing() {
 
   return (
     <div className={cn("container mx-auto max-w-2xl min-w-0", pagePad)}>
-      <div className="mb-6 min-w-0">
-        <h1 className="text-2xl md:text-3xl font-bold mb-2">Unit Pricing</h1>
-        <p className="text-muted-foreground">
-          Platform default per-unit monthly and annual pricing. Instances start from this sheet until you customize them under Manage → Unit pricing.
-        </p>
-      </div>
+      <PageHeader
+        icon={Tags}
+        className="mb-6"
+        title="Unit Pricing"
+        description="Platform default per-unit monthly and annual pricing. Instances start from this sheet until you customize them under Manage → Unit pricing."
+      />
 
       <Card>
         <CardHeader>
@@ -205,7 +207,7 @@ export default function AdminUnitPricing() {
           <div className="flex flex-col-reverse sm:flex-row sm:items-center justify-between gap-3">
             <p className="text-xs text-muted-foreground">
               {form.updatedAt
-                ? `Last updated ${new Date(form.updatedAt).toLocaleString()}`
+                ? `Last updated ${new Date(form.updatedAt).toLocaleString("en-GB", DATE_TIME)}`
                 : "Not saved yet"}
             </p>
             <Button

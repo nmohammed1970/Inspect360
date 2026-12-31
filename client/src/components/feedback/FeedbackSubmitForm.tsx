@@ -1,51 +1,20 @@
-import { useState } from "react";
+import { useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import { useMutation } from "@tanstack/react-query";
-import { Bug, Lightbulb, HelpCircle, CheckCircle2, Check, Send } from "lucide-react";
+import { CircleCheck, Info, Send } from "lucide-react";
 import { Link } from "wouter";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Textarea } from "@/components/ui/textarea";
-import { Label } from "@/components/ui/label";
+import { plural } from "@/components/portal/PortalPage";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient } from "@/lib/queryClient";
 import { cn } from "@/lib/utils";
-import {
-  FeedbackImageDropzone,
-  type FeedbackImageFile,
-} from "@/components/feedback/FeedbackImageDropzone";
+import { TYPE_LOOKS } from "./feedbackLooks";
+import type { FeedbackImageFile } from "./FeedbackImageDropzone";
+import { FeedbackScreenshots } from "./FeedbackScreenshots";
 
 const TYPE_OPTIONS = [
-  {
-    value: "issue",
-    title: "Report an Issue",
-    description: "Something is broken or not working as expected.",
-    icon: Bug,
-    accent: "text-rose-700",
-    well: "bg-rose-500/10",
-    selected:
-      "border-rose-400 bg-rose-50/80 ring-2 ring-rose-300/50 shadow-sm",
-  },
-  {
-    value: "feature_request",
-    title: "Feature Request",
-    description: "Suggest a new capability or improvement for the product.",
-    icon: Lightbulb,
-    accent: "text-amber-700",
-    well: "bg-amber-500/10",
-    selected:
-      "border-amber-400 bg-amber-50/80 ring-2 ring-amber-300/50 shadow-sm",
-  },
-  {
-    value: "question",
-    title: "General Question",
-    description: "Ask how something works or request clarification.",
-    icon: HelpCircle,
-    accent: "text-sky-700",
-    well: "bg-sky-500/10",
-    selected:
-      "border-sky-400 bg-sky-50/80 ring-2 ring-sky-300/50 shadow-sm",
-  },
-] as const;
+  { value: "issue", title: "Report an Issue", description: "Something is broken or not working as expected." },
+  { value: "feature_request", title: "Feature Request", description: "Suggest a new capability or improvement for the product." },
+  { value: "question", title: "General Question", description: "Ask how something works or request clarification." },
+];
 
 type Props = {
   onCancel?: () => void;
@@ -57,6 +26,7 @@ export function FeedbackSubmitForm({ onCancel, className }: Props) {
   const [type, setType] = useState<string>("");
   const [subject, setSubject] = useState("");
   const [description, setDescription] = useState("");
+  const types = useRef<HTMLDivElement>(null);
   const [images, setImages] = useState<FeedbackImageFile[]>([]);
   const [success, setSuccess] = useState<{ reference: string; id: string } | null>(null);
 
@@ -111,171 +81,129 @@ export function FeedbackSubmitForm({ onCancel, className }: Props) {
 
   if (success) {
     return (
-      <div
-        className={cn(
-          "rounded-2xl border border-emerald-200 bg-gradient-to-br from-emerald-50 to-white p-6 md:p-8 space-y-5",
-          className,
-        )}
-      >
-        <div className="flex items-start gap-4">
-          <div className="p-3 rounded-2xl bg-emerald-500/15 shrink-0">
-            <CheckCircle2 className="h-7 w-7 text-emerald-600" />
+      <div className={cn("pp-embed fk-form fk-sent", className)} role="status" data-testid="feedback-sent">
+        <span className="fk-sent-icon"><CircleCheck aria-hidden /></span>
+        <div>
+          <h3>Thank you — we received it</h3>
+          <p>Your reference is <b className="rent-mono">{success.reference}</b>. Our team will review it when they can.</p>
+          <div className="fk-sent-actions">
+            <Link href={`/feedback/${success.id}`} className="pp-btn is-primary">View conversation</Link>
+            <button
+              type="button"
+              className="pp-btn"
+              onClick={() => {
+                setSuccess(null);
+                setType("");
+                setSubject("");
+                setDescription("");
+              }}
+              data-testid="button-submit-another"
+            >
+              Submit another
+            </button>
+            {onCancel ? <button type="button" className="pp-btn" onClick={onCancel}>Close</button> : null}
           </div>
-          <div>
-            <h3 className="text-xl font-semibold tracking-tight">Thank you — we received it</h3>
-            <p className="text-sm text-muted-foreground mt-2 leading-relaxed">
-              Your reference is{" "}
-              <span className="font-mono font-semibold text-emerald-800 bg-emerald-100/80 px-1.5 py-0.5 rounded">
-                {success.reference}
-              </span>
-              . Our team will review it when they can.
-            </p>
-          </div>
-        </div>
-        <div className="flex flex-wrap gap-2 pt-1">
-          <Button asChild>
-            <Link href={`/feedback/${success.id}`}>View conversation</Link>
-          </Button>
-          <Button
-            variant="outline"
-            onClick={() => {
-              setSuccess(null);
-              setType("");
-              setSubject("");
-              setDescription("");
-            }}
-          >
-            Submit another
-          </Button>
-          {onCancel && (
-            <Button variant="ghost" onClick={onCancel}>
-              Close
-            </Button>
-          )}
         </div>
       </div>
     );
   }
 
-  const canSubmit =
-    Boolean(type) &&
-    subject.trim().length > 0 &&
-    description.trim().length > 0 &&
-    !submitMutation.isPending;
+  const sending = submitMutation.isPending;
+  const missing = !type
+    ? "Select a type to continue"
+    : !subject.trim()
+      ? "Add a subject to continue"
+      : !description.trim()
+        ? "Add a description to continue"
+        : null;
+
+  const onTypeKey = (event: KeyboardEvent) => {
+    const step = { ArrowRight: 1, ArrowDown: 1, ArrowLeft: -1, ArrowUp: -1 }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    const buttons = Array.from(types.current!.querySelectorAll("button"));
+    const from = Math.max(0, buttons.indexOf(document.activeElement as HTMLButtonElement));
+    const next = (from + step + buttons.length) % buttons.length;
+    buttons[next].focus();
+    setType(TYPE_OPTIONS[next].value);
+  };
 
   return (
-    <div className={cn("space-y-8", className)}>
-      <section className="space-y-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary/80">Step 1</p>
-          <Label className="text-base font-semibold">What would you like to share?</Label>
-          <p className="text-sm text-muted-foreground mt-0.5">Choose one — this helps us route your case.</p>
-        </div>
-        <div className="grid gap-3 sm:grid-cols-3">
-          {TYPE_OPTIONS.map((opt) => {
-            const selected = type === opt.value;
-            const Icon = opt.icon;
+    <form
+      className={cn("pp-embed fk-form", className)}
+      noValidate
+      onSubmit={(event) => {
+        event.preventDefault();
+        if (!missing && !sending) submitMutation.mutate();
+      }}
+    >
+      <div className={cn("fk-step", type && "is-done")}>
+        <StepHead step={1} title={<span id="fk-type-label">What would you like to share? <Required /></span>} text="Choose one — this helps us route your case." />
+        <div className="fk-types fk-indent" role="radiogroup" aria-labelledby="fk-type-label" aria-required ref={types} onKeyDown={onTypeKey}>
+          {TYPE_OPTIONS.map(({ value, title, description }, i) => {
+            const look = TYPE_LOOKS[value];
+            const on = type === value;
             return (
               <button
-                key={opt.value}
+                key={value}
                 type="button"
-                onClick={() => setType(opt.value)}
-                className={cn(
-                  "group relative text-left rounded-2xl border bg-card p-4 min-h-[132px] transition-all duration-200",
-                  "hover:-translate-y-0.5 hover:shadow-md motion-reduce:hover:translate-y-0",
-                  selected ? opt.selected : "border-border/80 hover:border-primary/40",
-                )}
-                aria-pressed={selected}
+                role="radio"
+                aria-checked={on}
+                tabIndex={on || (!type && i === 0) ? 0 : -1}
+                disabled={sending}
+                className="fk-type"
+                onClick={() => setType(value)}
+                data-testid={`button-type-${value}`}
               >
-                {selected && (
-                  <span className="absolute top-3 right-3 flex h-5 w-5 items-center justify-center rounded-full bg-primary text-primary-foreground">
-                    <Check className="h-3 w-3" strokeWidth={3} />
-                  </span>
-                )}
-                <div className={cn("inline-flex p-2.5 rounded-xl mb-3", opt.well)}>
-                  <Icon className={cn("h-5 w-5", opt.accent)} />
-                </div>
-                <p className="font-semibold text-sm pr-6">{opt.title}</p>
-                <p className="text-xs text-muted-foreground mt-1.5 leading-relaxed">{opt.description}</p>
+                <span className="fk-type-icon" style={{ background: look.bg, color: look.fg }}><look.icon aria-hidden /></span>
+                <span className="min-w-0"><span className="fk-type-title">{title}</span><span className="fk-type-text">{description}</span></span>
+                <span className="fk-radio" aria-hidden />
               </button>
             );
           })}
         </div>
-      </section>
-
-      <section className="space-y-5 rounded-2xl border bg-muted/20 p-4 sm:p-5">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary/80">Step 2</p>
-          <p className="text-base font-semibold">Tell us more</p>
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-end justify-between gap-2">
-            <Label htmlFor="feedback-subject" className="font-medium">
-              Subject
-            </Label>
-            <span className="text-[11px] tabular-nums text-muted-foreground">{subject.length}/150</span>
-          </div>
-          <Input
-            id="feedback-subject"
-            value={subject}
-            maxLength={150}
-            placeholder="Short summary"
-            className="h-11 bg-background"
-            onChange={(e) => setSubject(e.target.value)}
-          />
-        </div>
-
-        <div className="space-y-2">
-          <div className="flex items-end justify-between gap-2">
-            <Label htmlFor="feedback-description" className="font-medium">
-              Description
-            </Label>
-            <span className="text-[11px] tabular-nums text-muted-foreground">
-              {description.length.toLocaleString()}/10,000
-            </span>
-          </div>
-          <Textarea
-            id="feedback-description"
-            value={description}
-            maxLength={10000}
-            rows={6}
-            placeholder="Tell us what happened, what you expected, or what you'd like to see."
-            className="min-h-[140px] bg-background resize-y"
-            onChange={(e) => setDescription(e.target.value)}
-          />
-        </div>
-      </section>
-
-      <section className="space-y-3">
-        <div>
-          <p className="text-xs font-semibold uppercase tracking-wider text-primary/80">Step 3</p>
-          <Label className="text-base font-semibold">Screenshots</Label>
-          <p className="text-sm text-muted-foreground mt-0.5">Optional — paste or upload up to 3 images.</p>
-        </div>
-        <FeedbackImageDropzone files={images} onChange={setImages} disabled={submitMutation.isPending} />
-      </section>
-
-      <div className="flex flex-wrap items-center gap-2 sticky bottom-0 z-10 -mx-1 px-1 py-3 bg-background/90 backdrop-blur-sm border-t sm:static sm:border-0 sm:bg-transparent sm:backdrop-blur-none sm:py-0">
-        <Button
-          size="lg"
-          disabled={!canSubmit}
-          onClick={() => submitMutation.mutate()}
-          data-testid="button-submit-feedback"
-          className="min-w-[160px]"
-        >
-          <Send className="h-4 w-4 mr-2" />
-          {submitMutation.isPending ? "Submitting…" : "Submit Feedback"}
-        </Button>
-        {onCancel && (
-          <Button type="button" variant="outline" size="lg" onClick={onCancel} disabled={submitMutation.isPending}>
-            Cancel
-          </Button>
-        )}
-        {!type && (
-          <p className="text-xs text-muted-foreground w-full sm:w-auto sm:ml-2">Select a type to continue</p>
-        )}
       </div>
+
+      <div className={cn("fk-step", subject.trim() && description.trim() && "is-done")}>
+        <StepHead step={2} title="Tell us more" text="A short subject, then the details." />
+        <div className="fk-field fk-indent">
+          <label htmlFor="feedback-subject">Subject <Required /></label>
+          <input id="feedback-subject" value={subject} maxLength={150} placeholder="Short summary" autoComplete="off" required disabled={sending} aria-describedby="feedback-subject-count" onChange={(e) => setSubject(e.target.value)} />
+          <p id="feedback-subject-count">{subject.length} / 150</p>
+        </div>
+        <div className="fk-field fk-indent">
+          <label htmlFor="feedback-description">Description <Required /></label>
+          <textarea id="feedback-description" value={description} maxLength={10000} placeholder="Tell us what happened, what you expected, or what you'd like to see." required disabled={sending} aria-describedby="feedback-description-count" onChange={(e) => setDescription(e.target.value)} />
+          <p id="feedback-description-count">{description.length.toLocaleString("en-GB")} / 10,000</p>
+        </div>
+      </div>
+
+      <div className={cn("fk-step", images.length > 0 && "is-done")}>
+        <StepHead step={3} title={<>Screenshots <span className="fk-optional">Optional</span></>} text="Paste or upload up to 3 images." />
+        <FeedbackScreenshots files={images} onChange={setImages} disabled={sending} />
+      </div>
+
+      <div className="fk-foot">
+        <p className={cn(!missing && "is-ready")} aria-live="polite" data-testid="text-feedback-hint">
+          {missing ? <Info aria-hidden /> : <CircleCheck aria-hidden />}
+          {missing ?? `Ready to send${images.length ? ` with ${plural(images.length, "screenshot")}` : ""}`}
+        </p>
+        {onCancel ? <button type="button" className="pp-btn" onClick={onCancel} disabled={sending} data-testid="button-cancel-feedback">Cancel</button> : null}
+        <button type="submit" className="pp-btn is-primary" disabled={!!missing || sending} data-testid="button-submit-feedback">
+          <Send aria-hidden />{sending ? "Submitting…" : "Submit Feedback"}
+        </button>
+      </div>
+    </form>
+  );
+}
+
+const Required = () => <span className="fk-required" aria-hidden>*</span>;
+
+function StepHead({ step, title, text }: { step: number; title: ReactNode; text: string }) {
+  return (
+    <div className="fk-step-head">
+      <span className="fk-number" aria-hidden><span>{step}</span></span>
+      <div className="min-w-0"><p className="fk-step-title">{title}</p><p className="fk-step-text">{text}</p></div>
     </div>
   );
 }

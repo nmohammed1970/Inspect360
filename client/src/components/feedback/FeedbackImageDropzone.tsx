@@ -4,7 +4,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 
 const MAX_BYTES = 10 * 1024 * 1024;
-const MAX_FILES = 3;
+export const MAX_FILES = 3;
 const ACCEPT = ["image/png", "image/jpeg", "image/jpg", "image/webp"];
 
 export type FeedbackImageFile = {
@@ -24,6 +24,32 @@ function isAllowed(file: File): boolean {
   return ACCEPT.includes(file.type) || /\.(png|jpe?g|webp)$/i.test(file.name);
 }
 
+/** Adds what is allowed and says why anything else was left out. */
+export function addFeedbackImages(files: FeedbackImageFile[], incoming: File[]): { files: FeedbackImageFile[]; error: string | null } {
+  let error: string | null = null;
+  const next = [...files];
+  for (const file of incoming) {
+    if (next.length >= MAX_FILES) {
+      error = `Maximum ${MAX_FILES} images`;
+      break;
+    }
+    if (!isAllowed(file)) {
+      error = "Only PNG, JPEG and WebP images are allowed";
+      continue;
+    }
+    if (file.size > MAX_BYTES) {
+      error = "Each image must be 10 MB or smaller";
+      continue;
+    }
+    next.push({
+      id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
+      file,
+      previewUrl: URL.createObjectURL(file),
+    });
+  }
+  return { files: next, error };
+}
+
 export function FeedbackImageDropzone({ files, onChange, disabled, className }: Props) {
   const inputRef = useRef<HTMLInputElement>(null);
   const [error, setError] = useState<string | null>(null);
@@ -31,28 +57,9 @@ export function FeedbackImageDropzone({ files, onChange, disabled, className }: 
 
   const addFiles = useCallback(
     (incoming: File[]) => {
-      setError(null);
-      const next = [...files];
-      for (const file of incoming) {
-        if (next.length >= MAX_FILES) {
-          setError(`Maximum ${MAX_FILES} images`);
-          break;
-        }
-        if (!isAllowed(file)) {
-          setError("Only PNG, JPEG and WebP images are allowed");
-          continue;
-        }
-        if (file.size > MAX_BYTES) {
-          setError("Each image must be 10 MB or smaller");
-          continue;
-        }
-        next.push({
-          id: `${Date.now()}-${Math.random().toString(36).slice(2)}`,
-          file,
-          previewUrl: URL.createObjectURL(file),
-        });
-      }
-      onChange(next);
+      const result = addFeedbackImages(files, incoming);
+      setError(result.error);
+      onChange(result.files);
     },
     [files, onChange],
   );

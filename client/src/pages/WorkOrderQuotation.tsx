@@ -1,3 +1,4 @@
+import { DATE_TIME } from "@/lib/dates";
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { Link, useLocation, useParams } from "wouter";
 import { useMutation, useQuery } from "@tanstack/react-query";
@@ -878,9 +879,9 @@ export default function WorkOrderQuotation() {
                   <dt className="text-muted-foreground">Sent</dt>
                   <dd>
                     {quote.sentAt
-                      ? new Date(quote.sentAt).toLocaleString()
+                      ? new Date(quote.sentAt).toLocaleString("en-GB", DATE_TIME)
                       : quote.submittedAt
-                        ? new Date(quote.submittedAt).toLocaleString()
+                        ? new Date(quote.submittedAt).toLocaleString("en-GB", DATE_TIME)
                         : "Not yet"}
                   </dd>
                 </div>
@@ -994,7 +995,7 @@ const SummaryTile = ({
   <Card className="overflow-hidden">
     <CardContent className="p-4 space-y-1">
       <div className="flex items-center justify-between gap-2">
-        <p className="text-xs uppercase tracking-wide text-muted-foreground">{label}</p>
+        <p className="text-xs text-muted-foreground">{label}</p>
         {icon}
       </div>
       <p className={cn("font-semibold leading-snug", emphasize && "text-lg text-primary")}>

@@ -10,6 +10,9 @@ import {
   MessageSquarePlus,
   Lightbulb,
   UserCog,
+  Handshake,
+  Building2,
+  ShieldCheck,
 } from "lucide-react";
 import {
   Sidebar,
@@ -63,6 +66,21 @@ export function AdminSidebar() {
       title: "Billing Catalog",
       url: "/admin/billing-pricing",
       icon: Tags,
+    },
+    {
+      title: "Billing Operations",
+      url: "/admin/billing-operations",
+      icon: ShieldCheck,
+    },
+    {
+      title: "Enterprise",
+      url: "/admin/enterprise",
+      icon: Building2,
+    },
+    {
+      title: "Partner Programme",
+      url: "/admin/partner-programme",
+      icon: Handshake,
     },
     {
       title: "Feedback",

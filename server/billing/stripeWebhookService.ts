@@ -1,16 +1,32 @@
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   billingSubscriptions,
   billingWebhookEvents,
 } from "@shared/billingCatalogSchema";
+import { getUncachableStripeClient } from "../stripeClient";
 import * as catalog from "./catalogService";
 import { applyCheckoutCompletedFromStripe } from "./subscriptionLifecycle";
-import {
-  expireTrialCredits,
-  grantPlanIncludedCredits,
-  planPeriodGrantKey,
-} from "./creditRules";
+import { invoiceServicePeriod, invoiceSubscriptionId, stripeId } from "./managedUnitStripe";
+import { syncManagedSubscription } from "./managedUnitSubscription";
+import { isFixedPlanMetadata, syncPlanSubscription } from "./planSubscription";
+
+/** Every event processBillingV2WebhookEvent acts on. Subscribe the Stripe endpoint to exactly these. */
+export const BILLING_WEBHOOK_EVENTS = [
+  "checkout.session.completed",
+  "checkout.session.async_payment_succeeded",
+  "checkout.session.expired",
+  "invoice.paid",
+  "invoice.payment_failed",
+  "customer.subscription.updated",
+  "customer.subscription.deleted",
+  "customer.subscription.pending_update_applied",
+  "customer.subscription.pending_update_expired",
+  "charge.refunded",
+  "charge.dispute.created",
+  "charge.dispute.closed",
+  "credit_note.created",
+];
 
 /**
  * Idempotent Stripe webhook processing for self-serve billing (billingV2).
@@ -33,29 +49,21 @@ export async function processBillingV2WebhookEvent(event: {
     return { handled: true, duplicate: true };
   }
 
-  if (!existing) {
-    try {
-      await db.insert(billingWebhookEvents).values({
-        stripeEventId: event.id,
-        eventType: event.type,
-        payloadJson: event as any,
-      });
-    } catch {
-      // Unique race — another worker inserted; re-check
-      const [race] = await db
-        .select()
-        .from(billingWebhookEvents)
-        .where(eq(billingWebhookEvents.stripeEventId, event.id))
-        .limit(1);
-      if (race?.processedAt) return { handled: true, duplicate: true };
-    }
-  }
+  // Handlers are repeatable, so two workers racing on one event are safe.
+  await db
+    .insert(billingWebhookEvents)
+    .values({ stripeEventId: event.id, eventType: event.type, payloadJson: event as any, attemptCount: 1 })
+    .onConflictDoUpdate({
+      target: billingWebhookEvents.stripeEventId,
+      set: { attemptCount: sql`${billingWebhookEvents.attemptCount} + 1` },
+    });
 
   try {
     let handled = false;
 
     switch (event.type) {
-      case "checkout.session.completed": {
+      case "checkout.session.completed":
+      case "checkout.session.async_payment_succeeded": {
         const result = await applyCheckoutCompletedFromStripe(event.data.object);
         handled = Boolean(result.handled);
         break;
@@ -68,9 +76,33 @@ export async function processBillingV2WebhookEvent(event: {
         handled = await handlePaymentFailed(event.data.object);
         break;
       }
+      case "checkout.session.expired": {
+        const { closeExpiredCheckout } = await import("./managedUnitService");
+        handled = await closeExpiredCheckout(event.data.object);
+        break;
+      }
+      case "customer.subscription.pending_update_applied":
+      case "customer.subscription.pending_update_expired":
       case "customer.subscription.updated":
       case "customer.subscription.deleted": {
         handled = await handleSubscriptionChange(event.data.object, event.type);
+        break;
+      }
+      case "charge.refunded": {
+        handled = await handleChargeRefunded(event.data.object);
+        break;
+      }
+      case "charge.dispute.created": {
+        handled = await handleDisputeCreated(event.data.object);
+        break;
+      }
+      case "charge.dispute.closed": {
+        handled = await handleDisputeClosed(event.data.object);
+        break;
+      }
+      case "credit_note.created": {
+        // Prefer refund id linkage; credit notes alone do not double-reverse when charge.refunded also fires.
+        handled = await handleCreditNoteCreated(event.data.object);
         break;
       }
       default:
@@ -89,17 +121,21 @@ export async function processBillingV2WebhookEvent(event: {
   } catch (err: any) {
     await db
       .update(billingWebhookEvents)
-      .set({ error: err?.message || String(err) })
+      .set({
+        error: err?.message || String(err),
+        lastError: err?.message || String(err),
+      })
       .where(eq(billingWebhookEvents.stripeEventId, event.id));
     throw err;
   }
 }
 
+/** An operator account that buys an inspection plan still has a managed-unit row until it is paid. */
+const isManaged = (sub: { pricingModel: string }, stripeSubscriptionMetadata?: Record<string, string> | null) =>
+  sub.pricingModel === "managed_unit" && !isFixedPlanMetadata(stripeSubscriptionMetadata);
+
 async function findSubByStripe(obj: any) {
-  const subId =
-    typeof obj.subscription === "string"
-      ? obj.subscription
-      : obj.subscription?.id || (obj.object === "subscription" ? obj.id : null);
+  const subId = obj.object === "subscription" ? obj.id : invoiceSubscriptionId(obj);
   const customerId =
     typeof obj.customer === "string" ? obj.customer : obj.customer?.id || null;
   const orgId = obj.metadata?.organizationId as string | undefined;
@@ -131,94 +167,70 @@ async function findSubByStripe(obj: any) {
   return null;
 }
 
+/** Partner commission on a paid subscription invoice. Repeatable, and never blocks billing. */
+async function accrueCommission(
+  sub: { organizationId: string; planCode: string; cycle: string },
+  invoice: any,
+  periodStart: Date,
+  periodEnd: Date | null,
+) {
+  try {
+    const { tryAccruePartnerCommissionForPaidInvoice } = await import("../partnerProgramme/billingHooks");
+    await tryAccruePartnerCommissionForPaidInvoice({
+      invoice,
+      organizationId: sub.organizationId,
+      planCode: sub.planCode,
+      cycle: sub.cycle === "monthly" ? "monthly" : "yearly",
+      periodStart,
+      periodEnd,
+    });
+  } catch (e) {
+    console.warn("[billing] partner commission accrual failed:", e);
+  }
+}
+
 async function handleInvoicePaid(invoice: any): Promise<boolean> {
-  if (invoice?.metadata?.billingV2 !== "true" && !invoice?.subscription) {
-    // Still try to match known billing_subscriptions
+  if (invoice?.metadata?.purpose === "credit_pack") {
+    const { fulfilTopup } = await import("./creditPacks");
+    await fulfilTopup(invoice.metadata.quoteId, {
+      invoiceId: invoice.id,
+      paymentIntentId: await paymentIntentOfInvoice(invoice.id),
+    });
+    return true;
   }
   const sub = await findSubByStripe(invoice);
   if (!sub) return false;
 
-  const periodStart = invoice.lines?.data?.[0]?.period?.start
-    ? new Date(invoice.lines.data[0].period.start * 1000)
-    : new Date();
-  const periodEnd = invoice.lines?.data?.[0]?.period?.end
-    ? new Date(invoice.lines.data[0].period.end * 1000)
-    : null;
-
-  await db
-    .update(billingSubscriptions)
-    .set({
-      status: "active",
-      firstPaymentFailureAt: null,
-      periodStart,
-      periodEnd: periodEnd || sub.periodEnd,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, sub.organizationId));
-
-  try {
-    const { enforceAiPlanCompanyModuleLocks } = await import("./companyModulePlanLocks");
-    await enforceAiPlanCompanyModuleLocks(sub.organizationId);
-  } catch (lockErr) {
-    console.error("[Stripe Webhook] AI plan company-module lock failed:", lockErr);
-  }
-
-  const amountPaid = Number(invoice.amount_paid || 0);
-  const reason = String(invoice.billing_reason || "");
-
-  // Confirm pending upgrade only after the proration / update invoice is paid.
-  if (sub.pendingPlanCode && (reason === "subscription_update" || amountPaid > 0)) {
-    try {
-      const { finalizePendingUpgrade } = await import("./planLimits");
-      await finalizePendingUpgrade(sub.organizationId);
-      // Re-load after finalize so credit grant uses the new plan
-      const refreshed = await findSubByStripe(invoice);
-      if (refreshed) Object.assign(sub, refreshed);
-    } catch (e) {
-      console.error("[billing] finalizePendingUpgrade failed:", e);
-    }
-  }
-
-  // Paid invoices only (skip $0 trial invoices). Grant plan credits and expire trial bonus.
-  const shouldGrantPlanCredits =
-    sub.planCode !== "pending" &&
-    amountPaid > 0 &&
-    (reason === "subscription_cycle" ||
-      reason === "subscription_create" ||
-      reason === "subscription_update" ||
-      !reason);
-
-  if (shouldGrantPlanCredits) {
-    const stripeSubId =
-      typeof invoice.subscription === "string"
-        ? invoice.subscription
-        : invoice.subscription?.id || sub.stripeSubscriptionId || sub.organizationId;
-    const planCycle = (sub.cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly";
-    const expiresAt =
-      planCycle === "yearly"
-        ? periodEnd
-        : (() => {
-            const d = new Date();
-            d.setMonth(d.getMonth() + 3);
-            return d;
-          })();
-    await expireTrialCredits(sub.organizationId);
-    await grantPlanIncludedCredits({
+  if (isManaged(sub, invoice?.parent?.subscription_details?.metadata)) {
+    const stripeSubscriptionId = invoiceSubscriptionId(invoice);
+    // One-off invoices do not pay for the subscription period.
+    if (!stripeSubscriptionId) return true;
+    await syncManagedSubscription(sub.organizationId, { stripeSubscriptionId, paidInvoice: invoice });
+    const period = invoiceServicePeriod(invoice);
+    const current = await findSubByStripe(invoice);
+    await accrueCommission(current ?? sub, invoice, period?.start ?? sub.periodStart ?? new Date(), period?.end ?? sub.periodEnd);
+    await catalog.writeBillingAudit({
+      actorType: "system",
       organizationId: sub.organizationId,
-      planCode: sub.planCode,
-      cycle: planCycle,
-      expiresAt: expiresAt || null,
-      grantKey: planPeriodGrantKey(stripeSubId, periodStart),
+      action: "invoice.paid",
+      entityType: "invoice",
+      entityId: invoice.id,
     });
+    return true;
   }
 
-  try {
-    const { applyPlanModulesToOrg } = await import("./planLimits");
-    await applyPlanModulesToOrg(sub.organizationId);
-  } catch (e) {
-    console.warn("[billing] applyPlanModules on invoice.paid failed:", e);
-  }
-
+  const stripeSubscriptionId = invoiceSubscriptionId(invoice);
+  // One-off invoices do not pay for a plan.
+  if (!stripeSubscriptionId) return true;
+  if (!(await syncPlanSubscription(sub.organizationId, { stripeSubscriptionId, paidInvoice: invoice }))) return false;
+  const current = (await findSubByStripe(invoice)) ?? sub;
+  const period = invoiceServicePeriod(invoice);
+  await accrueCommission(
+    current,
+    invoice,
+    period?.start ?? current.periodStart ?? new Date(),
+    period?.end ?? current.periodEnd,
+  );
   await catalog.writeBillingAudit({
     actorType: "system",
     organizationId: sub.organizationId,
@@ -230,158 +242,180 @@ async function handleInvoicePaid(invoice: any): Promise<boolean> {
 }
 
 async function handlePaymentFailed(invoice: any): Promise<boolean> {
+  // Credit purchases are settled by the code that charges for them.
+  if (invoice?.metadata?.purpose === "credit_pack") return true;
   const sub = await findSubByStripe(invoice);
   if (!sub) return false;
 
-  const reason = String(invoice.billing_reason || "");
-  const wasPendingUpgrade = Boolean(sub.pendingPlanCode);
-  // Upgrade proration failed → roll Stripe + clear pending; keep the old local plan.
-  // Do not treat this as subscription past_due / read_only — the base plan is still paid.
-  const onlyUpgradeProrationFailed =
-    wasPendingUpgrade && (reason === "subscription_update" || reason === "");
+  // Only an unpaid renewal affects service. An unpaid upgrade leaves the current plan running.
+  const failedSubscription = invoiceSubscriptionId(invoice);
+  if (!failedSubscription || failedSubscription !== sub.stripeSubscriptionId || !invoiceServicePeriod(invoice)) return true;
 
-  if (wasPendingUpgrade) {
-    try {
-      const { revertPendingUpgrade } = await import("./planLimits");
-      await revertPendingUpgrade(sub.organizationId);
-    } catch (e) {
-      console.error("[billing] revertPendingUpgrade failed:", e);
-    }
-  }
+  // This message can arrive after the customer has paid, so Stripe's current state decides, not the message.
+  // If Stripe cannot be reached this throws, nothing changes, and Stripe sends the message again.
+  const input = { stripeSubscriptionId: failedSubscription };
+  if (isManaged(sub, invoice?.parent?.subscription_details?.metadata)) await syncManagedSubscription(sub.organizationId, input);
+  else await syncPlanSubscription(sub.organizationId, input);
 
-  if (onlyUpgradeProrationFailed) {
-    const keepStatus =
-      sub.status === "trialing" || sub.status === "active" ? sub.status : "active";
-    await db
-      .update(billingSubscriptions)
-      .set({
-        status: keepStatus,
-        updatedAt: new Date(),
-      })
-      .where(eq(billingSubscriptions.organizationId, sub.organizationId));
+  const current = await findSubByStripe(invoice);
+  if (current?.firstPaymentFailureAt) {
     await catalog.writeBillingAudit({
       actorType: "system",
       organizationId: sub.organizationId,
-      action: "invoice.payment_failed_upgrade_reverted",
+      action: "invoice.payment_failed",
       entityType: "invoice",
       entityId: invoice.id,
     });
-    return true;
   }
-
-  const firstFail = sub.firstPaymentFailureAt || new Date();
-  await db
-    .update(billingSubscriptions)
-    .set({
-      status: "past_due",
-      firstPaymentFailureAt: firstFail,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, sub.organizationId));
   return true;
 }
 
 async function handleSubscriptionChange(stripeSub: any, eventType: string): Promise<boolean> {
   const sub = await findSubByStripe(stripeSub);
   if (!sub) return false;
-
-  if (eventType === "customer.subscription.deleted") {
-    await db
-      .update(billingSubscriptions)
-      .set({
-        status: "canceled",
-        cancelAtPeriodEnd: false,
-        updatedAt: new Date(),
-      })
-      .where(eq(billingSubscriptions.organizationId, sub.organizationId));
-    try {
-      const { stripPlanCompanyModules } = await import("./planLimits");
-      await stripPlanCompanyModules(sub.organizationId);
-    } catch (e) {
-      console.warn("[billing] strip modules on cancel failed:", e);
-    }
+  if (isManaged(sub, stripeSub.metadata)) {
+    await syncManagedSubscription(sub.organizationId, { stripeSubscriptionId: stripeSub.id });
     return true;
   }
+  // Pending updates are only used by managed-unit upgrades.
+  if (eventType.startsWith("customer.subscription.pending_update")) return true;
+  return Boolean(await syncPlanSubscription(sub.organizationId, { stripeSubscriptionId: stripeSub.id }));
+}
 
-  const statusMap: Record<string, string> = {
-    trialing: "trialing",
-    active: "active",
-    past_due: "past_due",
-    canceled: "canceled",
-    unpaid: "past_due",
-    incomplete: "incomplete",
-    incomplete_expired: "canceled",
-  };
-  let mapped = statusMap[stripeSub.status] || sub.status;
-  // While an upgrade proration is outstanding, do not let Stripe's transient
-  // incomplete/past_due status flip the org into payment-failure / read_only.
-  // invoice.payment_failed (revert) or invoice.paid (finalize) owns that path.
-  if (
-    sub.pendingPlanCode &&
-    (mapped === "past_due" || mapped === "incomplete" || mapped === "unpaid")
-  ) {
-    mapped =
-      sub.status === "trialing" || sub.status === "active" ? sub.status : "active";
-  }
-  const periodStart = stripeSub.current_period_start
-    ? new Date(stripeSub.current_period_start * 1000)
-    : sub.periodStart;
-  const periodEnd = stripeSub.current_period_end
-    ? new Date(stripeSub.current_period_end * 1000)
-    : sub.periodEnd;
-  await db
-    .update(billingSubscriptions)
-    .set({
-      status: mapped,
-      cancelAtPeriodEnd: Boolean(stripeSub.cancel_at_period_end),
-      periodStart,
-      periodEnd,
-      trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : sub.trialEnd,
-      updatedAt: new Date(),
-    })
-    .where(eq(billingSubscriptions.organizationId, sub.organizationId));
+async function paymentIntentOfInvoice(invoiceId: string): Promise<string | null> {
+  const stripe = await getUncachableStripeClient();
+  const payments = await stripe.invoicePayments.list({ invoice: invoiceId, limit: 1 });
+  return stripeId(payments.data[0]?.payment?.payment_intent);
+}
 
-  if (
-    mapped === "canceled" ||
-    mapped === "read_only" ||
-    mapped === "incomplete_expired" ||
-    mapped === "unpaid"
-  ) {
-    try {
-      const { stripPlanCompanyModules } = await import("./planLimits");
-      await stripPlanCompanyModules(sub.organizationId);
-    } catch (e) {
-      console.warn("[billing] strip modules on status change failed:", e);
-    }
-  }
+/** The invoice a payment settled. Charges no longer carry it directly. */
+async function invoiceOfPaymentIntent(paymentIntentId: string | null): Promise<string | null> {
+  if (!paymentIntentId) return null;
+  const stripe = await getUncachableStripeClient();
+  const payments = await stripe.invoicePayments.list({
+    payment: { type: "payment_intent", payment_intent: paymentIntentId },
+    limit: 1,
+  });
+  return stripeId(payments.data[0]?.invoice);
+}
 
-  // Only when leaving trial / incomplete → active (renewals are handled by invoice.paid).
-  // Idempotent with invoice.paid via the same planPeriodGrantKey.
-  if (
-    mapped === "active" &&
-    sub.status !== "active" &&
-    sub.planCode &&
-    sub.planCode !== "pending" &&
-    stripeSub.id
-  ) {
-    await expireTrialCredits(sub.organizationId);
-    const start = periodStart || new Date();
-    const expiresAt =
-      sub.cycle === "yearly"
-        ? periodEnd
-        : (() => {
-            const d = new Date();
-            d.setMonth(d.getMonth() + 3);
-            return d;
-          })();
-    await grantPlanIncludedCredits({
-      organizationId: sub.organizationId,
-      planCode: sub.planCode,
-      cycle: (sub.cycle === "monthly" ? "monthly" : "yearly") as "monthly" | "yearly",
-      expiresAt: expiresAt || null,
-      grantKey: planPeriodGrantKey(String(stripeSub.id), start),
+async function reversePayment(input: {
+  sub: { organizationId: string };
+  refundId: string;
+  invoiceId: string | null;
+  paymentIntentId: string | null;
+  refundedMinor: number;
+  paidMinor: number;
+  lostDispute?: boolean;
+}) {
+  const { organizationId } = input.sub;
+  const refundedFraction = input.paidMinor > 0 ? input.refundedMinor / input.paidMinor : 1;
+  const { reverseCreditsForRefund } = await import("./refunds");
+  await reverseCreditsForRefund({
+    organizationId,
+    refundId: input.refundId,
+    invoiceId: input.invoiceId,
+    paymentIntentId: input.paymentIntentId,
+    refundedFraction,
+  });
+  if (!input.invoiceId) return;
+  try {
+    const { reverseCommissionForRefund } = await import("../partnerProgramme/commissionEngine");
+    await reverseCommissionForRefund({
+      customerOrganizationId: organizationId,
+      providerInvoiceId: input.invoiceId,
+      refundId: input.refundId,
+      refundedFraction,
+      releaseHeld: input.lostDispute,
+    });
+  } catch (e) {
+    console.error("[billing] partner refund reverse failed:", e);
+    const { raiseBillingException } = await import("./billingExceptions");
+    await raiseBillingException({
+      organizationId,
+      type: "commission_not_reversed",
+      dedupeKey: `commission_not_reversed:${input.refundId}:${input.refundedMinor}`,
+      message: "A payment was refunded but the partner's commission could not be taken back. Correct it by hand.",
+      details: { invoiceId: input.invoiceId, refundId: input.refundId, refundedMinor: input.refundedMinor },
     });
   }
+}
+
+async function handleChargeRefunded(charge: any): Promise<boolean> {
+  const sub = await findSubByStripe({ customer: charge.customer, metadata: charge.metadata });
+  if (!sub) return false;
+  const paymentIntentId = stripeId(charge.payment_intent);
+  await reversePayment({
+    sub,
+    refundId: String(charge.id),
+    invoiceId: await invoiceOfPaymentIntent(paymentIntentId),
+    paymentIntentId,
+    refundedMinor: Number(charge.amount_refunded || 0),
+    paidMinor: Number(charge.amount || 0),
+  });
+  return true;
+}
+
+async function handleCreditNoteCreated(creditNote: any): Promise<boolean> {
+  // Notes that move money also raise charge.refunded, which owns the reversal.
+  if (creditNote.refund || creditNote.refunds?.length) return true;
+  const sub = await findSubByStripe({ customer: creditNote.customer });
+  const invoiceId = stripeId(creditNote.invoice);
+  if (!sub || !invoiceId) return false;
+  const stripe = await getUncachableStripeClient();
+  const invoice = await stripe.invoices.retrieve(invoiceId);
+  await reversePayment({
+    sub,
+    refundId: `cn:${creditNote.id}`,
+    invoiceId,
+    paymentIntentId: null,
+    refundedMinor: Number(creditNote.amount || 0),
+    paidMinor: invoice.total,
+  });
+  return true;
+}
+
+async function disputeContext(dispute: any) {
+  const stripe = await getUncachableStripeClient();
+  const charge = await stripe.charges.retrieve(stripeId(dispute.charge)!);
+  const sub = await findSubByStripe({ customer: charge.customer, metadata: charge.metadata });
+  const paymentIntentId = stripeId(charge.payment_intent);
+  return { charge, sub, paymentIntentId, invoiceId: await invoiceOfPaymentIntent(paymentIntentId) };
+}
+
+async function handleDisputeCreated(dispute: any): Promise<boolean> {
+  const { charge, sub, invoiceId } = await disputeContext(dispute);
+  if (!sub) return false;
+  const { raiseBillingException } = await import("./billingExceptions");
+  await raiseBillingException({
+    organizationId: sub.organizationId,
+    type: "payment_disputed",
+    dedupeKey: `payment_disputed:${dispute.id}`,
+    message: "A customer has disputed a payment. Respond in Stripe before the deadline.",
+    details: { disputeId: dispute.id, amountMinor: dispute.amount, invoiceId },
+  });
+  try {
+    const { holdCommissionForDispute } = await import("../partnerProgramme/commissionEngine");
+    await holdCommissionForDispute(invoiceId || charge.id);
+  } catch (e) {
+    console.warn("[billing] partner dispute hold skipped:", e);
+  }
+  return true;
+}
+
+async function handleDisputeClosed(dispute: any): Promise<boolean> {
+  if (String(dispute.status) !== "lost") return true;
+  const { charge, sub, paymentIntentId, invoiceId } = await disputeContext(dispute);
+  if (!sub) return false;
+  await reversePayment({
+    sub,
+    refundId: `dispute:${dispute.id}`,
+    invoiceId,
+    paymentIntentId,
+    refundedMinor: Number(dispute.amount || 0),
+    paidMinor: charge.amount,
+    lostDispute: true,
+  });
   return true;
 }
 
@@ -393,12 +427,15 @@ export async function applyPaymentFailureReadOnly(): Promise<number> {
   const rows = await db.select().from(billingSubscriptions);
   let n = 0;
   for (const row of rows) {
-    if (row.status !== "past_due") continue;
-    if (!row.firstPaymentFailureAt) continue;
-    if (new Date(row.firstPaymentFailureAt).getTime() > cutoff.getTime()) continue;
+    if (row.status !== "past_due" && row.status !== "grace") continue;
+    if (!row.firstPaymentFailureAt && !row.graceUntil) continue;
+    const graceExpired = row.graceUntil
+      ? new Date(row.graceUntil).getTime() <= Date.now()
+      : new Date(row.firstPaymentFailureAt as Date).getTime() <= cutoff.getTime();
+    if (!graceExpired) continue;
     await db
       .update(billingSubscriptions)
-      .set({ status: "read_only", updatedAt: new Date() })
+      .set({ status: "grace_expired", updatedAt: new Date() })
       .where(eq(billingSubscriptions.organizationId, row.organizationId));
     try {
       const { stripPlanCompanyModules } = await import("./planLimits");

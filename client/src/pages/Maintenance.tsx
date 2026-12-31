@@ -17,6 +17,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Avatar, AvatarFallback } from "@/components/ui/avatar";
 import { WorkOrderFinanceLinks } from "@/components/maintenance-quotes/WorkOrderFinanceLinks";
+import { EmergencyAlerts } from "@/components/maintenance/EmergencyAlerts";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
@@ -181,7 +182,7 @@ const createMaintenanceSchema = insertMaintenanceRequestSchema
     title: z.string().min(1, "Title is required"),
     propertyId: z.string().optional(), // Optional - can log maintenance against block only
     blockId: z.string().optional(),
-    priority: z.enum(["low", "medium", "high"]),
+    priority: z.enum(["low", "medium", "high", "urgent"]),
     dueDate: z.string().optional().or(z.date().optional()),
   }).refine((data) => data.propertyId || data.blockId, {
     message: "Either a property or a block must be selected",
@@ -197,16 +198,49 @@ export default function Maintenance() {
   const params = useParams<{ id?: string }>();
   const maintenanceId = params?.id;
   const urlPropertyId = new URLSearchParams(searchParams).get("propertyId");
+  const urlBlockId = new URLSearchParams(searchParams).get("blockId");
+  const urlStatus = new URLSearchParams(searchParams).get("status");
+  const urlPriority = new URLSearchParams(searchParams).get("priority");
+  const urlAssigned = new URLSearchParams(searchParams).get("assigned");
+  const urlWoStatus = new URLSearchParams(searchParams).get("woStatus");
+  const urlRequestId = new URLSearchParams(searchParams).get("requestId");
   const shouldCreate = new URLSearchParams(searchParams).get("create");
+  const reservedMaintenanceIds = ["work-orders", "feedback", "finance", "new"];
+  const focusedRequestId =
+    urlRequestId ||
+    (maintenanceId && !reservedMaintenanceIds.includes(maintenanceId) ? maintenanceId : null);
+  const requestFocusAppliedRef = useRef<string | null>(null);
   const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [isAutoOpening, setIsAutoOpening] = useState(false);
   const [editingRequest, setEditingRequest] = useState<MaintenanceRequestWithDetails | null>(null);
-  const [selectedStatus, setSelectedStatus] = useState<string>("all");
+  const [selectedStatus, setSelectedStatus] = useState<string>(() =>
+    urlStatus === "open" || urlStatus === "in_progress" || urlStatus === "completed" || urlStatus === "closed"
+      ? urlStatus
+      : "all",
+  );
   const [filterProperty, setFilterProperty] = useState<string>(() => urlPropertyId || "all");
-  const [filterBlock, setFilterBlock] = useState<string>("all");
+  const [filterBlock, setFilterBlock] = useState<string>(() => urlBlockId || "all");
+  const [filterPriority, setFilterPriority] = useState<string>(() =>
+    urlPriority === "urgent" || urlPriority === "high" || urlPriority === "medium" || urlPriority === "low"
+      ? urlPriority
+      : "all",
+  );
+  const [filterAssigned, setFilterAssigned] = useState<string>(() =>
+    urlAssigned === "unassigned" ? "unassigned" : "all",
+  );
   const [requestSearch, setRequestSearch] = useState("");
   const [workOrderSearch, setWorkOrderSearch] = useState("");
-  const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>("all");
+  const [selectedWorkOrderStatus, setSelectedWorkOrderStatus] = useState<string>(() =>
+    urlWoStatus === "open" ||
+    urlWoStatus === "pending_acceptance" ||
+    urlWoStatus === "assigned" ||
+    urlWoStatus === "in_progress" ||
+    urlWoStatus === "waiting_parts" ||
+    urlWoStatus === "completed" ||
+    urlWoStatus === "rejected"
+      ? urlWoStatus
+      : "all",
+  );
   const [requestPage, setRequestPage] = useState(1);
   const [workOrderPage, setWorkOrderPage] = useState(1);
   const [formBlockFilter, setFormBlockFilter] = useState<string>("all");
@@ -268,7 +302,8 @@ export default function Maintenance() {
     user?.role === "owner" || user?.role === "maintenance_admin";
   const tabFromUrl = new URLSearchParams(searchParams).get("tab");
   const defaultWorkOrdersTab =
-    tabFromUrl === "work-orders" || (canFieldAct && tabFromUrl !== "requests");
+    tabFromUrl === "work-orders" ||
+    (canFieldAct && tabFromUrl !== "requests" && !urlRequestId);
   const [activeTab, setActiveTab] = useState(
     defaultWorkOrdersTab && canSeeWorkOrders ? "work-orders" : "requests",
   );
@@ -278,14 +313,14 @@ export default function Maintenance() {
       setActiveTab("work-orders");
     } else if (tabFromUrl === "work-orders" && !canSeeWorkOrders) {
       setActiveTab("requests");
-    } else if (tabFromUrl === "requests") {
+    } else if (tabFromUrl === "requests" || urlRequestId) {
       setActiveTab("requests");
     }
-  }, [tabFromUrl, canSeeWorkOrders]);
+  }, [tabFromUrl, canSeeWorkOrders, urlRequestId]);
 
   useEffect(() => {
     setRequestPage(1);
-  }, [selectedStatus, filterProperty, filterBlock, requestSearch]);
+  }, [selectedStatus, filterProperty, filterBlock, filterPriority, filterAssigned, requestSearch]);
 
   useEffect(() => {
     setWorkOrderPage(1);
@@ -305,7 +340,10 @@ export default function Maintenance() {
       selectedStatus,
       filterProperty,
       filterBlock,
+      filterPriority,
+      filterAssigned,
       requestSearch,
+      focusedRequestId,
     ],
     enabled: isMaintenanceEnabled !== false,
     placeholderData: (previous) => previous,
@@ -317,7 +355,12 @@ export default function Maintenance() {
       if (selectedStatus !== "all") params.set("status", selectedStatus);
       if (filterProperty !== "all") params.set("propertyId", filterProperty);
       if (filterBlock !== "all") params.set("blockId", filterBlock);
+      if (filterPriority !== "all") params.set("priority", filterPriority);
+      if (filterAssigned !== "all") params.set("assigned", filterAssigned);
       if (requestSearch.trim()) params.set("search", requestSearch.trim());
+      if (focusedRequestId && requestFocusAppliedRef.current !== focusedRequestId) {
+        params.set("focusId", focusedRequestId);
+      }
       const res = await fetch(`/api/maintenance?${params}`, { credentials: "include" });
       if (!res.ok) throw new Error("Failed to load maintenance requests");
       return res.json();
@@ -433,6 +476,20 @@ export default function Maintenance() {
     },
     onError: () => {
       toast({ title: "Failed to create work order", variant: "destructive" });
+    },
+  });
+
+  const runPipelineMutation = useMutation({
+    mutationFn: async (requestId: string) => {
+      return apiRequest("POST", `/api/maintenance/${requestId}/run-assignment-pipeline`, {});
+    },
+    onSuccess: () => {
+      queryClient.invalidateQueries({ queryKey: ["/api/work-orders"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/maintenance"] });
+      toast({ title: "Assignment pipeline ran" });
+    },
+    onError: (error: Error) => {
+      toast({ title: "Could not assign", description: error.message, variant: "destructive" });
     },
   });
 
@@ -853,13 +910,36 @@ export default function Maintenance() {
     }
   };
 
-  // Deep-link /maintenance/:id → dedicated edit page
   useEffect(() => {
-    if (!maintenanceId) return;
-    // Skip if this param is a reserved subpath segment handled by other routes
-    if (["work-orders", "feedback", "finance", "new"].includes(maintenanceId)) return;
-    navigate(`/maintenance/${maintenanceId}/edit`, { replace: true });
-  }, [maintenanceId, navigate]);
+    if (!focusedRequestId) return;
+    setSelectedStatus("all");
+    setFilterPriority("all");
+    setFilterAssigned("all");
+    setRequestSearch("");
+    requestFocusAppliedRef.current = null;
+  }, [focusedRequestId]);
+
+  useEffect(() => {
+    if (maintenancePage?.page && focusedRequestId && maintenancePage.page !== requestPage) {
+      setRequestPage(maintenancePage.page);
+    }
+  }, [maintenancePage?.page, focusedRequestId, requestPage]);
+
+  useEffect(() => {
+    if (!focusedRequestId || !requests.length) return;
+    const match = requests.find((request) => request.id === focusedRequestId);
+    if (!match) return;
+    requestFocusAppliedRef.current = focusedRequestId;
+    const timer = window.setTimeout(() => {
+      const nodes = [
+        document.getElementById(`maintenance-request-${focusedRequestId}`),
+        document.getElementById(`maintenance-request-card-${focusedRequestId}`),
+      ];
+      const node = nodes.find((item) => item && item.offsetParent !== null) || nodes.find(Boolean);
+      node?.scrollIntoView({ behavior: "smooth", block: "center" });
+    }, 80);
+    return () => window.clearTimeout(timer);
+  }, [focusedRequestId, requests]);
 
   // Deep-link: filter list to a property (e.g. from property card Maintenance action)
   useEffect(() => {
@@ -867,6 +947,55 @@ export default function Maintenance() {
       setFilterProperty(urlPropertyId);
     }
   }, [urlPropertyId]);
+
+  // Deep-link: filter list to a block (Block Management / BlockDetail jobs)
+  useEffect(() => {
+    if (urlBlockId) {
+      setFilterBlock(urlBlockId);
+    }
+  }, [urlBlockId]);
+
+  useEffect(() => {
+    if (
+      urlStatus === "open" ||
+      urlStatus === "in_progress" ||
+      urlStatus === "completed" ||
+      urlStatus === "closed"
+    ) {
+      setSelectedStatus(urlStatus);
+    }
+  }, [urlStatus]);
+
+  useEffect(() => {
+    if (
+      urlPriority === "urgent" ||
+      urlPriority === "high" ||
+      urlPriority === "medium" ||
+      urlPriority === "low"
+    ) {
+      setFilterPriority(urlPriority);
+    }
+  }, [urlPriority]);
+
+  useEffect(() => {
+    if (urlAssigned === "unassigned") {
+      setFilterAssigned("unassigned");
+    }
+  }, [urlAssigned]);
+
+  useEffect(() => {
+    if (
+      urlWoStatus === "open" ||
+      urlWoStatus === "pending_acceptance" ||
+      urlWoStatus === "assigned" ||
+      urlWoStatus === "in_progress" ||
+      urlWoStatus === "waiting_parts" ||
+      urlWoStatus === "completed" ||
+      urlWoStatus === "rejected"
+    ) {
+      setSelectedWorkOrderStatus(urlWoStatus);
+    }
+  }, [urlWoStatus]);
 
   // Handle URL parameters for create → dedicated form page
   useEffect(() => {
@@ -985,7 +1114,7 @@ export default function Maintenance() {
       description: request.description || "",
       propertyId: request.propertyId || undefined,
       blockId: request.blockId || undefined,
-      priority: request.priority as "low" | "medium" | "high",
+      priority: request.priority as "low" | "medium" | "high" | "urgent",
       reportedBy: request.reportedBy || "",
       dueDate: request.dueDate ? (() => {
         // Convert dueDate to ISO string format for the form
@@ -1034,7 +1163,7 @@ export default function Maintenance() {
   };
 
   const statusSelectClass = (status: string) =>
-    toneClass(maintenanceRequestStatusTone(status));
+    cn(toneClass(maintenanceRequestStatusTone(status)), "border-0");
 
   const reporterInitials = (req: MaintenanceRequestWithDetails) => {
     const f = req.reportedByUser?.firstName?.[0] ?? "";
@@ -1102,6 +1231,7 @@ export default function Maintenance() {
 
   const workOrderCounts = {
     all: scopedWorkOrders.length,
+    open: 0,
     pending_acceptance: 0,
     assigned: 0,
     in_progress: 0,
@@ -1115,6 +1245,9 @@ export default function Maintenance() {
       case "assigned":
       case "in_progress":
       case "waiting_parts":
+        workOrderCounts[wo.status] += 1;
+        workOrderCounts.open += 1;
+        break;
       case "completed":
       case "rejected":
         workOrderCounts[wo.status] += 1;
@@ -1126,6 +1259,7 @@ export default function Maintenance() {
 
   const workOrderStatusTabs = [
     { id: "all", label: "All", count: workOrderCounts.all },
+    { id: "open", label: "Open", count: workOrderCounts.open },
     { id: "pending_acceptance", label: "Pending", count: workOrderCounts.pending_acceptance },
     { id: "assigned", label: "Assigned", count: workOrderCounts.assigned },
     { id: "in_progress", label: "In progress", count: workOrderCounts.in_progress },
@@ -1134,7 +1268,15 @@ export default function Maintenance() {
     { id: "rejected", label: "Rejected", count: workOrderCounts.rejected },
   ];
 
-  if (selectedWorkOrderStatus !== "all") {
+  if (selectedWorkOrderStatus === "open") {
+    scopedWorkOrders = scopedWorkOrders.filter(
+      (wo) =>
+        wo.status === "pending_acceptance" ||
+        wo.status === "assigned" ||
+        wo.status === "in_progress" ||
+        wo.status === "waiting_parts",
+    );
+  } else if (selectedWorkOrderStatus !== "all") {
     scopedWorkOrders = scopedWorkOrders.filter((wo) => wo.status === selectedWorkOrderStatus);
   }
 
@@ -1476,6 +1618,7 @@ export default function Maintenance() {
                             <SelectItem value="low">Low</SelectItem>
                             <SelectItem value="medium">Medium</SelectItem>
                             <SelectItem value="high">High</SelectItem>
+                            <SelectItem value="urgent">Urgent</SelectItem>
                           </SelectContent>
                         </Select>
                         <FormMessage />
@@ -1700,6 +1843,8 @@ export default function Maintenance() {
         }
       />
 
+      {isMaintenanceEnabled && ["owner", "compliance", "maintenance_admin"].includes(user?.role || "") ? <EmergencyAlerts /> : null}
+
       {maintenanceId ? (
         <LinkedCasesPanel entityType="maintenance_request" entityId={maintenanceId} />
       ) : null}
@@ -1741,16 +1886,21 @@ export default function Maintenance() {
                 testIdPrefix="button-filter"
               />
               <FilterToolbar
+                filterCount={[filterBlock, filterProperty, filterPriority, filterAssigned].filter((v) => v !== "all").length}
                 end={
                   (filterBlock !== "all" ||
                     filterProperty !== "all" ||
                     selectedStatus !== "all" ||
+                    filterPriority !== "all" ||
+                    filterAssigned !== "all" ||
                     requestSearch.trim()) ? (
                     <ClearFiltersButton
                       onClick={() => {
                         setSelectedStatus("all");
                         setFilterBlock("all");
                         setFilterProperty("all");
+                        setFilterPriority("all");
+                        setFilterAssigned("all");
                         setRequestSearch("");
                       }}
                       data-testid="button-clear-filters"
@@ -1798,6 +1948,28 @@ export default function Maintenance() {
                   onValueChange={(v) => setFilterProperty(v || "all")}
                   data-testid="select-filter-property"
                 />
+                <Select value={filterPriority} onValueChange={setFilterPriority}>
+                  <SelectTrigger className="h-9 w-full sm:w-[10rem]" data-testid="select-filter-priority">
+                    <SelectValue placeholder="All priorities" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All priorities</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
+                    <SelectItem value="high">High</SelectItem>
+                    <SelectItem value="urgent">Urgent</SelectItem>
+                    <SelectItem value="medium">Medium</SelectItem>
+                    <SelectItem value="low">Low</SelectItem>
+                  </SelectContent>
+                </Select>
+                <Select value={filterAssigned} onValueChange={setFilterAssigned}>
+                  <SelectTrigger className="h-9 w-full sm:w-[11rem]" data-testid="select-filter-assigned">
+                    <SelectValue placeholder="All assignees" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All assignees</SelectItem>
+                    <SelectItem value="unassigned">Unassigned</SelectItem>
+                  </SelectContent>
+                </Select>
               </FilterToolbar>
                         </div>
           )}
@@ -1864,12 +2036,20 @@ export default function Maintenance() {
                       request.status !== "completed" &&
                       request.status !== "closed";
                     return (
-                      <PortfolioTableRow key={request.id} data-testid={`row-request-${request.id}`}>
+                      <PortfolioTableRow
+                        key={request.id}
+                        id={`maintenance-request-${request.id}`}
+                        data-testid={`row-request-${request.id}`}
+                        className={focusedRequestId === request.id ? "bg-amber-50 ring-2 ring-amber-400" : undefined}
+                      >
                         <PortfolioTableCell className="py-2.5">
                           <div className="min-w-0 max-w-[18rem]">
                             <p className="truncate text-sm font-medium text-foreground">
                               {request.title}
                             </p>
+                            {request.category ? (
+                              <p className="truncate text-xs font-medium text-[color:var(--brand-slate)]">{request.category}</p>
+                            ) : null}
                             {request.reportedByUser ? (
                               <p className="truncate text-xs text-muted-foreground">
                                 {request.reportedByUser.firstName}{" "}
@@ -1915,7 +2095,7 @@ export default function Maintenance() {
                           )}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5">
-                          <span className="line-clamp-1 max-w-[10rem] text-sm">
+                          <span className="line-clamp-2 min-w-[7rem] max-w-[12rem] text-sm">
                             {request.property?.name || "Unknown"}
                           </span>
                         </PortfolioTableCell>
@@ -1928,7 +2108,7 @@ export default function Maintenance() {
                             : "—"}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5">
-                          <div className="flex items-center justify-end gap-0.5">
+                          <div className="flex flex-wrap items-center justify-end gap-y-1 gap-x-0.5">
                             {(isMaintenanceManager || user?.role === "tenant") && (
                               <Button
                                 variant="ghost"
@@ -1949,7 +2129,6 @@ export default function Maintenance() {
                                         {discussionUnreadByRequestId.get(request.id)}
                                       </Badge>
                                     )}
-                                    <ArrowRight className="ml-1 h-3.5 w-3.5" />
                                   </>
                                 )}
                               </Button>
@@ -1969,7 +2148,6 @@ export default function Maintenance() {
                                 data-testid={`button-view-work-order-${request.id}`}
                               >
                                 Open WO
-                                <ArrowRight className="ml-1 h-3.5 w-3.5" />
                               </Button>
                             ) : null}
                             {canCreateWorkOrder ? (
@@ -1984,6 +2162,18 @@ export default function Maintenance() {
                               >
                                 <Plus className="mr-1 h-3.5 w-3.5" />
                                 Create WO
+                              </Button>
+                            ) : null}
+                            {canCreateWorkOrder && !linkedWorkOrder ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                className="ml-1 h-8 rounded-full px-3 text-xs"
+                                disabled={runPipelineMutation.isPending}
+                                onClick={() => runPipelineMutation.mutate(request.id)}
+                                data-testid={`button-auto-assign-${request.id}`}
+                              >
+                                Auto-assign
                               </Button>
                             ) : null}
                             {canManage ? (
@@ -2043,10 +2233,12 @@ export default function Maintenance() {
                 return (
                 <Card
                   key={request.id}
+                  id={`maintenance-request-card-${request.id}`}
                   data-testid={`card-request-${request.id}`}
                   className={cn(
-                    "overflow-hidden rounded-lg border border-border/80 bg-card shadow-sm border-l-4",
+                    "overflow-hidden surface-glass-panel shadow-card border-l-4",
                     priorityAccentClass(request.priority),
+                    focusedRequestId === request.id && "ring-2 ring-amber-400 bg-amber-50/80",
                   )}
                 >
                   <CardContent className="p-4 md:p-5 space-y-3">
@@ -2130,6 +2322,12 @@ export default function Maintenance() {
                           {request.property?.address ? `, ${request.property.address}` : ""}
                         </span>
                       </span>
+                      {request.category ? (
+                        <span className="inline-flex items-center gap-1.5" data-testid={`text-repair-type-${request.id}`}>
+                          <Wrench className="h-3.5 w-3.5 shrink-0 text-[color:var(--brand-slate)]" />
+                          {request.category}
+                        </span>
+                      ) : null}
                       <span className="inline-flex items-center gap-1.5">
                         <Clock className="h-3.5 w-3.5 shrink-0 text-[color:var(--brand-slate)]" />
                         {daysOpenLabel(request.createdAt)}
@@ -2371,6 +2569,7 @@ export default function Maintenance() {
                   testIdPrefix="button-work-order-filter"
                 />
               <FilterToolbar
+                filterCount={[filterBlock, filterProperty].filter((v) => v !== "all").length}
                 end={
                   workOrderSearch.trim() ||
                   filterBlock !== "all" ||
@@ -2592,7 +2791,7 @@ export default function Maintenance() {
                                 <div>
                                   <p className="font-medium">Scheduled visit</p>
                                   <p className="text-muted-foreground">
-                                    {new Date(workOrder.scheduledAt).toLocaleString(undefined, {
+                                    {new Date(workOrder.scheduledAt).toLocaleString("en-GB", {
                                       dateStyle: "medium",
                                       timeStyle: "short",
                                     })}
@@ -2607,7 +2806,7 @@ export default function Maintenance() {
                                 <div>
                                   <p className="font-medium">Arrived on site</p>
                                   <p className="text-muted-foreground">
-                                    {new Date(workOrder.arrivedAt).toLocaleString(undefined, {
+                                    {new Date(workOrder.arrivedAt).toLocaleString("en-GB", {
                                       dateStyle: "medium",
                                       timeStyle: "short",
                                     })}
@@ -2716,7 +2915,7 @@ export default function Maintenance() {
                                       >
                                         <SelectTrigger
                                           className={cn(
-                                            "w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8 rounded-full text-[11px] font-medium",
+                                            "w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8 rounded-full border-0 text-[11px] font-medium",
                                             toneClass(workOrderStatusTone(workOrder.status)),
                                           )}
                                           data-testid={`select-work-order-status-${workOrder.id}`}
@@ -3184,7 +3383,8 @@ function WorkOrderForm({
                   <Info className="h-4 w-4" />
                   <AlertDescription>
                     Team members will receive an email and SMS invitation, subject to available SMS
-                    credits. The work order will remain pending until someone accepts.
+                    credits. They have 1 hour to reply to an urgent job and 24 hours for the rest. If
+                    nobody accepts, your maintenance admins are told.
                   </AlertDescription>
                 </Alert>
               ) : (

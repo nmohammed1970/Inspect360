@@ -1,11 +1,14 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useState, useRef } from "react";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useParams, Link } from "wouter";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
+import { PageHeader } from "@/components/PageHeader";
 import { Button } from "@/components/ui/button";
 import { PdfActionButton } from "@/components/PdfActionButton";
 import { Badge } from "@/components/ui/badge";
+import { TryComparisonAgain } from "@/components/TryAgain";
+import { COMPARISON_IN_PROGRESS } from "@shared/interruptedWork";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
@@ -51,12 +54,22 @@ import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
 import { format } from "date-fns";
 import { useToast } from "@/hooks/use-toast";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
-import { apiRequest, queryClient } from "@/lib/queryClient";
+import { apiRequest, queryClient, tooManyRequests, throwIfResNotOk } from "@/lib/queryClient";
 import { useAuth } from "@/hooks/useAuth";
 import { useLocale } from "@/contexts/LocaleContext";
 import { pagePad } from "@/lib/responsive";
 import { cn } from "@/lib/utils";
 import type { Organization } from "@shared/schema";
+import {
+  AI_LABEL,
+  LIABILITY_LABELS,
+  NO_CHECK_IN_PHOTOS,
+  NOT_DECIDED,
+  lacksCheckInPhotos,
+  liabilityLabel,
+  liabilityTotals,
+} from "@shared/comparisonLiability";
+import { ComparisonShareCard } from "@/components/ComparisonShareCard";
 
 const conditionScoreMap: Record<string, number> = {
   "Excellent": 5,
@@ -73,24 +86,47 @@ function getScore(value: string | undefined | null): number | null {
   return conditionScoreMap[value] ?? null;
 }
 
+const UUID_PATTERN =
+  /[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}/gi;
+
+/** Human label for section/field keys — strips UUIDs and noisy prefixes. */
 function formatIdentifierLabel(value: string | null | undefined): string {
   if (!value) return "";
 
-  return value
-    .replace(/[_/]+/g, " ")
-    .trim()
+  const cleaned = value
+    .replace(UUID_PATTERN, " ")
+    .replace(/\b(section|field|checkout|check[\s-]?out|check[\s-]?in)\b/gi, " ")
+    .replace(/[_/.\-]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+
+  if (!cleaned) return "Item";
+
+  return cleaned
     .split(/\s+/)
     .map((word) => word.charAt(0).toUpperCase() + word.slice(1).toLowerCase())
     .join(" ");
 }
 
 interface ConditionAlert {
+  sectionLabel: string;
   itemLabel: string;
   field: "condition" | "cleanliness";
   checkInScore: number;
   checkOutScore: number;
   percentageDrop: number;
 }
+
+type GroupedConditionAlert = {
+  sectionLabel: string;
+  itemLabel: string;
+  changes: Array<{
+    field: "condition" | "cleanliness";
+    checkInScore: number;
+    checkOutScore: number;
+    percentageDrop: number;
+  }>;
+};
 
 interface ComparisonReport {
   id: string;
@@ -103,6 +139,7 @@ interface ComparisonReport {
   operatorSignedAt: string | null;
   tenantSignature: string | null;
   tenantSignedAt: string | null;
+  sharedWithTenantAt?: string | null;
   createdAt: string;
   items: ComparisonReportItem[];
 }
@@ -118,7 +155,7 @@ interface ComparisonReportItem {
   estimatedCost: string;
   depreciation: string;
   finalCost: string;
-  liabilityDecision: string;
+  liabilityDecision: string | null;
   status: string;
   checkInEntryId: string | null;
   checkOutEntryId: string;
@@ -152,12 +189,7 @@ const itemStatusOptions = [
   { value: "waived", label: "Waived" },
 ];
 
-const liabilityOptions = [
-  { value: "tenant", label: "Tenant Liable" },
-  { value: "landlord", label: "Landlord Responsible" },
-  { value: "shared", label: "Shared Responsibility" },
-  { value: "waived", label: "Waived" },
-];
+const liabilityOptions = Object.entries(LIABILITY_LABELS).map(([value, label]) => ({ value, label }));
 
 const reportStatusOptions = [
   { value: "draft", label: "Draft" },
@@ -193,9 +225,7 @@ export default function ComparisonReportDetail() {
         credentials: 'include',
       });
 
-      if (!response.ok) {
-        throw new Error('Failed to generate PDF');
-      }
+      await throwIfResNotOk(response);
 
       const blob = await response.blob();
       const url = window.URL.createObjectURL(blob);
@@ -216,7 +246,7 @@ export default function ComparisonReportDetail() {
       toast({
         variant: "destructive",
         title: "Download Failed",
-        description: "Failed to download the comparison report PDF. Please try again.",
+        description: tooManyRequests(error) ?? "Failed to download the comparison report PDF. Please try again.",
       });
     } finally {
       setIsDownloadingPdf(false);
@@ -258,15 +288,11 @@ export default function ComparisonReportDetail() {
   const { data: report, isLoading } = useQuery<ComparisonReport>({
     queryKey: ["/api/comparison-reports", id],
     enabled: !!id,
+    refetchInterval: (query) =>
+      query.state.data?.aiAnalysisJson?.summary === COMPARISON_IN_PROGRESS ? 5000 : false,
     select: (data) => {
       const items = data.items.map(item => {
         const aiAnalysis = item.aiComparisonJson || {};
-        // Debug logging
-        if (aiAnalysis.notes_comparison) {
-          console.log(`[Frontend] Item ${item.id} has notes_comparison`);
-        } else if (aiAnalysis.checkInNote && aiAnalysis.checkOutNote) {
-          console.log(`[Frontend] Item ${item.id} has both notes but no notes_comparison`);
-        }
         return {
           ...item,
           checkInPhotos: aiAnalysis.checkInPhotos || [],
@@ -290,23 +316,27 @@ export default function ComparisonReportDetail() {
     enabled: !!user?.organizationId,
   });
 
-  // Calculate condition/cleanliness alerts based on threshold
-  const conditionAlerts: ConditionAlert[] = [];
   const alertThreshold = organization?.comparisonAlertThreshold ?? 20;
 
-  if (report?.items) {
+  const conditionAlerts: ConditionAlert[] = useMemo(() => {
+    if (!report?.items) return [];
+    const alerts: ConditionAlert[] = [];
+
     for (const item of report.items) {
       const aiAnalysis = item.aiComparisonJson || {};
-      const itemLabel = `${item.sectionRef} - ${item.fieldKey}${item.itemRef ? ` (${item.itemRef})` : ""}`;
+      const sectionLabel = formatIdentifierLabel(item.sectionRef);
+      const itemLabel = formatIdentifierLabel(
+        [item.fieldKey, item.itemRef].filter(Boolean).join(" "),
+      );
 
-      // Check condition score drop
       if (aiAnalysis.checkInCondition && aiAnalysis.checkOutCondition) {
         const checkInScore = getScore(aiAnalysis.checkInCondition);
         const checkOutScore = getScore(aiAnalysis.checkOutCondition);
         if (checkInScore !== null && checkOutScore !== null && checkInScore > 0) {
           const percentageDrop = ((checkInScore - checkOutScore) / checkInScore) * 100;
           if (percentageDrop >= alertThreshold) {
-            conditionAlerts.push({
+            alerts.push({
+              sectionLabel,
               itemLabel,
               field: "condition",
               checkInScore,
@@ -317,14 +347,14 @@ export default function ComparisonReportDetail() {
         }
       }
 
-      // Check cleanliness score drop
       if (aiAnalysis.checkInCleanliness && aiAnalysis.checkOutCleanliness) {
         const checkInScore = getScore(aiAnalysis.checkInCleanliness);
         const checkOutScore = getScore(aiAnalysis.checkOutCleanliness);
         if (checkInScore !== null && checkOutScore !== null && checkInScore > 0) {
           const percentageDrop = ((checkInScore - checkOutScore) / checkInScore) * 100;
           if (percentageDrop >= alertThreshold) {
-            conditionAlerts.push({
+            alerts.push({
+              sectionLabel,
               itemLabel,
               field: "cleanliness",
               checkInScore,
@@ -335,7 +365,49 @@ export default function ComparisonReportDetail() {
         }
       }
     }
-  }
+
+    return alerts;
+  }, [report?.items, alertThreshold]);
+
+  const groupedConditionAlerts: GroupedConditionAlert[] = useMemo(() => {
+    const map = new Map<string, GroupedConditionAlert>();
+    for (const alert of conditionAlerts) {
+      const key = `${alert.sectionLabel}::${alert.itemLabel}`;
+      const existing = map.get(key);
+      if (existing) {
+        existing.changes.push({
+          field: alert.field,
+          checkInScore: alert.checkInScore,
+          checkOutScore: alert.checkOutScore,
+          percentageDrop: alert.percentageDrop,
+        });
+      } else {
+        map.set(key, {
+          sectionLabel: alert.sectionLabel,
+          itemLabel: alert.itemLabel,
+          changes: [
+            {
+              field: alert.field,
+              checkInScore: alert.checkInScore,
+              checkOutScore: alert.checkOutScore,
+              percentageDrop: alert.percentageDrop,
+            },
+          ],
+        });
+      }
+    }
+    return Array.from(map.values());
+  }, [conditionAlerts]);
+
+  const alertsBySection = useMemo(() => {
+    const map = new Map<string, GroupedConditionAlert[]>();
+    for (const row of groupedConditionAlerts) {
+      const list = map.get(row.sectionLabel) || [];
+      list.push(row);
+      map.set(row.sectionLabel, list);
+    }
+    return Array.from(map.entries());
+  }, [groupedConditionAlerts]);
 
   const updateReportMutation = useMutation({
     mutationFn: async (updates: any) => {
@@ -365,8 +437,8 @@ export default function ComparisonReportDetail() {
       setItemEdits({});
       toast({ title: "Item Updated", description: "Item has been updated successfully." });
     },
-    onError: () => {
-      toast({ variant: "destructive", title: "Error", description: "Failed to update item." });
+    onError: (error: Error) => {
+      toast({ variant: "destructive", title: "Error", description: error.message || "Failed to update item." });
     },
   });
 
@@ -403,6 +475,22 @@ export default function ComparisonReportDetail() {
     },
     onError: (error: any) => {
       toast({ variant: "destructive", title: "Error", description: error.message || "Failed to sign report." });
+    },
+  });
+
+  const generateNotes = useMutation<{ generated: number; failed: number }, Error>({
+    mutationFn: async () => (await apiRequest("POST", `/api/comparison-reports/${id}/notes`)).json(),
+    onSuccess: ({ generated, failed }) => {
+      queryClient.invalidateQueries({ queryKey: ["/api/comparison-reports", id] });
+      toast({
+        title: "Notes added",
+        description: `${generated} ${generated === 1 ? "item now has" : "items now have"} a notes comparison.${
+          failed ? ` ${failed} could not be written. You can try again.` : ""
+        }`,
+      });
+    },
+    onError: (error) => {
+      toast({ variant: "destructive", title: "Notes could not be generated", description: error.message });
     },
   });
 
@@ -448,7 +536,7 @@ export default function ComparisonReportDetail() {
     setEditingItem(item.id);
     setItemEdits({
       status: item.status || "pending",
-      liabilityDecision: item.liabilityDecision || "tenant",
+      liabilityDecision: item.liabilityDecision || "",
       estimatedCost: item.estimatedCost || "0",
       depreciation: item.depreciation || "0",
       finalCost: item.finalCost || "0",
@@ -464,7 +552,8 @@ export default function ComparisonReportDetail() {
     const aiComparisonJson = item.aiComparisonJson || {};
     const updates: any = {
       status: itemEdits.status,
-      liabilityDecision: itemEdits.liabilityDecision,
+      // Left out until someone chooses, so saving a cost never decides who pays.
+      liabilityDecision: itemEdits.liabilityDecision || undefined,
       estimatedCost: itemEdits.estimatedCost,
       depreciation: itemEdits.depreciation,
       finalCost: itemEdits.finalCost,
@@ -519,30 +608,33 @@ export default function ComparisonReportDetail() {
   }
 
   const statusInfo = statusConfig[report.status] || statusConfig.draft;
-  const totalCost = parseFloat(report.totalEstimatedCost || "0");
+  const totals = liabilityTotals(report.items);
   const isOperator = user?.role === "owner" || user?.role === "clerk";
   const canSign = isOperator && !report.operatorSignature &&
     (report.status === "awaiting_signatures" || report.status === "under_review");
   const canEdit = isOperator && report.status !== "signed" && report.status !== "filed";
+  const missingNotes = report.items.some(({ aiComparisonJson: ai }) => {
+    const written = ai?.notes_comparison?.trim();
+    return ai?.checkInNote?.trim() && ai?.checkOutNote?.trim() && (!written || written.startsWith("[AI Comparison Unavailable]"));
+  });
 
   return (
     <div className={cn(pagePad, "space-y-4 md:space-y-6 min-w-0")} data-testid="page-comparison-detail">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-start sm:justify-between flex-wrap">
-        <div className="space-y-1 min-w-0">
-          <Link href="/comparisons">
-            <Button variant="ghost" size="sm" data-testid="button-back">
-              <ArrowLeft className="w-4 h-4 mr-2" />
-              Back to Reports
-            </Button>
-          </Link>
-          <h1 className="text-2xl sm:text-3xl font-bold flex items-center gap-3">
-            <FileText className="w-7 h-7 sm:w-8 sm:h-8 text-primary flex-shrink-0" />
-            <span className="break-words">Comparison Report</span>
-          </h1>
-          <p className="text-muted-foreground">
-            Generated on {format(new Date(report.createdAt), "MMMM d, yyyy 'at' h:mm a")}
-          </p>
-        </div>
+      <div className="flex flex-col gap-4 sm:flex-row sm:items-end sm:justify-between flex-wrap">
+        <PageHeader
+          className="w-full"
+          icon={FileText}
+          leading={
+            <Link href="/comparisons">
+              <Button variant="ghost" size="sm" data-testid="button-back">
+                <ArrowLeft className="w-4 h-4 mr-2" />
+                Back to Reports
+              </Button>
+            </Link>
+          }
+          title="Comparison Report"
+          description={`Generated on ${format(new Date(report.createdAt), "d MMM yyyy, HH:mm")}`}
+        />
         <div className="flex items-center gap-3 flex-wrap">
           <PdfActionButton
             variant="brand"
@@ -555,6 +647,17 @@ export default function ComparisonReportDetail() {
           </PdfActionButton>
           {isOperator && (
             <>
+              {missingNotes && (
+                <Button
+                  variant="outline"
+                  onClick={() => generateNotes.mutate()}
+                  disabled={generateNotes.isPending}
+                  data-testid="button-generate-notes"
+                >
+                  {generateNotes.isPending && <Loader2 className="w-4 h-4 mr-2 animate-spin" />}
+                  {generateNotes.isPending ? "Generating notes..." : "Generate missing notes"}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={handleSendToFinance}
@@ -611,22 +714,73 @@ export default function ComparisonReportDetail() {
         </div>
       </div>
 
-      {conditionAlerts.length > 0 && (
-        <Alert variant="destructive" data-testid="alert-condition-cleanliness">
-          <TrendingDown className="h-4 w-4" />
-          <AlertTitle>Significant Condition/Cleanliness Changes Detected</AlertTitle>
+      {report.aiAnalysisJson?.failed && (
+        <Alert variant="destructive" data-testid="alert-report-failed">
+          <AlertTitle>This report is not complete</AlertTitle>
           <AlertDescription>
-            <p className="mb-2">
-              The following items show a drop of {alertThreshold}% or more between check-in and check-out:
-            </p>
-            <ul className="list-disc list-inside space-y-1">
-              {conditionAlerts.map((alert, index) => (
-                <li key={index} className="text-sm">
-                  <span className="font-medium">{formatIdentifierLabel(alert.itemLabel)}</span>:{" "}
-                  <span className="capitalize">{alert.field}</span> dropped from {alert.checkInScore}/5 to {alert.checkOutScore}/5 ({alert.percentageDrop}% decrease)
-                </li>
-              ))}
-            </ul>
+            {report.aiAnalysisJson.summary}
+            <TryComparisonAgain reportId={report.id} className="mt-3 flex" />
+          </AlertDescription>
+        </Alert>
+      )}
+
+      {groupedConditionAlerts.length > 0 && (
+        <Alert
+          variant="destructive"
+          className="border-destructive/30 bg-destructive/[0.04]"
+          data-testid="alert-condition-cleanliness"
+        >
+          <TrendingDown className="h-4 w-4" />
+          <AlertTitle className="text-base">
+            Significant condition &amp; cleanliness changes
+          </AlertTitle>
+          <AlertDescription>
+            <div className="mt-3 space-y-4 text-foreground">
+              <p className="text-sm text-muted-foreground">
+                Items with a drop of {alertThreshold}% or more between check-in and check-out
+                ({groupedConditionAlerts.length}{" "}
+                {groupedConditionAlerts.length === 1 ? "item" : "items"}).
+              </p>
+              <div className="space-y-4">
+                {alertsBySection.map(([section, rows]) => (
+                  <div key={section} className="space-y-2">
+                    <h4 className="text-xs font-semibold text-muted-foreground">
+                      {section}
+                    </h4>
+                    <div className="grid gap-2 sm:grid-cols-2">
+                      {rows.map((row) => (
+                        <div
+                          key={`${row.sectionLabel}-${row.itemLabel}`}
+                          className="surface-glass-row p-3"
+                        >
+                          <p className="text-sm font-medium text-foreground leading-snug">
+                            {row.itemLabel}
+                          </p>
+                          <div className="mt-2 flex flex-wrap gap-2">
+                            {row.changes.map((change) => (
+                              <div
+                                key={change.field}
+                                className="inline-flex flex-col gap-0.5 rounded-md border border-destructive/20 bg-destructive/5 px-2.5 py-1.5"
+                              >
+                                <span className="text-[11px] font-semibold uppercase tracking-wide text-destructive">
+                                  {change.field}
+                                </span>
+                                <span className="text-xs tabular-nums text-foreground">
+                                  {change.checkInScore}/5 → {change.checkOutScore}/5
+                                  <span className="ml-1.5 text-destructive font-medium">
+                                    −{change.percentageDrop}%
+                                  </span>
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </div>
           </AlertDescription>
         </Alert>
       )}
@@ -634,17 +788,30 @@ export default function ComparisonReportDetail() {
       <Card>
         <CardHeader>
           <CardTitle>Cost Summary</CardTitle>
-          <CardDescription>Total estimated tenant liability after depreciation</CardDescription>
+          <CardDescription>What the tenant has to pay after depreciation</CardDescription>
         </CardHeader>
         <CardContent>
           <div className="text-4xl font-bold text-primary" data-testid="text-total-cost">
-            {locale.formatCurrency(totalCost, false)}
+            {locale.formatCurrency(totals.tenant.amount, false)}
           </div>
           <p className="text-sm text-muted-foreground mt-2">
-            Based on {report.items.length} items marked for review
+            {totals.tenant.count} of {report.items.length} {report.items.length === 1 ? "item" : "items"} marked as the tenant's.
           </p>
+          <dl className="mt-4 flex flex-wrap gap-x-6 gap-y-2 text-sm">
+            {([["Landlord", totals.landlord], ["Shared", totals.shared], ["Waived", totals.waived], [NOT_DECIDED, totals.undecided]] as const).map(
+              ([label, { count, amount }]) =>
+                count ? (
+                  <div key={label} className="flex gap-1">
+                    <dt className="text-muted-foreground">{label} ({count}):</dt>
+                    <dd className="font-medium">{locale.formatCurrency(amount, false)}</dd>
+                  </div>
+                ) : null,
+            )}
+          </dl>
         </CardContent>
       </Card>
+
+      {isOperator && tenanciesEnabled && <ComparisonShareCard reportId={report.id} tenantSigned={Boolean(report.tenantSignature)} />}
 
       <Card>
         <CardHeader>
@@ -664,7 +831,7 @@ export default function ComparisonReportDetail() {
             const depreciation = isEditing ? parseFloat(itemEdits.depreciation || "0") : parseFloat(item.depreciation || "0");
             const finalCost = isEditing ? parseFloat(itemEdits.finalCost || "0") : parseFloat(item.finalCost || "0");
             const currentStatus = isEditing ? itemEdits.status : (item.status || "pending");
-            const currentLiability = isEditing ? itemEdits.liabilityDecision : (item.liabilityDecision || "tenant");
+            const aiSuggestsPayer = LIABILITY_LABELS[(aiAnalysis.suggestedLiability ?? aiAnalysis.suggested_liability) as keyof typeof LIABILITY_LABELS];
             const currentNotesComparison = isEditing ? (itemEdits.notesComparison || "") : (aiAnalysis.notes_comparison || "");
 
             return (
@@ -685,7 +852,7 @@ export default function ComparisonReportDetail() {
                           {itemStatusOptions.find(o => o.value === currentStatus)?.label || currentStatus}
                         </Badge>
                         <Badge variant="outline">
-                          {liabilityOptions.find(o => o.value === currentLiability)?.label || currentLiability}
+                          {liabilityLabel(item)}
                         </Badge>
                         {canEdit && (
                           <Button variant="outline" size="sm" onClick={() => handleEditItem(item)} data-testid={`button-edit-item-${item.id}`}>
@@ -734,8 +901,8 @@ export default function ComparisonReportDetail() {
                         value={itemEdits.liabilityDecision}
                         onValueChange={(value) => setItemEdits({ ...itemEdits, liabilityDecision: value })}
                       >
-                        <SelectTrigger>
-                          <SelectValue />
+                        <SelectTrigger data-testid={`select-liability-${item.id}`}>
+                          <SelectValue placeholder={NOT_DECIDED} />
                         </SelectTrigger>
                         <SelectContent>
                           {liabilityOptions.map((option) => (
@@ -745,6 +912,9 @@ export default function ComparisonReportDetail() {
                           ))}
                         </SelectContent>
                       </Select>
+                      {aiSuggestsPayer && (
+                        <p className="text-xs text-muted-foreground">AI suggests: {aiSuggestsPayer}. Check before use.</p>
+                      )}
                     </div>
                     <div className="space-y-2">
                       <Label>Estimated Cost</Label>
@@ -846,12 +1016,20 @@ export default function ComparisonReportDetail() {
                   </div>
                 )}
 
+                {lacksCheckInPhotos(item) && (
+                  <Alert data-testid={`alert-no-check-in-photos-${item.id}`}>
+                    <AlertCircle className="h-4 w-4" />
+                    <AlertDescription>{NO_CHECK_IN_PHOTOS}</AlertDescription>
+                  </Alert>
+                )}
+
                 {/* Always show AI comparison after photos if available */}
                 {(item.aiSummary || aiAnalysis.differences) && (
                   <div className="mt-4 bg-blue-50 dark:bg-blue-950/20 p-4 rounded-lg border border-blue-200 dark:border-blue-800 space-y-2">
                     <h4 className="font-medium text-sm flex items-center gap-2 text-blue-900 dark:text-blue-100">
                       <ImageIcon className="w-4 h-4" />
                       AI Comparison Analysis
+                      <span className="font-normal">({AI_LABEL})</span>
                     </h4>
                     <p className="text-sm text-blue-800 dark:text-blue-200 whitespace-pre-wrap">{item.aiSummary || aiAnalysis.differences}</p>
                   </div>
@@ -862,6 +1040,7 @@ export default function ComparisonReportDetail() {
                     <h4 className="font-medium text-sm flex items-center gap-2 text-destructive">
                       <AlertCircle className="w-4 h-4" />
                       Damage Assessment
+                      <span className="font-normal">({AI_LABEL})</span>
                     </h4>
                     <p className="text-sm">{aiAnalysis.damage}</p>
                   </div>
@@ -887,7 +1066,7 @@ export default function ComparisonReportDetail() {
                   <div className="space-y-1">
                     <div className="flex items-center gap-2 text-sm text-muted-foreground">
                       <Calculator className="w-4 h-4" />
-                      Tenant Liability
+                      After Depreciation
                     </div>
                     <div className="text-lg font-semibold text-primary">
                       {locale.formatCurrency(finalCost, false)}
@@ -895,11 +1074,11 @@ export default function ComparisonReportDetail() {
                   </div>
                 </div>
 
-                {/* Notes Comparison Section - Show if notes_comparison exists OR if both notes exist (will be generated) */}
+                {/* Notes Comparison Section - Show if notes_comparison exists OR if both notes exist */}
                 {(currentNotesComparison || (aiAnalysis.checkInNote && aiAnalysis.checkOutNote)) && (
                   <div className="mt-4 pt-4 border-t">
                     <div className="space-y-3">
-                      <h4 className="text-sm font-medium text-muted-foreground">Notes Comparison</h4>
+                      <h4 className="text-sm font-medium text-muted-foreground">Notes Comparison <span className="font-normal">({AI_LABEL})</span></h4>
 
                       {/* AI Notes Comparison - Show comparison result or allow editing */}
                       {currentNotesComparison || isEditing ? (
@@ -920,7 +1099,7 @@ export default function ComparisonReportDetail() {
                       ) : (
                         <div className="space-y-1">
                           <div className="p-4 bg-muted rounded-lg text-sm text-muted-foreground">
-                            Generating notes comparison...
+                            No notes comparison yet.
                           </div>
                         </div>
                       )}
@@ -978,7 +1157,7 @@ export default function ComparisonReportDetail() {
                       )}
                     </div>
                     <span className="text-xs text-muted-foreground">
-                      {format(new Date(comment.createdAt), "MMM d, h:mm a")}
+                      {format(new Date(comment.createdAt), "d MMM, HH:mm")}
                     </span>
                   </div>
                   <p className="text-sm whitespace-pre-wrap">{comment.content}</p>
@@ -1072,7 +1251,7 @@ export default function ComparisonReportDetail() {
                   )}
                   {report.operatorSignedAt && (
                     <p className="text-xs text-muted-foreground">
-                      {format(new Date(report.operatorSignedAt), "MMM d, yyyy 'at' h:mm a")}
+                      {format(new Date(report.operatorSignedAt), "d MMM yyyy, HH:mm")}
                     </p>
                   )}
                 </div>
@@ -1112,7 +1291,7 @@ export default function ComparisonReportDetail() {
                   )}
                   {report.tenantSignedAt && (
                     <p className="text-xs text-muted-foreground">
-                      {format(new Date(report.tenantSignedAt), "MMM d, yyyy 'at' h:mm a")}
+                      {format(new Date(report.tenantSignedAt), "d MMM yyyy, HH:mm")}
                     </p>
                   )}
                 </div>
@@ -1196,7 +1375,7 @@ export default function ComparisonReportDetail() {
             </div>
           )}
 
-          {tenanciesEnabled && report.operatorSignature && !report.tenantSignature && (
+          {tenanciesEnabled && report.operatorSignature && !report.tenantSignature && report.sharedWithTenantAt !== null && (
             <div className="p-4 bg-amber-50 dark:bg-amber-950 rounded-lg">
               <p className="text-sm">
                 You have signed this report. Waiting for tenant signature. The tenant can access this report through their portal.

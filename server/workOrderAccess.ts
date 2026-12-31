@@ -46,7 +46,8 @@ export function isAssigneeMatch(
 /**
  * Whether the authenticated identity may read/mutate this work order.
  * Always requires matching organizationId.
- * Demo: any same-org non-tenant staff can access (no assignee gate).
+ * Staff can open any job of their company. Contractors are held to their own jobs before this runs,
+ * by contractorAccess, which also knows about offers and team jobs.
  */
 export function canAccessWorkOrder(
   identity: WorkOrderIdentity,

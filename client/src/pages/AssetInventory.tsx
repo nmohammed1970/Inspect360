@@ -1,35 +1,79 @@
-import { PreviewableImage } from "@/components/ImagePreview";
-import { useState, useMemo, useEffect } from "react";
+import { HeaderArt } from "@/components/HeaderArt";
+import { useState, useMemo, useEffect, useRef, type ReactNode } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useSearch, Link, useLocation } from "wouter";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Button } from "@/components/ui/button";
-import { Input } from "@/components/ui/input";
-import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { useToast } from "@/hooks/use-toast";
-import { useLocale } from "@/contexts/LocaleContext";
-import { apiRequest, queryClient } from "@/lib/queryClient";
-import { cn } from "@/lib/utils";
-import { Package, Plus, Edit2, Trash2, Building2, Home, Calendar, Wrench, Search, FileText, MapPin, Tag as TagIcon, ArrowLeft, Filter, X, ExternalLink, Download } from "lucide-react";
-import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
+import {
+  AlertTriangle,
+  Archive,
+  ArrowLeft,
+  BadgeCheck,
+  Building2,
+  CircleAlert,
+  FileText,
+  FilterX,
+  HeartPulse,
+  Home,
+  Image as ImageIcon,
+  List,
+  MapPin,
+  Minus,
+  Package,
+  Pencil,
+  Plus,
+  QrCode,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Tag as TagIcon,
+  ThumbsUp,
+  Trash2,
+  Wrench,
+  type LucideIcon,
+} from "lucide-react";
 import type { AssetInventory, Property, Block } from "@shared/schema";
-import { formatPropertyLocationLabel, formatBlockLocationLabel } from "@shared/locationLabels";
-import { Badge } from "@/components/ui/badge";
-import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
-import { ClearFiltersButton } from "@/components/ClearFiltersButton";
-import { SearchableSelect } from "@/components/SearchableSelect";
-import { FiltersSection } from "@/components/FiltersSection";
-import { pagePad, cardGrid } from "@/lib/responsive";
-import { ListPagination } from "@/components/ListPagination";
-import { PageHeader } from "@/components/PageHeader";
 import {
   ASSET_CATEGORIES,
-  ASSET_CONDITION_LABELS,
   ASSET_CLEANLINESS_LABELS,
+  ASSET_CONDITIONS,
+  ASSET_CONDITION_LABELS,
+  ASSET_RISK_LABELS,
+  type AssetCleanliness,
+  type AssetCondition,
+  type AssetRiskLevel,
 } from "@shared/assetInventory";
-const conditionLabels = ASSET_CONDITION_LABELS;
-const cleanlinessLabels = ASSET_CLEANLINESS_LABELS;
-const assetCategories = [...ASSET_CATEGORIES];
+import { EmptyState, FilterSelect, PLAIN_LOOK, Tag, Tiles, plural, type Look, type Tile } from "@/components/portal/PortalPage";
+import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
+import { PreviewableImage } from "@/components/ImagePreview";
+import { ListPagination } from "@/components/ListPagination";
+import { useLocale } from "@/contexts/LocaleContext";
+import { useToast } from "@/hooks/use-toast";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
+import { apiRequest, queryClient } from "@/lib/queryClient";
+import { cn } from "@/lib/utils";
+
+const CONDITION: Record<AssetCondition, Look & { note: string }> = {
+  excellent: { bg: "#E6F6EC", fg: "#1F6B3A", ac: "#3FA968", icon: BadgeCheck, note: "Top condition" },
+  good: { bg: "#CFF4F1", fg: "#027A74", ac: "#2FCBC3", icon: ThumbsUp, note: "Light wear" },
+  fair: { bg: "#FFEBC7", fg: "#8F5200", ac: "#F5B13D", icon: CircleAlert, note: "Visible wear" },
+  poor: { bg: "#FCDDDF", fg: "#B91C22", ac: "#EC6A6F", icon: AlertTriangle, note: "Needs repair" },
+  needs_replacement: { bg: "#FCDDDF", fg: "#B91C22", ac: "#EC6A6F", icon: Wrench, note: "Replace soon" },
+};
+const NEUTRAL = { bg: "#EEF2F6", fg: "#2E4566", ac: "#A9B8C9" };
+const CLEANLINESS: Record<AssetCleanliness, Look> = {
+  very_clean: { bg: "#DCE5F0", fg: "#013765", ac: "#5F82B3", icon: Sparkles },
+  clean: { ...NEUTRAL, icon: Sparkles },
+  acceptable: { ...NEUTRAL, icon: Sparkles },
+  needs_cleaning: { ...CONDITION.fair, icon: CircleAlert },
+  not_applicable: { bg: "#F4F7FA", fg: "#4B5D75", ac: "#CBD5E0", icon: Minus },
+};
+function Fact({ label, wide, children }: { label: string; wide?: boolean; children: ReactNode }) {
+  return (
+    <div className={wide ? "is-wide" : undefined}>
+      <dt>{label}</dt>
+      <dd>{children}</dd>
+    </div>
+  );
+}
 
 // Same-origin paths for /objects/* so <img> requests use the SPA host and session cookies.
 // (Absolute URLs to another host:port often 404 or miss auth after deploy / localhost changes.)
@@ -119,12 +163,12 @@ const getAssetDocumentDownloadName = (url: string): string => {
 export default function AssetInventory() {
   const [, setLocation] = useLocation();
   const { toast } = useToast();
-  const locale = useLocale();
   const searchParams = useSearch();
   const urlParams = new URLSearchParams(searchParams);
   const blockIdFromUrl = urlParams.get("blockId");
   const propertyIdFromUrl = urlParams.get("propertyId");
   const assetIdFromUrl = urlParams.get("assetId");
+  const assetFocusAppliedRef = useRef<string | null>(null);
   
   const [searchTerm, setSearchTerm] = useState("");
   const [debouncedSearch, setDebouncedSearch] = useState("");
@@ -138,6 +182,7 @@ export default function AssetInventory() {
   const [assetToDelete, setAssetToDelete] = useState<AssetInventory | null>(null);
 
 
+  const [filtersOpen, setFiltersOpen] = useState(false);
   const pageSize = 24;
 
   useEffect(() => {
@@ -150,12 +195,14 @@ export default function AssetInventory() {
   }, [debouncedSearch, filterCategory, filterCondition, filterPropertyBlock, filterSpecificLocation]);
 
   // One page of assets. Search and filters are applied on the server.
-  const { data: assetPage, isLoading, isFetching } = useQuery<{
+  const { data: assetPage, isLoading, isError, isFetching, refetch } = useQuery<{
     items: AssetInventory[];
     total: number;
     page: number;
     pageSize: number;
     locations: string[];
+    conditionCounts?: Record<string, number>;
+    placeCounts?: Record<string, number>;
   }>({
     queryKey: [
       "/api/asset-inventory",
@@ -166,6 +213,7 @@ export default function AssetInventory() {
       filterCondition,
       filterPropertyBlock,
       filterSpecificLocation,
+      assetIdFromUrl,
     ],
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -177,6 +225,9 @@ export default function AssetInventory() {
       if (filterCondition !== "all") params.set("condition", filterCondition);
       if (filterPropertyBlock !== "all") params.set("scopeId", filterPropertyBlock);
       if (filterSpecificLocation !== "all") params.set("location", filterSpecificLocation);
+      if (assetIdFromUrl && assetFocusAppliedRef.current !== assetIdFromUrl) {
+        params.set("focusId", assetIdFromUrl);
+      }
       const response = await fetch(`/api/asset-inventory?${params.toString()}`, {
         credentials: "include",
       });
@@ -213,11 +264,49 @@ export default function AssetInventory() {
     }
   }, [blockIdFromUrl, propertyIdFromUrl]);
 
-  // Deep-link ?assetId= → dedicated edit page
   useEffect(() => {
     if (!assetIdFromUrl) return;
-    setLocation(`/asset-inventory/${assetIdFromUrl}/edit`);
-  }, [assetIdFromUrl, setLocation]);
+    setSearchTerm("");
+    setFilterCategory("all");
+    setFilterCondition("all");
+    setFilterSpecificLocation("all");
+    assetFocusAppliedRef.current = null;
+  }, [assetIdFromUrl]);
+
+  useEffect(() => {
+    if (assetPage?.page && assetIdFromUrl && assetPage.page !== page) {
+      setPage(assetPage.page);
+    }
+  }, [assetPage?.page, assetIdFromUrl, page]);
+
+  const qrFromUrl = urlParams.get("qr");
+  useEffect(() => {
+    if (!qrFromUrl) return;
+    let cancelled = false;
+    (async () => {
+      try {
+        const res = await fetch(`/api/block-management/assets/by-qr/${encodeURIComponent(qrFromUrl)}`, {
+          credentials: "include",
+        });
+        if (!res.ok) throw new Error("QR not found");
+        const asset = await res.json();
+        if (!cancelled && asset?.id) {
+          setLocation(`/asset-inventory/${asset.id}/edit`);
+        }
+      } catch {
+        if (!cancelled) {
+          toast({
+            title: "QR not recognised",
+            description: "Token may have been rotated or revoked.",
+            variant: "destructive",
+          });
+        }
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [qrFromUrl, setLocation, toast]);
 
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
@@ -257,34 +346,17 @@ export default function AssetInventory() {
     },
   });
 
-  const renderDocumentCard = (url: string, compact: boolean = true) => {
-    const resolvedUrl = normalizePhotoUrl(url) || url;
-    const downloadName = getAssetDocumentDownloadName(url);
-    return (
-      <div className={`flex w-full flex-col items-center justify-center rounded border bg-muted/40 px-2 text-center ${compact ? "h-24" : "h-full"}`}>
-        <FileText className={`mb-1 text-primary ${compact ? "h-8 w-8" : "h-10 w-10"}`} />
-        <span className={`font-medium ${compact ? "text-xs" : "text-sm"}`}>Document</span>
-        <div className={`mt-1 flex items-center gap-2 ${compact ? "text-xs" : "text-sm"}`}>
-          <a href={resolvedUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
-            <ExternalLink className="h-3.5 w-3.5" />
-            View
-          </a>
-          <a
-            href={resolvedUrl}
-            download={downloadName}
-            className="inline-flex items-center gap-1 text-primary hover:underline"
-          >
-            <Download className="h-3.5 w-3.5" />
-            Download
-          </a>
-        </div>
-      </div>
-    );
-  };
-
-  const pageAssets = assetPage?.items ?? [];
+  const pageAssets = useMemo(() => assetPage?.items ?? [], [assetPage]);
   const assetTotal = assetPage?.total ?? 0;
   const pageCount = Math.max(1, Math.ceil(assetTotal / pageSize));
+
+  useEffect(() => {
+    if (!assetIdFromUrl || !pageAssets.length) return;
+    if (!pageAssets.some((asset) => asset.id === assetIdFromUrl)) return;
+    assetFocusAppliedRef.current = assetIdFromUrl;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`asset-${assetIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [assetIdFromUrl, pageAssets]);
 
   const currentBlock = useMemo(
     () => (blockIdFromUrl ? blocks?.find((b) => b.id === blockIdFromUrl) : undefined),
@@ -295,473 +367,277 @@ export default function AssetInventory() {
     [propertyIdFromUrl, properties],
   );
 
-  // Property / block scope options (for filtering assets to one building or unit)
-  const propertyBlockOptions = useMemo(() => {
-    const locs: Array<{ id: string; name: string; type: "property" | "block" }> = [];
-    properties?.forEach((p) =>
-      locs.push({ id: p.id, name: formatPropertyLocationLabel(p), type: "property" }),
-    );
-    blocks?.forEach((b) => locs.push({ id: b.id, name: formatBlockLocationLabel(b), type: "block" }));
-    return locs.sort((a, b) =>
-      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true }),
-    );
+  const places = useMemo(() => {
+    const byName = (a: { name: string }, b: { name: string }) =>
+      a.name.localeCompare(b.name, undefined, { sensitivity: "base", numeric: true });
+    const tidy = (list: Array<Property | Block> | undefined) =>
+      (list ?? []).map(({ id, name, address }) => ({ id, name: name?.trim() || address?.trim() || "Unnamed", address: address?.trim() ?? "" })).sort(byName);
+    return { properties: tidy(properties), blocks: tidy(blocks) };
   }, [properties, blocks]);
 
-  const propertyBlockSelectOptions = useMemo(
-    () =>
-      propertyBlockOptions.map((loc) => ({
-        value: loc.id,
-        label: loc.name,
-        description: loc.type === "property" ? "Property" : "Block",
-        keywords: loc.type,
-      })),
-    [propertyBlockOptions],
-  );
+  // The server keeps each property's or block's assets together.
+  const groups = useMemo(() => {
+    const found = new Map([...places.properties, ...places.blocks].map((place) => [place.id, place]));
+    const list: Array<{ id: string; name: string; address: string; icon: LucideIcon; assets: AssetInventory[] }> = [];
+    for (const asset of pageAssets) {
+      const id = asset.propertyId ?? asset.blockId ?? "";
+      let group = list.find((g) => g.id === id);
+      if (!group) {
+        const place = found.get(id);
+        group = {
+          id,
+          name: place?.name ?? (asset.propertyId ? "Property" : asset.blockId ? "Block" : "No property or block"),
+          address: place?.address ?? "",
+          icon: asset.propertyId ? Home : asset.blockId ? Building2 : Package,
+          assets: [],
+        };
+        list.push(group);
+      }
+      group.assets.push(asset);
+    }
+    return list;
+  }, [pageAssets, places]);
 
-  // Distinct "Specific location" values from assets (room/area text — not property addresses)
-  const specificLocationOptions = assetPage?.locations ?? [];
+  const conditionCounts = assetPage?.conditionCounts ?? {};
+  const allConditions = Object.values(conditionCounts).reduce((sum, n) => sum + n, 0);
+  const placeCount = Object.keys(assetPage?.placeCounts ?? {}).filter(Boolean).length;
+  const tiles: Tile[] = [
+    { value: "all", label: "All", note: plural(placeCount, "property", "properties"), count: allConditions, look: { bg: "#E3E8EF", fg: "#3E5372", ac: "", icon: List } },
+    ...ASSET_CONDITIONS
+      // Not in most inventories, so it only takes up space when it is used.
+      .filter((c) => c !== "needs_replacement" || conditionCounts[c] || filterCondition === c)
+      .map((c) => ({ value: c, label: ASSET_CONDITION_LABELS[c], note: CONDITION[c].note, count: conditionCounts[c] ?? 0, look: CONDITION[c] })),
+  ];
+
+  const activeFilters =
+    [filterCategory, filterCondition, filterPropertyBlock, filterSpecificLocation].filter((f) => f !== "all").length + (searchTerm.trim() ? 1 : 0);
+  const clearFilters = () => {
+    setSearchTerm("");
+    setFilterCategory("all");
+    setFilterCondition("all");
+    setFilterPropertyBlock("all");
+    setFilterSpecificLocation("all");
+  };
+  const place = currentBlock ?? currentProperty;
+  const addUrl = `/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`;
 
   useEffect(() => {
     if (!assetPage) return;
     if (page > pageCount) setPage(pageCount);
   }, [assetPage, page, pageCount]);
 
-  if (isLoading) {
-    return <div className={cn("container mx-auto min-w-0", pagePad)}>Loading...</div>;
-  }
-
   return (
-    <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
-      <PageHeader
-        icon={Package}
-        leading={
-          currentBlock ? (
-            <Link href={`/blocks/${currentBlock.id}`}>
-              <Button variant="ghost" size="sm" data-testid="button-back-to-block">
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Back to {currentBlock.name}
-              </Button>
-            </Link>
-          ) : currentProperty ? (
-            <Link href={`/properties/${currentProperty.id}`}>
-              <Button variant="ghost" size="sm" data-testid="button-back-to-property">
-                <ArrowLeft className="mr-2 h-4 w-4" />
-                Back to {currentProperty.name}
-              </Button>
-            </Link>
-          ) : undefined
-        }
-        title={
-          currentBlock
-            ? `${currentBlock.name} - Asset Inventory`
-            : currentProperty
-              ? `${currentProperty.name} - Asset Inventory`
-              : "Asset Inventory"
-        }
-        description={
-          currentBlock
-            ? `Assets and equipment in ${currentBlock.name}`
-            : currentProperty
-              ? `Assets and equipment in ${currentProperty.name}`
-              : "Manage physical assets and equipment across your properties"
-        }
-        actions={
-          <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
-            <Button data-testid="button-add-asset">
-              <Plus className="w-4 h-4 mr-2" />
-              Add Asset
-            </Button>
+    <div className="pp">
+      <div className="pp-content">
+        {place ? (
+          <Link
+            href={currentBlock ? `/blocks/${place.id}` : `/properties/${place.id}`}
+            className="pp-btn pp-back"
+            data-testid={currentBlock ? "button-back-to-block" : "button-back-to-property"}
+          >
+            <ArrowLeft aria-hidden /> Back to {place.name}
           </Link>
-        }
-      />
-
-      <FiltersSection headingId="asset-inventory-filters-heading">
-      <div className="hidden md:flex flex-col lg:flex-row gap-3 items-stretch lg:items-center flex-wrap">
-        <div className="relative w-full lg:flex-1 lg:min-w-0">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search by asset, description, location, property name, or block name..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="pl-9 h-8"
-            data-testid="input-search-assets"
-          />
-        </div>
-
-        <Select value={filterCategory} onValueChange={setFilterCategory}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-category">
-            <SelectValue placeholder="All Categories" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Categories</SelectItem>
-            {assetCategories.map((cat) => (
-              <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <Select value={filterCondition} onValueChange={setFilterCondition}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-condition">
-            <SelectValue placeholder="All Conditions" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All Conditions</SelectItem>
-            {Object.entries(conditionLabels).map(([value, label]) => (
-              <SelectItem key={value} value={value}>{label}</SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        <SearchableSelect
-          options={propertyBlockSelectOptions}
-          value={filterPropertyBlock === "all" ? "" : filterPropertyBlock}
-          allowNone
-          noneLabel="All properties & blocks"
-          placeholder="All properties & blocks"
-          searchPlaceholder="Search properties & blocks..."
-          emptyText="No locations found."
-          size="sm"
-          className="w-full sm:w-auto sm:min-w-0 sm:max-w-[16rem]"
-          onValueChange={(value) => setFilterPropertyBlock(value || "all")}
-          data-testid="select-filter-property-block"
-        />
-
-        <Select value={filterSpecificLocation} onValueChange={setFilterSpecificLocation}>
-          <SelectTrigger className="w-full sm:w-auto sm:min-w-0 sm:max-w-[12rem] h-8" data-testid="select-filter-specific-location">
-            <SelectValue placeholder="All specific locations" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All specific locations</SelectItem>
-            {specificLocationOptions.map((locText) => (
-              <SelectItem key={locText} value={locText}>
-                <MapPin className="w-3 h-3 inline mr-1" />
-                {locText}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-
-        {(filterCategory !== "all" || filterCondition !== "all" || filterPropertyBlock !== "all" || filterSpecificLocation !== "all") && (
-          <ClearFiltersButton
-            onClick={() => {
-              setFilterCategory("all");
-              setFilterCondition("all");
-              setFilterPropertyBlock("all");
-              setFilterSpecificLocation("all");
-            }}
-          />
-        )}
-      </div>
-
-      <div className="flex md:hidden gap-2 items-center">
-        <div className="relative flex-1">
-          <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-          <Input
-            placeholder="Search assets, property, or block..."
-            value={searchTerm}
-            onChange={(e) => setSearchTerm(e.target.value)}
-            className="pl-9 h-8"
-            data-testid="input-search-assets-mobile"
-          />
-        </div>
-        <Sheet>
-          <SheetTrigger asChild>
-            <Button variant="outline" size="sm" className="shrink-0 relative h-8">
-              <Filter className="w-4 h-4 mr-2" />
-              Filters
-              {(filterCategory !== "all" || filterCondition !== "all" || filterPropertyBlock !== "all" || filterSpecificLocation !== "all") && (
-                <span className="absolute -top-1 -right-1 w-2 h-2 bg-primary rounded-full" />
-              )}
-            </Button>
-          </SheetTrigger>
-          <SheetContent side="bottom" className="h-[85vh] overflow-y-auto">
-            <SheetHeader>
-              <SheetTitle>Filters</SheetTitle>
-              <SheetDescription>
-                Filter by category, condition, property/block, or specific on-site location
-              </SheetDescription>
-            </SheetHeader>
-            <div className="space-y-4 mt-6">
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Category</label>
-                <Select value={filterCategory} onValueChange={setFilterCategory}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All Categories" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Categories</SelectItem>
-                    {assetCategories.map((cat) => (
-                      <SelectItem key={cat} value={cat}>{cat}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Condition</label>
-                <Select value={filterCondition} onValueChange={setFilterCondition}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All Conditions" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All Conditions</SelectItem>
-                    {Object.entries(conditionLabels).map(([value, label]) => (
-                      <SelectItem key={value} value={value}>{label}</SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Property or block</label>
-                <SearchableSelect
-                  options={propertyBlockSelectOptions}
-                  value={filterPropertyBlock === "all" ? "" : filterPropertyBlock}
-                  allowNone
-                  noneLabel="All properties & blocks"
-                  placeholder="All properties & blocks"
-                  searchPlaceholder="Search properties & blocks..."
-                  emptyText="No locations found."
-                  onValueChange={(value) => setFilterPropertyBlock(value || "all")}
-                />
-              </div>
-
-              <div className="space-y-2">
-                <label className="text-sm font-medium">Specific location</label>
-                <p className="text-xs text-muted-foreground">Room or area text saved on each asset (not the property address)</p>
-                <Select value={filterSpecificLocation} onValueChange={setFilterSpecificLocation}>
-                  <SelectTrigger>
-                    <SelectValue placeholder="All specific locations" />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All specific locations</SelectItem>
-                    {specificLocationOptions.map((locText) => (
-                      <SelectItem key={locText} value={locText}>
-                        <MapPin className="w-3 h-3 inline mr-1" />
-                        {locText}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </div>
-
-              {(filterCategory !== "all" || filterCondition !== "all" || filterPropertyBlock !== "all" || filterSpecificLocation !== "all") && (
-                <ClearFiltersButton
-                  className="w-full"
-                  onClick={() => {
-                    setFilterCategory("all");
-                    setFilterCondition("all");
-                    setFilterPropertyBlock("all");
-                    setFilterSpecificLocation("all");
-                  }}
-                />
-              )}
+        ) : null}
+        <header className="pp-head">
+          <div className="cs-head">
+            <span className="cs-head-icon"><Package aria-hidden /></span>
+            <div className="min-w-0">
+              <h1 className="pp-title">{place ? `${place.name} - Internal Inventory` : "Internal Inventory"}</h1>
+              <p className="pp-sub">
+                {place ? `Assets and equipment in ${place.name}` : "Manage physical assets and equipment across your properties"}
+              </p>
             </div>
-          </SheetContent>
-        </Sheet>
-      </div>
-      </FiltersSection>
+          </div>
+          <HeaderArt />
+          <Link href={addUrl} className="pp-btn is-primary" data-testid="button-add-asset">
+            <Plus aria-hidden /> Add asset
+          </Link>
+        </header>
 
-      {/* Assets Grid */}
-      {!isLoading && pageAssets.length === 0 ? (
-        <Card>
-          <CardContent className="p-12 text-center">
-            <Package className="w-12 h-12 text-muted-foreground mx-auto mb-4" />
-            <h3 className="text-lg font-semibold mb-2">
-              {searchTerm || filterCategory !== "all" || filterCondition !== "all" || filterPropertyBlock !== "all" || filterSpecificLocation !== "all" ? "No Assets Found" : "No Assets Yet"}
-            </h3>
-            <p className="text-muted-foreground mb-4">
-              {searchTerm || filterCategory !== "all" || filterCondition !== "all" || filterPropertyBlock !== "all" || filterSpecificLocation !== "all"
-                ? "Try adjusting your search or filters"
-                : "Get started by adding your first asset"}
-            </p>
-            {!searchTerm && filterCategory === "all" && filterCondition === "all" && filterPropertyBlock === "all" && filterSpecificLocation === "all" && (
-              <Link href={`/asset-inventory/new${propertyIdFromUrl ? `?propertyId=${propertyIdFromUrl}` : blockIdFromUrl ? `?blockId=${blockIdFromUrl}` : ""}`}>
-                <Button data-testid="button-add-first-asset">
-                  <Plus className="w-4 h-4 mr-2" />
-                  Add Your First Asset
-                </Button>
-              </Link>
-            )}
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-          {pageAssets.map((asset) => (
-            <Card key={asset.id} className="rounded-lg border-border/80 shadow-sm" data-testid={`card-asset-${asset.id}`}>
-              <CardHeader className="pb-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div className="flex-1 min-w-0">
-                    <CardTitle className="text-lg truncate">{asset.name}</CardTitle>
-                    <div className="flex gap-2 mt-2 flex-wrap">
-                      {asset.category && (
-                        <Badge variant="outline" className="text-xs">
-                          <TagIcon className="w-3 h-3 mr-1" />
-                          {asset.category}
-                        </Badge>
-                      )}
-                      <Badge variant={
-                        asset.condition === "excellent" ? "default" :
-                        asset.condition === "good" ? "secondary" :
-                        asset.condition === "fair" ? "outline" :
-                        "destructive"
-                      } className="text-xs">
-                        {conditionLabels[asset.condition]}
-                      </Badge>
-                    </div>
-                  </div>
-
-                  <div className="flex gap-1">
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      asChild
-                      data-testid={`button-edit-${asset.id}`}
-                    >
-                      <Link href={`/asset-inventory/${asset.id}/edit`}>
-                        <Edit2 className="w-4 h-4" />
-                      </Link>
-                    </Button>
-                    <Button
-                      size="icon"
-                      variant="ghost"
-                      onClick={() => setAssetToDelete(asset)}
-                      data-testid={`button-delete-${asset.id}`}
-                    >
-                      <Trash2 className="w-4 h-4 text-destructive" />
-                    </Button>
-                  </div>
-                </div>
-              </CardHeader>
-
-              <CardContent className="space-y-3">
-                {asset.photos && asset.photos.length > 0 && (() => {
-                  const firstPhoto = normalizePhotoUrl(asset.photos[0]);
-                  return firstPhoto ? (
-                    <div className="relative h-32 rounded overflow-hidden">
-                      {isAssetDocumentPreviewUrl(asset.photos[0]) ? (
-                        renderDocumentCard(firstPhoto, false)
-                      ) : (
-                        <PreviewableImage
-                          src={firstPhoto}
-                          alt={asset.name}
-                          title={asset.name}
-                          showHint={false}
-                          gallery={asset.photos
-                            .filter((item) => !isAssetDocumentPreviewUrl(item))
-                            .map((item) => ({
-                              src: normalizePhotoUrl(item) || item,
-                              alt: asset.name,
-                              title: asset.name,
-                            }))}
-                          className="w-full h-full object-cover"
-                        />
-                      )}
-                      {asset.photos.length > 1 && (
-                        <Badge className="absolute top-2 right-2 text-xs">
-                          +{asset.photos.length - 1} more
-                        </Badge>
-                      )}
-                    </div>
-                  ) : null;
-                })()}
-
-                <div className="space-y-2 text-sm">
-                  {(asset.propertyId || asset.blockId) && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      {asset.propertyId ? (
-                        <Home className="w-4 h-4 shrink-0" />
-                      ) : (
-                        <Building2 className="w-4 h-4 shrink-0" />
-                      )}
-                      <span className="truncate">
-                        {asset.propertyId
-                          ? (() => {
-                              const p = properties?.find((x) => x.id === asset.propertyId);
-                              return p
-                                ? formatPropertyLocationLabel(p)
-                                : "Property";
-                            })()
-                          : (() => {
-                              const b = blocks?.find((x) => x.id === asset.blockId);
-                              return b ? formatBlockLocationLabel(b) : "Block";
-                            })()}
-                      </span>
-                    </div>
-                  )}
-
-                  {asset.location && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <MapPin className="w-4 h-4 shrink-0" />
-                      <span className="truncate">{asset.location}</span>
-                    </div>
-                  )}
-
-                  {asset.purchasePrice && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <span className="w-4 h-4 shrink-0 flex items-center justify-center font-semibold">£</span>
-                      <span>Purchase: {locale.formatCurrency(parseFloat(asset.purchasePrice.toString()), false)}</span>
-                    </div>
-                  )}
-
-                  {asset.datePurchased && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Calendar className="w-4 h-4 shrink-0" />
-                      <span>Purchased: {locale.formatDate(new Date(asset.datePurchased), "PPP")}</span>
-                    </div>
-                  )}
-
-                  {asset.lastMaintenanceDate && (
-                    <div className="flex items-center gap-2 text-muted-foreground">
-                      <Wrench className="w-4 h-4 shrink-0" />
-                      <span>Last Maintained: {locale.formatDate(new Date(asset.lastMaintenanceDate), "PPP")}</span>
-                    </div>
-                  )}
-
-                  {asset.description && (
-                    <div className="flex items-start gap-2 text-muted-foreground">
-                      <FileText className="w-4 h-4 shrink-0 mt-0.5" />
-                      <span className="line-clamp-2">{asset.description}</span>
-                    </div>
-                  )}
-
-                  {asset.cleanliness && asset.cleanliness in cleanlinessLabels && (
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs text-muted-foreground">Cleanliness:</span>
-                      <Badge variant="secondary" className="text-xs">
-                        {cleanlinessLabels[asset.cleanliness as keyof typeof cleanlinessLabels]}
-                      </Badge>
-                    </div>
-                  )}
-                </div>
-              </CardContent>
-            </Card>
-          ))}
+        <div id="pp-filters" className={cn("pp-filters", filtersOpen && "is-open")} role="group" aria-label="Filters">
+          <label className={cn("pp-search", searchTerm.trim() && "is-set")}>
+            <Search aria-hidden />
+            <input
+              type="search"
+              placeholder="Search assets or locations"
+              aria-label="Search by asset, description or location"
+              autoComplete="off"
+              value={searchTerm}
+              onChange={(e) => setSearchTerm(e.target.value)}
+              data-testid="input-search-assets"
+            />
+          </label>
+          <button type="button" className="pp-btn pp-filter-toggle" aria-expanded={filtersOpen} aria-controls="pp-filters" onClick={() => setFiltersOpen((open) => !open)}>
+            <SlidersHorizontal aria-hidden /> Filters
+            {activeFilters ? <span className="pp-filter-count">{activeFilters}</span> : null}
+          </button>
+          <FilterSelect label="Category" icon={TagIcon} value={filterCategory} allLabel="All categories" onChange={setFilterCategory} testId="select-filter-category">
+            {ASSET_CATEGORIES.map((c) => <option key={c}>{c}</option>)}
+          </FilterSelect>
+          <FilterSelect label="Condition" icon={HeartPulse} value={filterCondition} allLabel="All conditions" onChange={setFilterCondition} testId="select-filter-condition">
+            {ASSET_CONDITIONS.map((c) => <option key={c} value={c}>{ASSET_CONDITION_LABELS[c]}</option>)}
+          </FilterSelect>
+          <FilterSelect label="Property or block" icon={Building2} value={filterPropertyBlock} allLabel="All properties & blocks" onChange={setFilterPropertyBlock} testId="select-filter-property-block">
+            {places.properties.length ? (
+              <optgroup label="Properties">{places.properties.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}</optgroup>
+            ) : null}
+            {places.blocks.length ? (
+              <optgroup label="Blocks">{places.blocks.map((b) => <option key={b.id} value={b.id}>{b.name}</option>)}</optgroup>
+            ) : null}
+          </FilterSelect>
+          <FilterSelect label="Specific location" icon={MapPin} value={filterSpecificLocation} allLabel="All specific locations" onChange={setFilterSpecificLocation} testId="select-filter-specific-location">
+            {(assetPage?.locations ?? []).map((l) => <option key={l}>{l}</option>)}
+          </FilterSelect>
+          {activeFilters ? (
+            <button type="button" className="pp-clear" onClick={clearFilters} data-testid="button-clear-filters">Clear filters</button>
+          ) : null}
         </div>
-      )}
 
-      <ListPagination
-        page={page}
-        pageSize={pageSize}
-        total={assetTotal}
-        isFetching={isFetching}
-        onPageChange={setPage}
-        noun="assets"
-      />
+        <section className="pp-band" aria-labelledby="pp-band-title" aria-busy={isFetching}>
+          <div className="pp-band-head">
+            <div className="pp-band-icon"><Package aria-hidden /></div>
+            <div>
+              <h2 id="pp-band-title" className="pp-band-title">Assets</h2>
+              <p className="pp-band-sub">Furniture, appliances and equipment, and the condition each one is in</p>
+            </div>
+          </div>
+
+          <Tiles label="Show assets by condition" tiles={tiles} value={filterCondition} onChange={setFilterCondition} testId="tile-condition" />
+
+          {isLoading ? (
+            <div className="pp-group" role="status" aria-label="Loading assets">
+              <div className="inv-grid">{[0, 1, 2, 3].map((i) => <div key={i} className="pp-skeleton" />)}</div>
+            </div>
+          ) : isError && !assetPage ? (
+            <EmptyState alert icon={AlertTriangle} title="We couldn't load your assets" text="Check your connection and try again.">
+              <button type="button" className="pp-btn is-teal" onClick={() => void refetch()}>Try again</button>
+            </EmptyState>
+          ) : pageAssets.length === 0 ? (
+            <EmptyState
+              icon={activeFilters ? FilterX : Package}
+              title={activeFilters ? "No assets match these filters" : "No assets yet"}
+              text={activeFilters ? "Clear a filter to see more assets." : "Assets you add will appear here."}
+            >
+              {activeFilters ? (
+                <button type="button" className="pp-btn is-teal" onClick={clearFilters}><FilterX aria-hidden /> Clear filters</button>
+              ) : (
+                <Link href={addUrl} className="pp-btn is-teal" data-testid="button-add-first-asset"><Plus aria-hidden /> Add your first asset</Link>
+              )}
+            </EmptyState>
+          ) : (
+            groups.map((group) => (
+              <section key={group.id} className="pp-group" aria-label={group.name}>
+                <div className="pp-group-head">
+                  <div className="pp-group-icon"><group.icon aria-hidden /></div>
+                  <div>
+                    <h3 className="pp-group-name">{group.name}</h3>
+                    {group.address && group.address !== group.name ? <p className="pp-group-address" title={group.address}>{group.address}</p> : null}
+                  </div>
+                  <span className="pp-pill">{plural(assetPage?.placeCounts?.[group.id] ?? group.assets.length, "asset")}</span>
+                </div>
+                <div className="inv-grid">
+                  {group.assets.map((asset) => (
+                    <AssetCard key={asset.id} asset={asset} focused={assetIdFromUrl === asset.id} onDelete={() => setAssetToDelete(asset)} />
+                  ))}
+                </div>
+              </section>
+            ))
+          )}
+
+          <div className="pp-foot">
+            <ListPagination page={page} pageSize={pageSize} total={assetTotal} isFetching={isFetching} onPageChange={setPage} noun="assets" />
+          </div>
+        </section>
+      </div>
 
       <DeleteConfirmDialog
         open={!!assetToDelete}
         onOpenChange={(open) => {
           if (!open) setAssetToDelete(null);
         }}
-        title="Delete asset?"
-        description="This cannot be undone. You are about to delete"
+        title="Delete this asset?"
+        description="This can't be undone. You are about to delete"
         itemName={assetToDelete?.name}
         isPending={deleteMutation.isPending}
         onConfirm={() => {
           if (assetToDelete) deleteMutation.mutate(assetToDelete.id);
         }}
       />
+    </div>
+  );
+}
+
+function AssetCard({ asset, focused, onDelete }: { asset: AssetInventory; focused: boolean; onDelete: () => void }) {
+  const locale = useLocale();
+  const date = (value: Date | string) => locale.formatDate(new Date(value), "d MMM yyyy");
+  const risk = asset.riskLevel && asset.riskLevel in ASSET_RISK_LABELS ? (asset.riskLevel as AssetRiskLevel) : null;
+  const clean = asset.cleanliness && asset.cleanliness in CLEANLINESS ? (asset.cleanliness as AssetCleanliness) : null;
+  return (
+    <article id={`asset-${asset.id}`} className={cn("inv-asset", focused && IVY_FOCUS_CLASS)} data-testid={`card-asset-${asset.id}`}>
+      <AssetPhoto asset={asset} />
+      <div className="inv-body">
+        <div className="inv-asset-head">
+          <div>
+            <h4 className="inv-asset-name">{asset.name}</h4>
+            {asset.assetRef ? <p className="inv-asset-ref">{asset.assetRef}</p> : null}
+          </div>
+          <Link href={`/asset-inventory/${asset.id}/edit`} className="pp-btn is-icon" aria-label={`Edit ${asset.name}`} title="Edit asset" data-testid={`button-edit-${asset.id}`}>
+            <Pencil aria-hidden />
+          </Link>
+          <button type="button" className="pp-btn is-icon is-delete" aria-label={`Delete ${asset.name}`} title="Delete asset" onClick={onDelete} data-testid={`button-delete-${asset.id}`}>
+            <Trash2 aria-hidden />
+          </button>
+        </div>
+        <div className="pp-tags">
+          <Tag look={CONDITION[asset.condition]}>{ASSET_CONDITION_LABELS[asset.condition]}</Tag>
+          {asset.category ? <Tag look={{ ...PLAIN_LOOK, icon: TagIcon }}>{asset.category}</Tag> : null}
+          {risk ? <Tag look={{ ...(risk === "high" || risk === "critical" ? CONDITION.poor : PLAIN_LOOK), icon: AlertTriangle }}>{ASSET_RISK_LABELS[risk]} risk</Tag> : null}
+          {asset.qrToken ? <Tag look={{ ...PLAIN_LOOK, icon: QrCode }}>QR</Tag> : null}
+          {(asset.assetStatus as string) === "retired" ? <Tag look={{ ...PLAIN_LOOK, icon: Archive }}>Retired</Tag> : null}
+        </div>
+        {asset.description ? <p className="inv-desc" title={asset.description}>{asset.description}</p> : null}
+        <dl className="inv-facts">
+          <Fact label="Location" wide><MapPin aria-hidden />{asset.location || "Not set"}</Fact>
+          <Fact label="Purchase price">{asset.purchasePrice ? locale.formatCurrency(Number(asset.purchasePrice), false) : "Not set"}</Fact>
+          <Fact label="Purchased">{asset.datePurchased ? date(asset.datePurchased) : "Not set"}</Fact>
+          {asset.lastMaintenanceDate ? <Fact label="Last maintained">{date(asset.lastMaintenanceDate)}</Fact> : null}
+          {clean ? <Fact label="Cleanliness"><Tag look={CLEANLINESS[clean]}>{ASSET_CLEANLINESS_LABELS[clean]}</Tag></Fact> : null}
+        </dl>
+      </div>
+    </article>
+  );
+}
+
+function AssetPhoto({ asset }: { asset: AssetInventory }) {
+  const photos = asset.photos ?? [];
+  const first = normalizePhotoUrl(photos[0]);
+  if (!first) {
+    return <div className="inv-photo"><div className="inv-photo-note"><ImageIcon aria-hidden />No photo yet</div></div>;
+  }
+  return (
+    <div className="inv-photo">
+      {isAssetDocumentPreviewUrl(photos[0]) ? (
+        <div className="inv-photo-note">
+          <FileText aria-hidden />
+          <span>
+            <a href={first} target="_blank" rel="noreferrer">View document</a>
+            {" · "}
+            <a href={first} download={getAssetDocumentDownloadName(first)}>Download</a>
+          </span>
+        </div>
+      ) : (
+        <PreviewableImage
+          src={first}
+          alt={asset.name}
+          title={asset.location ? `${asset.name} · ${asset.location}` : asset.name}
+          showHint={false}
+          gallery={photos
+            .filter((item) => !isAssetDocumentPreviewUrl(item))
+            .map((item) => ({ src: normalizePhotoUrl(item) || item, alt: asset.name, title: asset.name }))}
+          className="h-full w-full object-cover"
+        />
+      )}
+      {photos.length > 1 ? <span className="inv-more"><ImageIcon aria-hidden />+{photos.length - 1} more</span> : null}
     </div>
   );
 }

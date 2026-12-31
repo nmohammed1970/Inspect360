@@ -15,6 +15,7 @@ import {
   getAllInspections,
   addToSyncQueue,
   updateLocalImage,
+  deleteLocalImage,
   updateLocalImageMeta,
   parseLocalImageMeta,
   type LocalImageRecord,
@@ -35,12 +36,16 @@ export interface SyncProgress {
   completed: number;
   failed: number;
   currentOperation?: string;
+  /** Photos that are no longer on this device. */
+  missingPhotos?: number;
 }
 
 export type SyncProgressCallback = (progress: SyncProgress) => void;
 
 export class SyncService {
   private isSyncing = false;
+  /** Local paths of photos the last sync couldn't find on this device. */
+  private missingPhotos = new Set<string>();
   private progressCallback: SyncProgressCallback | null = null;
   private progressListeners: SyncProgressCallback[] = [];
   private currentProgress: SyncProgress = {
@@ -136,9 +141,11 @@ export class SyncService {
     }
 
     this.isSyncing = true;
+    this.missingPhotos.clear();
     const errors: string[] = [];
     let uploaded = 0;
     let downloaded = 0;
+    let unsent = 0;
 
     try {
       // Report sync start
@@ -146,6 +153,7 @@ export class SyncService {
         total: 0,
         completed: 0,
         failed: 0,
+        missingPhotos: 0,
         currentOperation: 'Starting sync...',
       });
 
@@ -161,17 +169,18 @@ export class SyncService {
 
       // Check for actual pending items to determine real failure count
       // This ensures we only count items that are truly still pending, not errors that were resolved
-      const stillPendingImages = await getPendingImages();
-      const stillPendingEntries = await getPendingEntries();
-      const stillPendingQueue = await getSyncQueue();
-      const actualFailures = stillPendingImages.length + stillPendingEntries.filter(e => e.syncStatus === 'pending').length + stillPendingQueue.length;
+      const actualFailures = await this.countUnsent();
+      unsent = actualFailures;
       
       // Report completion with actual failure count (items still pending)
       this.reportProgress({
         currentOperation: actualFailures > 0 
-          ? `Sync complete (${actualFailures} item${actualFailures > 1 ? 's' : ''} pending retry)` 
+          ? 'They are saved on this device.' 
           : 'Sync complete',
+        total: uploaded + actualFailures,
+        completed: uploaded,
         failed: actualFailures,
+        missingPhotos: this.missingPhotos.size,
       });
 
       // Return summary - all data is preserved locally, failed items will retry on next sync
@@ -187,9 +196,13 @@ export class SyncService {
       console.error('[SyncService] Critical sync error:', error);
       // Even if sync fails completely, all data is preserved locally
       // User can retry sync later - no data is lost
+      unsent = await this.countUnsent().catch(() => 1);
       this.reportProgress({
-        currentOperation: 'Sync error (data preserved locally)',
-        failed: 0, // Don't show failures - data is safe
+        currentOperation: 'The sync stopped early. Your work is saved on this device.',
+        total: uploaded + unsent,
+        completed: uploaded,
+        failed: unsent,
+        missingPhotos: this.missingPhotos.size,
       });
       return {
         success: false,
@@ -199,8 +212,9 @@ export class SyncService {
       };
     } finally {
       this.isSyncing = false;
-      // Reset progress after a delay to show completion
-      setTimeout(() => {
+      // Reset progress after a delay to show completion. What wasn't sent stays on show.
+      if (!unsent) setTimeout(() => {
+        if (this.isSyncing) return;
         this.reportProgress({
           total: 0,
           completed: 0,
@@ -209,6 +223,31 @@ export class SyncService {
         });
       }, 3000);
     }
+  }
+
+  private async countUnsent(): Promise<number> {
+    const [images, entries, queue] = await Promise.all([getPendingImages(), getPendingEntries(), getSyncQueue()]);
+    return images.length + entries.length + queue.length;
+  }
+
+  /**
+   * Stop waiting for photos that are no longer on this device, so the answers they belong to can finish.
+   */
+  async leaveOutMissingPhotos(): Promise<void> {
+    const plain = (path: string) => path.replace(/^file:\/\//, '');
+    const gone = new Set([...this.missingPhotos].map(plain));
+    for (const record of await getPendingEntries()) {
+      const entry = JSON.parse(record.data) as InspectionEntry;
+      const photos = entry.photos?.filter((photo) => !gone.has(plain(photo)));
+      if (!photos || photos.length === entry.photos?.length) continue;
+      const { entryId, inspectionId, sectionRef, fieldKey, syncStatus, lastSyncedAt, serverUpdatedAt, localUpdatedAt, isDeleted } = record;
+      await saveInspectionEntry({
+        entryId, inspectionId, sectionRef, fieldKey, syncStatus, lastSyncedAt, serverUpdatedAt, localUpdatedAt, isDeleted,
+        data: JSON.stringify({ ...entry, photos }),
+      });
+    }
+    for (const path of this.missingPhotos) await deleteLocalImage(path);
+    this.missingPhotos.clear();
   }
 
   /**
@@ -274,6 +313,7 @@ export class SyncService {
               if (!fileInfo.exists) {
                 console.error(`[SyncService] Image file not found: ${image.localPath}`);
                 lastError = new Error('Image file not found');
+                this.missingPhotos.add(image.localPath);
                 break;
               }
 
@@ -675,6 +715,11 @@ export class SyncService {
           });
         } catch (error: any) {
           console.error('[SyncService] Error processing queue item:', error);
+          // A dropped connection doesn't use up a try
+          if (this.isRetryableError(error)) {
+            errors.push(`Queue item error (will retry): ${error.message}`);
+            continue;
+          }
           // Only count as failure if max retries reached, otherwise it will be retried
           if (queueItem.retryCount + 1 >= 5) {
             failedCount++;

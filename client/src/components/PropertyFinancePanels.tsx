@@ -1,3 +1,4 @@
+import { SHORT_DATE } from "@/lib/dates";
 import { useMemo, useRef, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -948,13 +949,13 @@ export function PropertyExpensesPanel({ propertyId, preferredCurrency = "GBP" }:
                   <div className={cn("min-w-0", textBreak)}>
                     <div className="font-medium">{e.description}</div>
                     <div className="text-xs text-muted-foreground capitalize">
-                      {e.category} · {e.expenseDate ? new Date(e.expenseDate).toLocaleDateString() : ""}
+                      {e.category} · {e.expenseDate ? new Date(e.expenseDate).toLocaleDateString("en-GB", SHORT_DATE) : ""}
                       {e.supplier ? ` · ${e.supplier}` : ""}
                     </div>
                     <div className="text-sm mt-1">{money(e.amount, e.currency)}</div>
                     {e.warrantyExpiry && (
                       <div className="text-xs text-muted-foreground">
-                        Warranty until {new Date(e.warrantyExpiry).toLocaleDateString()}
+                        Warranty until {new Date(e.warrantyExpiry).toLocaleDateString("en-GB", SHORT_DATE)}
                       </div>
                     )}
                     {e.assetInventoryId ? (
@@ -1330,7 +1331,7 @@ export function PropertyRentCollectionPanel({ propertyId }: { propertyId: string
             Rent ledger
           </CardTitle>
           <CardDescription>
-            Same canonical rent ledger as Finance › Rent management. Record a receipt — do not toggle Paid.
+            The same rent account as in Rent Management. To mark rent as paid, record a receipt.
           </CardDescription>
         </div>
         <Button variant="outline" size="sm" asChild>

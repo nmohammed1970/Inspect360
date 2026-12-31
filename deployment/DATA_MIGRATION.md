@@ -30,7 +30,7 @@ Via SSH tunnel (GUI or CLI). Example CLI through tunnel already open on local 54
 
 ```bash
 pg_restore --clean --if-exists --no-owner --no-acl \
-  -h localhost -p 5432 -U inspect360 -d inspect360 \
+  -h localhost -p 5432 -U creativecloud -d inspect360 \
   inspect360.dump
 ```
 
@@ -42,10 +42,10 @@ scp inspect360.dump root@169.58.40.94:/tmp/
 ssh root@169.58.40.94
 docker cp /tmp/inspect360.dump postgres:/tmp/inspect360.dump
 docker exec -i postgres pg_restore --clean --if-exists --no-owner --no-acl \
-  -U postgres -d inspect360 /tmp/inspect360.dump
+  -U creativecloud -d inspect360 /tmp/inspect360.dump
 ```
 
-**Schema rule:** if this is a full dump, do **not** also run `npm run db:push` afterward.
+**Schema rule:** if this is a full dump, do **not** also run `npm run db:push` afterward. Restore as `creativecloud`, then mark the current Drizzle baseline as applied before the first automatic migrate.
 
 ## 3. Copy uploads (`storage/`)
 

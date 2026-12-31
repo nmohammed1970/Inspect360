@@ -35,6 +35,13 @@ export async function getOrganizationAccessStatus(
   );
 }
 
+/** Trial over, credits gone, or subscription unpaid. */
+export async function isAccountLocked(organizationId: string): Promise<boolean> {
+  if ((await getOrganizationAccessStatus(organizationId))?.locked) return true;
+  const { getOrgBillingStatus, isBillingPaidAccessBlocked } = await import("./billing/planLimits");
+  return isBillingPaidAccessBlocked(await getOrgBillingStatus(organizationId));
+}
+
 export async function canAccessFeature(organizationId: string, now?: Date): Promise<boolean> {
   const status = await getOrganizationAccessStatus(organizationId, now);
   return !!status && !status.locked;
@@ -165,8 +172,12 @@ export async function getDefaultTrialDays(): Promise<number> {
     .select()
     .from(platformSettings)
     .where(eq(platformSettings.key, DEFAULT_TRIAL_DAYS_KEY));
-  const parsed = validateTrialExtensionDays(row?.value ?? DEFAULT_TRIAL_DAYS);
-  return parsed.ok ? parsed.days : DEFAULT_TRIAL_DAYS;
+  const stored = row?.value ?? DEFAULT_TRIAL_DAYS;
+  const parsed = validateTrialExtensionDays(stored);
+  if (!parsed.ok) return DEFAULT_TRIAL_DAYS;
+  // Old platform default was 7 days. New signups use 14 unless an admin set a different value.
+  if (parsed.days === 7 && DEFAULT_TRIAL_DAYS === 14) return 14;
+  return parsed.days;
 }
 
 export async function setDefaultTrialDays(days: unknown): Promise<number> {

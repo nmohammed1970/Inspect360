@@ -3,13 +3,21 @@ import { QueryClient, QueryFunction } from "@tanstack/react-query";
 export class ApiError extends Error {
   status: number;
   code?: string;
+  /** Per-field messages from form validation. */
+  fields?: Record<string, string>;
 
-  constructor(message: string, status: number, code?: string) {
+  constructor(message: string, status: number, code?: string, fields?: Record<string, string>) {
     super(message);
     this.name = "ApiError";
     this.status = status;
     this.code = code;
+    this.fields = fields;
   }
+}
+
+/** The server's "too many requests, try again in X minutes" message, or null for any other fault. */
+export function tooManyRequests(error: unknown): string | null {
+  return error instanceof ApiError && error.status === 429 ? error.message : null;
 }
 
 type LockCode = "TRIAL_EXPIRED" | "CREDITS_EXPIRED";
@@ -27,10 +35,11 @@ export function notifyEntitlementLock(code: LockCode) {
   lockListeners.forEach((listener) => listener(code));
 }
 
-async function throwIfResNotOk(res: Response) {
+export async function throwIfResNotOk(res: Response) {
   if (!res.ok) {
     let errorMessage = res.statusText;
     let code: string | undefined;
+    let fields: Record<string, string> | undefined;
 
     try {
       const contentType = res.headers.get("content-type");
@@ -38,6 +47,7 @@ async function throwIfResNotOk(res: Response) {
         const errorData = await res.json();
         errorMessage = errorData.message || errorData.error || JSON.stringify(errorData);
         code = typeof errorData.code === "string" ? errorData.code : undefined;
+        fields = errorData.fields;
       } else {
         errorMessage = await res.text() || res.statusText;
       }
@@ -49,7 +59,7 @@ async function throwIfResNotOk(res: Response) {
       notifyEntitlementLock(code);
     }
 
-    throw new ApiError(errorMessage, res.status, code);
+    throw new ApiError(errorMessage, res.status, code, fields);
   }
 }
 
@@ -85,14 +95,15 @@ export const getQueryFn: <T>(options: {
 }) => QueryFunction<T> =
   ({ on401: unauthorizedBehavior }) =>
   async ({ queryKey }) => {
-    // Add cache-busting headers to prevent any caching
+    // queryKey.join("/") preserves path segments and any embedded query strings
+    // (e.g. ["/api/maintenance?inspectionId=…"]). Do not append cache-busting
+    // timestamps — React Query already keys cache by queryKey; freshness is
+    // controlled via staleTime + invalidateQueries after mutations.
     const url = queryKey.join("/") as string;
-    const cacheBuster = `?t=${Date.now()}`;
-    const urlWithCacheBuster = url.includes('?') ? `${url}&_t=${Date.now()}` : `${url}${cacheBuster}`;
-    
-    const res = await fetch(urlWithCacheBuster, {
+
+    const res = await fetch(url, {
       credentials: "include",
-      cache: "no-store", // Never cache
+      cache: "no-store",
       headers: {
         "Cache-Control": "no-cache, no-store, must-revalidate",
         "Pragma": "no-cache",
@@ -114,8 +125,8 @@ export const queryClient = new QueryClient({
       queryFn: getQueryFn({ on401: "throw" }),
       refetchInterval: false,
       refetchOnWindowFocus: false,
-      refetchOnMount: true, // Refetch when component mounts (after invalidation)
-      staleTime: 0, // Allow queries to refetch after invalidation
+      refetchOnMount: true,
+      staleTime: 30 * 1000,
       retry: false,
     },
     mutations: {

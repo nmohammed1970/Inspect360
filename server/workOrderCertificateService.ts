@@ -24,17 +24,17 @@ import { extractTextFromFile } from "./documentProcessor";
 import { ObjectStorageService } from "./objectStorage";
 import { readFile } from "fs/promises";
 import OpenAI from "openai";
-import { getChatModel } from "./aiModels";
+import { getChatModel, wrapOpenAIClient } from "./aiModels";
 import { isCompanyModuleEnabled } from "@shared/companyModules";
 
 function getOpenAI(): OpenAI {
   if (!process.env.AI_INTEGRATIONS_OPENAI_BASE_URL || !process.env.AI_INTEGRATIONS_OPENAI_API_KEY) {
     throw Object.assign(new Error("AI is not configured"), { status: 503 });
   }
-  return new OpenAI({
+  return wrapOpenAIClient(new OpenAI({
     baseURL: process.env.AI_INTEGRATIONS_OPENAI_BASE_URL,
     apiKey: process.env.AI_INTEGRATIONS_OPENAI_API_KEY,
-  });
+  }));
 }
 
 function httpError(message: string, status: number) {
@@ -469,6 +469,10 @@ export async function updateWorkOrderFields(input: {
     .set(updates as any)
     .where(eq(workOrders.id, input.workOrderId))
     .returning();
+  if (input.status !== undefined) {
+    const { onWorkOrderStatus } = await import("./stock/jobs");
+    await onWorkOrderStatus(row);
+  }
 
   if (
     reassignRequested &&

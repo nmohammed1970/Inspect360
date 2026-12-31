@@ -32,9 +32,10 @@ export function StatusPill({
     <span
       data-testid={testId}
       className={cn(
-        "inline-flex items-center gap-1 whitespace-nowrap rounded-full border px-2.5 py-0.5 text-[11px] font-medium leading-none",
+        "inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2.5 py-[3px] text-xs font-semibold leading-[18px]",
         toneClass[tone] ?? toneClass.default,
         className,
+        "border-0",
       )}
     >
       {icon}

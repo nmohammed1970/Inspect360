@@ -5,22 +5,22 @@ import { cn } from "@/lib/utils"
 
 const badgeVariants = cva(
   // Whitespace-nowrap: Badges should never wrap.
-  "whitespace-nowrap inline-flex items-center border px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
+  "whitespace-nowrap inline-flex items-center px-2.5 py-0.5 text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-ring focus:ring-offset-2",
   {
     variants: {
       variant: {
         default:
-          "border-transparent bg-primary text-primary-foreground shadow-xs",
-        secondary: "border-transparent bg-secondary text-secondary-foreground",
+          "bg-[#CFF4F1] text-[#027A74]",
+        secondary: "bg-secondary text-secondary-foreground",
         destructive:
-          "border-transparent bg-destructive text-destructive-foreground shadow-xs",
+          "bg-[#FCDDDF] text-[#B91C22]",
         success:
-          "border-transparent bg-success text-success-foreground shadow-xs",
+          "bg-[#E6F6EC] text-[#1F6B3A]",
         warning:
-          "border-transparent bg-warning text-warning-foreground shadow-xs",
+          "bg-[#FFEBC7] text-[#8F5200]",
         info:
-          "border-transparent bg-info text-info-foreground shadow-xs",
-        outline: " border [border-color:var(--badge-outline)] shadow-xs",
+          "bg-[#DCE5F0] text-[#013765]",
+        outline: "bg-[#E3E8EF] text-[#3E5372]",
       },
       shape: {
         default: "rounded-md",
@@ -38,9 +38,10 @@ export interface BadgeProps
   extends React.HTMLAttributes<HTMLDivElement>,
     VariantProps<typeof badgeVariants> {}
 
+/** Badges are tinted, never outlined: "border-0" comes last so no page can add a border back. */
 function Badge({ className, variant, shape, ...props }: BadgeProps) {
   return (
-    <div className={cn(badgeVariants({ variant, shape }), className)} {...props} />
+    <div className={cn(badgeVariants({ variant, shape }), className, "border-0")} {...props} />
   );
 }
 

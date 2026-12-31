@@ -24,11 +24,18 @@ client/.env.*
 # Storage directory (contains uploaded files)
 storage/
 
+# Local notes / specs (not for remote)
+New things/
+Requirements/
+
 # Temporary files
 /tmp/
 *.log
 *_cookies.txt
 test_*.sh
+
+# Local feature tests (kept after runs; not committed)
+/tests/
 
 # Backup files
 backup-*.sql
@@ -37,3 +44,12 @@ storage-backup-*.tar.gz
 # OS files
 Thumbs.db
 .DS_Store
+
+# Local / editor / tooling (machine-specific)
+.cursor/
+.expo/
+.local/
+.agent/
+
+# IVY acceptance-pack runs (local tests, evidence, PDF). Not source.
+/ivy-acceptance-run/

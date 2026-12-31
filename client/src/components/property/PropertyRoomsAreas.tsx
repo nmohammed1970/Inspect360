@@ -64,8 +64,8 @@ function PropertyRoomCard({
   return (
     <li
       className={cn(
-        "flex h-full min-w-0 flex-col rounded-2xl border border-border/70 bg-card p-4 shadow-sm",
-        "transition-all hover:border-primary/20 hover:shadow-md",
+        "flex h-full min-w-0 flex-col surface-glass surface-glass-hover p-4",
+        "hover:border-primary/20",
       )}
     >
       <div className="flex items-start justify-between gap-3">

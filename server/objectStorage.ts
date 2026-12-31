@@ -2,7 +2,7 @@
 import { Response } from "express";
 import { randomUUID } from "crypto";
 import { promises as fs } from "fs";
-import { join, dirname, basename } from "path";
+import { join, dirname, basename, resolve, relative, isAbsolute, sep } from "path";
 import { createReadStream, createWriteStream } from "fs";
 import {
   ObjectAclPolicy,
@@ -11,6 +11,7 @@ import {
   getObjectAclPolicy,
   setObjectAclPolicy,
 } from "./objectAcl";
+import { checkUpload, opensInBrowser, UploadRefusedError } from "./uploadRules";
 
 function extensionForMimeType(contentType: string | undefined): string {
   if (!contentType) return "";
@@ -163,6 +164,39 @@ export class ObjectNotFoundError extends Error {
   }
 }
 
+/** The request itself is not acceptable; `status` is safe to send to the client. */
+export class ObjectRequestError extends Error {
+  constructor(message: string, public readonly status: 400 | 403 | 413 | 415) {
+    super(message);
+    this.name = "ObjectRequestError";
+    Object.setPrototypeOf(this, ObjectRequestError.prototype);
+  }
+}
+
+const CLIENT_OBJECT_ID = /^[A-Za-z0-9_-]{8,128}$/;
+
+/** Object id from a query string. Absent → new UUID; anything but a plain id → 400. */
+export function parseClientObjectId(raw: unknown): string {
+  if (raw === undefined || raw === "") return randomUUID();
+  if (typeof raw !== "string" || !CLIENT_OBJECT_ID.test(raw)) {
+    throw new ObjectRequestError("Invalid object id", 400);
+  }
+  return raw;
+}
+
+/**
+ * Resolve `name` below `baseDir`, or null when it would land outside it, on the
+ * directory itself, or on an internal .meta.json access file.
+ */
+function resolveInside(baseDir: string, name: string): string | null {
+  if (name.includes("\0") || name.toLowerCase().endsWith(".meta.json")) return null;
+  const base = resolve(baseDir);
+  const target = resolve(base, name.replace(/^[\\/]+/, ""));
+  const rel = relative(base, target);
+  if (!rel || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) return null;
+  return target;
+}
+
 export class ObjectStorageService {
   constructor() {}
 
@@ -190,7 +224,8 @@ export class ObjectStorageService {
 
   async searchPublicObject(filePath: string): Promise<LocalFile | null> {
     for (const searchPath of this.getPublicObjectSearchPaths()) {
-      const fullPath = join(getStorageDir(), searchPath, filePath);
+      const fullPath = resolveInside(join(getStorageDir(), searchPath), filePath);
+      if (!fullPath) continue;
       const file = new LocalFile(fullPath);
       const [exists] = await file.exists();
       if (exists) {
@@ -208,9 +243,6 @@ export class ObjectStorageService {
   ) {
     try {
       const [metadata] = await file.getMetadata();
-      const aclPolicy = await getObjectAclPolicy(file);
-      const isPublic = aclPolicy?.visibility === "public";
-
       let contentType = metadata.contentType || "application/octet-stream";
       let filename = downloadFileName?.trim() || basename(file.name);
 
@@ -230,15 +262,14 @@ export class ObjectStorageService {
       }
 
       const safeAscii = filename.replace(/[^\x20-\x7E]/g, "_").replace(/"/g, "_") || "download";
-      const disposition = `inline; filename="${safeAscii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
+      // A file that is not a picture or a PDF is never shown as a page on our own address.
+      const disposition = `${opensInBrowser(contentType) ? "inline" : "attachment"}; filename="${safeAscii}"; filename*=UTF-8''${encodeURIComponent(filename)}`;
 
       res.set({
         "Content-Type": contentType,
         "Content-Length": metadata.size,
         "Content-Disposition": disposition,
-        "Cache-Control": `${
-          isPublic ? "public" : "private"
-        }, max-age=${cacheTtlSec}`,
+        "Cache-Control": `private, max-age=${cacheTtlSec}`,
       });
 
       const stream = file.createReadStream();
@@ -303,7 +334,8 @@ export class ObjectStorageService {
     const baseDir = join(getStorageDir(), privateObjectDir);
 
     for (const name of this.getEntityIdCandidates(entityId)) {
-      const fullPath = join(baseDir, name);
+      const fullPath = resolveInside(baseDir, name);
+      if (!fullPath) continue;
       const file = new LocalFile(fullPath);
       const [exists] = await file.exists();
       if (exists) {
@@ -354,8 +386,21 @@ export class ObjectStorageService {
     }
 
     const objectFile = await this.getObjectEntityFile(normalizedPath);
-    await setObjectAclPolicy(objectFile, aclPolicy);
+    const { organizationOfUser } = await import("./objectAccess");
+    await setObjectAclPolicy(objectFile, {
+      ...aclPolicy,
+      organizationId: aclPolicy.organizationId ?? (await organizationOfUser(aclPolicy.owner)),
+    });
     return normalizedPath;
+  }
+
+  /** Request-driven version: never changes a file that already has an access policy. */
+  async claimObjectEntity(rawPath: string, aclPolicy: ObjectAclPolicy): Promise<string> {
+    const normalizedPath = this.normalizeObjectEntityPath(rawPath);
+    if (!normalizedPath.startsWith("/objects/")) return normalizedPath;
+    const current = await getObjectAclPolicy(await this.getObjectEntityFile(normalizedPath));
+    if (current) return normalizedPath;
+    return this.trySetObjectEntityAclPolicy(normalizedPath, aclPolicy);
   }
 
   async canAccessObjectEntity({
@@ -374,14 +419,47 @@ export class ObjectStorageService {
     });
   }
 
-  // Helper method to save uploaded file
-  async saveUploadedFile(objectId: string, fileBuffer: Buffer, contentType?: string): Promise<string> {
+  /** Throws 403 when `userId` would replace a file that belongs to someone else. */
+  private async assertCanReplace(names: string[], userId: string | undefined, fileBuffer: Buffer): Promise<void> {
+    const baseDir = join(getStorageDir(), this.getPrivateObjectDir());
+    for (const name of new Set(names)) {
+      const fullPath = resolveInside(baseDir, name);
+      if (!fullPath) continue;
+      const file = new LocalFile(fullPath);
+      const [exists] = await file.exists();
+      if (!exists) continue;
+      const owner = (await getObjectAclPolicy(file))?.owner;
+      if (owner ? owner === userId : fileBuffer.equals(await fs.readFile(fullPath))) continue;
+      throw new ObjectRequestError("This file already exists", 403);
+    }
+  }
+
+  /**
+   * Save an uploaded file. Pass `client.userId` whenever the object id came from the
+   * request: retries by the same user overwrite, anyone else is refused.
+   */
+  async saveUploadedFile(
+    objectId: string,
+    fileBuffer: Buffer,
+    contentType?: string,
+    client?: { userId?: string },
+  ): Promise<string> {
+    try {
+      checkUpload(fileBuffer, contentType);
+    } catch (error) {
+      if (error instanceof UploadRefusedError) throw new ObjectRequestError(error.message, error.status);
+      throw error;
+    }
     await ensureStorageDir();
     const privateObjectDir = this.getPrivateObjectDir();
     const ext =
       extensionForMimeType(contentType) || extensionFromMagicBytes(fileBuffer.subarray(0, Math.min(16, fileBuffer.length)));
     const fileName = ext ? `${objectId}${ext}` : objectId;
-    const fullPath = join(getStorageDir(), privateObjectDir, fileName);
+    const fullPath = resolveInside(join(getStorageDir(), privateObjectDir), fileName);
+    if (!fullPath) throw new ObjectRequestError("Invalid object id", 400);
+    if (client) {
+      await this.assertCanReplace([fileName, ...this.getEntityIdCandidates(objectId)], client.userId, fileBuffer);
+    }
 
     // Ensure directory exists
     await fs.mkdir(dirname(fullPath), { recursive: true });
@@ -399,7 +477,8 @@ export class ObjectStorageService {
       const normalizedPath = this.normalizeObjectEntityPath(objectPath);
       if (!normalizedPath.startsWith("/objects/")) {
         // If it's not a valid object path, try to delete it directly
-        const fullPath = join(getStorageDir(), objectPath.replace(/^\/+/, ''));
+        const fullPath = resolveInside(getStorageDir(), objectPath);
+        if (!fullPath) return;
         await fs.unlink(fullPath).catch(() => {
           // File might not exist, that's okay
         });
@@ -430,7 +509,8 @@ export class ObjectStorageService {
         if (parts.length >= 2) {
           const entityId = parts.slice(1).join("/");
           const privateObjectDir = this.getPrivateObjectDir();
-          const fullPath = join(getStorageDir(), privateObjectDir, entityId);
+          const fullPath = resolveInside(join(getStorageDir(), privateObjectDir), entityId);
+          if (!fullPath) return;
           await fs.unlink(fullPath).catch(() => {
             // File might not exist, that's okay
           });

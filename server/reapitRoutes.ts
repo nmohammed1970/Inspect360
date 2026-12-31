@@ -9,10 +9,9 @@ import {
   parseOAuthState,
 } from "./reapit/auth";
 import {
-  enqueueJob,
   findMappingByLocal,
   getConnectionByOrg,
-  insertWebhookEvent,
+  receiveWebhookEvent,
   listSyncRuns,
   mappingCounts,
   upsertConnection,
@@ -149,7 +148,7 @@ export function registerReapitRoutes(app: Express, isAuthenticated: Guard) {
       if (!ok) return res.status(401).json({ message: "Invalid signature" });
       const payload = parseWebhookBody(raw);
       if (!payload.eventId || !payload.topicId) return res.status(400).json({ message: "Invalid payload" });
-      const { inserted } = await insertWebhookEvent({
+      const { inserted } = await receiveWebhookEvent({
         eventId: payload.eventId,
         topicId: payload.topicId,
         reapitEntityId: payload.entityId,
@@ -157,15 +156,6 @@ export function registerReapitRoutes(app: Express, isAuthenticated: Guard) {
         payloadJson: JSON.parse(raw.toString("utf8")),
       });
       if (!inserted) return res.status(200).json({ duplicate: true });
-      await enqueueJob({
-        kind: "webhook",
-        payloadJson: {
-          eventId: payload.eventId,
-          topicId: payload.topicId,
-          customerId: payload.customerId,
-          entityId: payload.entityId,
-        },
-      });
       res.status(200).json({ accepted: true });
     } catch (error: any) {
       console.error("[Reapit] webhook failed:", error.message);

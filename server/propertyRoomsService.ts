@@ -365,6 +365,32 @@ export async function replacePropertyRooms(
     }
   }
 
+  const { assertHomeNotArchived, assertUnitChange } = await import("./billing/managedUnitService");
+  const [home] = await db.select().from(properties).where(eq(properties.id, propertyId)).limit(1);
+  const saved = await listPropertyRooms(organizationId, propertyId);
+  // The edit form always sends the rooms, so an unchanged list is not an edit.
+  const summary = (rooms: PropertyRoomInput[]) =>
+    JSON.stringify(rooms.map((r) => [r.name.trim(), r.categoryId, r.widthMm ?? null, r.lengthMm ?? null, r.ceilingHeightMm ?? null]));
+  if (summary(saved as PropertyRoomInput[]) === summary(roomsInput)) return saved;
+  await assertHomeNotArchived(home);
+
+  // A room under "Other" that is named as a bedroom is moved to Bedrooms after saving, so count it now.
+  const bedrooms = roomsInput.filter((r) => {
+    const category = categories.find((c) => c.id === r.categoryId)!;
+    return (
+      category.nameNormalized === "bedroom" ||
+      (roomTypeFromCategorySlug(category.slug) === "other" &&
+        resolveSystemCategoryForLabel(r.name, category.name).slug === "bedroom")
+    );
+  });
+  await assertUnitChange(organizationId, {
+    property: {
+      id: propertyId,
+      rooms: bedrooms.map((r, i) => ({ id: r.id || String(i), name: r.name })),
+      ...(roomsInput.length ? { bedrooms: bedrooms.length } : {}),
+    },
+  });
+
   await db.transaction(async (tx) => {
     await tx
       .delete(propertyRooms)

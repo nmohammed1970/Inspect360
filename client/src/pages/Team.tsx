@@ -1,5 +1,5 @@
 import { PreviewableImage } from "@/components/ImagePreview";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { LIST_PAGE_SIZE, ListPagination } from "@/components/ListPagination";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { Card, CardContent } from "@/components/ui/card";
@@ -7,6 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Textarea } from "@/components/ui/textarea";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -24,7 +25,7 @@ import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
 import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2, Loader2, Pencil, UserX, UserCheck } from "lucide-react";
+import { Users, Mail, Phone, MapPin, Plus, Upload, X, GraduationCap, Briefcase, Tag, FileText, Search, Filter, Eye, EyeOff, Trash2, Pencil, UserX, UserCheck, MoreHorizontal } from "lucide-react";
 import { Sheet, SheetContent, SheetDescription, SheetHeader, SheetTitle, SheetTrigger } from "@/components/ui/sheet";
 import type { User, UserDocument } from "@shared/schema";
 import { isExpiryDateInPast, parseCertificateExpiryDate } from "@shared/workOrderCertificates";
@@ -36,10 +37,12 @@ import { useLocale } from "@/contexts/LocaleContext";
 import { ClearFiltersButton } from "@/components/ClearFiltersButton";
 import { FiltersSection } from "@/components/FiltersSection";
 import { cn } from "@/lib/utils";
+import { IVY_FOCUS_CLASS, scrollToIvyRecord } from "@/lib/ivyRecordFocus";
 import { pagePad } from "@/lib/responsive";
 import { PageHeader } from "@/components/PageHeader";
 import { useAuth } from "@/hooks/useAuth";
-import { useLocation } from "wouter";
+import { useLocation, useSearch } from "wouter";
+import { TeamMemberDetailSheet } from "@/components/TeamMemberDetailSheet";
 
 /** Username input removed from UI; API still requires username — derive a safe value from email. */
 type CertificateDraft = {
@@ -199,6 +202,8 @@ export default function Team() {
   const [skillsFilter, setSkillsFilter] = useState("");
   const [educationFilter, setEducationFilter] = useState("");
   const [teamPage, setTeamPage] = useState(1);
+  const userIdFromUrl = new URLSearchParams(useSearch()).get("userId");
+  const teamFocusAppliedRef = useRef<string | null>(null);
   
   // Form states
   const [firstName, setFirstName] = useState("");
@@ -227,20 +232,6 @@ export default function Team() {
 
   const selectedMember =
     teamMembers?.find((member) => member.id === selectedMemberId) ?? null;
-
-  const { data: selectedDocuments = [], isLoading: selectedDocumentsLoading } = useQuery<
-    UserDocument[]
-  >({
-    queryKey: ["/api/users", selectedMemberId, "documents"],
-    queryFn: async () => {
-      const res = await fetch(`/api/users/${selectedMemberId}/documents`, {
-        credentials: "include",
-      });
-      if (!res.ok) throw new Error("Failed to load certificates");
-      return res.json();
-    },
-    enabled: Boolean(selectedMemberId),
-  });
 
   const createMutation = useMutation({
     mutationFn: async (payload: { data: any; certificates: CertificateDraft[] }) => {
@@ -705,6 +696,31 @@ export default function Team() {
     teamPage * LIST_PAGE_SIZE,
   );
 
+  useEffect(() => {
+    if (!userIdFromUrl) return;
+    setSearchQuery("");
+    setRoleFilter("all");
+    setSkillsFilter("");
+    setEducationFilter("");
+    teamFocusAppliedRef.current = null;
+  }, [userIdFromUrl]);
+
+  useEffect(() => {
+    if (!userIdFromUrl || !filteredTeamMembers.length) return;
+    if (teamFocusAppliedRef.current === userIdFromUrl) return;
+    const index = filteredTeamMembers.findIndex((member) => member.id === userIdFromUrl);
+    if (index < 0) return;
+    const nextPage = Math.floor(index / LIST_PAGE_SIZE) + 1;
+    if (nextPage !== teamPage) setTeamPage(nextPage);
+    teamFocusAppliedRef.current = userIdFromUrl;
+  }, [userIdFromUrl, filteredTeamMembers, teamPage]);
+
+  useEffect(() => {
+    if (!userIdFromUrl) return;
+    const timer = window.setTimeout(() => scrollToIvyRecord(`team-member-${userIdFromUrl}`), 80);
+    return () => window.clearTimeout(timer);
+  }, [userIdFromUrl, teamPage, pagedTeamMembers.length]);
+
   if (isLoading) {
     return (
       <div className={cn("container mx-auto min-w-0", pagePad)}>
@@ -909,15 +925,17 @@ export default function Team() {
             return (
               <Card
                 key={member.id}
+                id={`team-member-${member.id}`}
                 className={cn(
-                  "rounded-lg border-border/80 shadow-sm cursor-pointer transition-colors hover:border-primary/40",
+                  "surface-glass-panel shadow-card cursor-pointer transition-colors hover:border-primary/40",
                   isSelected && "border-primary ring-1 ring-primary/30",
+                  userIdFromUrl === member.id && IVY_FOCUS_CLASS,
                 )}
                 data-testid={`card-team-member-${member.id}`}
                 onClick={() => setSelectedMemberId(member.id)}
               >
-                <CardContent className="p-5">
-                  <div className="flex items-start gap-4">
+                <CardContent className="relative p-5">
+                  <div className="flex flex-wrap items-start gap-4 sm:flex-nowrap">
                     <Avatar
                       className="h-14 w-14"
                       key={`avatar-${member.id}-${member.profileImageUrl || "no-image"}`}
@@ -930,7 +948,7 @@ export default function Team() {
                     </Avatar>
 
                     <div className="flex-1 min-w-0">
-                      <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+                      <div className="flex items-center gap-2 mb-1.5 flex-wrap max-sm:pr-12">
                         <h3
                           className="text-lg font-semibold"
                           data-testid={`text-name-${member.id}`}
@@ -989,60 +1007,48 @@ export default function Team() {
                       ) : null}
                     </div>
 
-                    <div
-                      className="flex flex-col gap-2 shrink-0 w-[9.75rem]"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <Button
-                        variant="brand"
-                        size="sm"
-                        className="w-full justify-center shadow-sm hover:shadow-md"
-                        onClick={() => handleOpenEdit(member)}
-                        data-testid={`button-edit-${member.id}`}
-                      >
-                        <Pencil className="h-3.5 w-3.5" />
-                        Edit Profile
-                      </Button>
-                      <Button
-                        variant={member.isActive ? "outline" : "brand"}
-                        size="sm"
-                        className={cn(
-                          "w-full justify-center",
-                          member.isActive
-                            ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-300"
-                            : "shadow-sm hover:shadow-md",
-                        )}
-                        onClick={() =>
-                          toggleStatusMutation.mutate({
-                            userId: member.id,
-                            isActive: !member.isActive,
-                          })
-                        }
-                        disabled={
-                          toggleStatusMutation.isPending || currentUser?.id === member.id
-                        }
-                        data-testid={`button-toggle-status-${member.id}`}
-                      >
-                        {member.isActive ? (
-                          <UserX className="h-3.5 w-3.5" />
-                        ) : (
-                          <UserCheck className="h-3.5 w-3.5" />
-                        )}
-                        {member.isActive ? "Disable Account" : "Enable Account"}
-                      </Button>
-                      {currentUser?.id !== member.id ? (
-                        <Button
-                          variant="ghost"
-                          size="sm"
-                          className="w-full justify-center text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                          onClick={() => setMemberPendingDelete(member)}
-                          disabled={deleteMutation.isPending}
-                          data-testid={`button-delete-${member.id}`}
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                          Delete
-                        </Button>
-                      ) : null}
+                    <div className="shrink-0 max-sm:absolute max-sm:right-3 max-sm:top-3" onClick={(e) => e.stopPropagation()}>
+                      <DropdownMenu>
+                        <DropdownMenuTrigger asChild>
+                          <Button
+                            variant="outline"
+                            size="icon"
+                            aria-label={`Actions for ${displayName}`}
+                            title="Actions"
+                            data-testid={`button-actions-${member.id}`}
+                          >
+                            <MoreHorizontal className="h-4 w-4" />
+                          </Button>
+                        </DropdownMenuTrigger>
+                        <DropdownMenuContent align="end" className="w-48">
+                          <DropdownMenuItem onSelect={() => handleOpenEdit(member)} data-testid={`button-edit-${member.id}`}>
+                            <Pencil className="mr-2 h-4 w-4" />
+                            Edit profile
+                          </DropdownMenuItem>
+                          <DropdownMenuItem
+                            onSelect={() => toggleStatusMutation.mutate({ userId: member.id, isActive: !member.isActive })}
+                            disabled={toggleStatusMutation.isPending || currentUser?.id === member.id}
+                            data-testid={`button-toggle-status-${member.id}`}
+                          >
+                            {member.isActive ? <UserX className="mr-2 h-4 w-4" /> : <UserCheck className="mr-2 h-4 w-4" />}
+                            {member.isActive ? "Disable account" : "Enable account"}
+                          </DropdownMenuItem>
+                          {currentUser?.id !== member.id ? (
+                            <>
+                              <DropdownMenuSeparator />
+                              <DropdownMenuItem
+                                className="text-destructive focus:text-destructive"
+                                onSelect={() => setMemberPendingDelete(member)}
+                                disabled={deleteMutation.isPending}
+                                data-testid={`button-delete-${member.id}`}
+                              >
+                                <Trash2 className="mr-2 h-4 w-4" />
+                                Delete
+                              </DropdownMenuItem>
+                            </>
+                          ) : null}
+                        </DropdownMenuContent>
+                      </DropdownMenu>
                     </div>
                   </div>
                 </CardContent>
@@ -1086,237 +1092,32 @@ export default function Team() {
         noun="team members"
       />
 
-      {/* Team member detail drawer */}
-      <Sheet
+      <TeamMemberDetailSheet
+        member={selectedMember}
         open={!!selectedMemberId}
+        currentUserId={currentUser?.id}
+        togglePending={toggleStatusMutation.isPending}
+        deletePending={deleteMutation.isPending}
         onOpenChange={(open) => {
           if (!open) setSelectedMemberId(null);
         }}
-      >
-        <SheetContent className="w-[min(92vw,36rem)] sm:max-w-xl overflow-y-auto">
-          <SheetHeader>
-            <SheetTitle>Team member</SheetTitle>
-            <SheetDescription>
-              {selectedMember
-                ? [
-                    selectedMember.firstName && selectedMember.lastName
-                      ? `${selectedMember.firstName} ${selectedMember.lastName}`
-                      : selectedMember.username,
-                    getRoleLabel(selectedMember.role),
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")
-                : "Member details"}
-            </SheetDescription>
-          </SheetHeader>
-
-          {!selectedMember ? (
-            <p className="mt-8 text-sm text-muted-foreground">This team member is no longer available.</p>
-          ) : (
-            <div className="mt-4 space-y-5">
-              <div className="flex items-center gap-3">
-                <Avatar
-                  className="h-14 w-14"
-                  key={`detail-avatar-${selectedMember.id}-${selectedMember.profileImageUrl || "no-image"}`}
-                >
-                  <AvatarImage src={selectedMember.profileImageUrl || undefined} />
-                  <AvatarFallback className="bg-primary/10 text-primary text-lg">
-                    {selectedMember.firstName?.[0]}
-                    {selectedMember.lastName?.[0]}
-                  </AvatarFallback>
-                </Avatar>
-                <div className="min-w-0">
-                  <p className="font-semibold truncate">
-                    {selectedMember.firstName && selectedMember.lastName
-                      ? `${selectedMember.firstName} ${selectedMember.lastName}`
-                      : selectedMember.username}
-                  </p>
-                  <div className="mt-1 flex flex-wrap gap-1.5">
-                    <Badge variant={getRoleBadgeVariant(selectedMember.role)}>
-                      {getRoleLabel(selectedMember.role)}
-                    </Badge>
-                    <Badge variant={selectedMember.isActive ? "default" : "secondary"}>
-                      {selectedMember.isActive ? "Active" : "Inactive"}
-                    </Badge>
-                  </div>
-                </div>
-              </div>
-
-              <div className="rounded-lg border p-3 space-y-2 text-sm">
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">Username</span>
-                  <b className="text-right break-all">{selectedMember.username || "—"}</b>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">Email</span>
-                  <b className="text-right break-all">{selectedMember.email || "—"}</b>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">Phone</span>
-                  <b className="text-right">{selectedMember.phone || "—"}</b>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">Role</span>
-                  <b className="text-right">{getRoleLabel(selectedMember.role)}</b>
-                </div>
-                <div className="flex justify-between gap-3">
-                  <span className="text-muted-foreground">Status</span>
-                  <b className={selectedMember.isActive ? "" : "text-muted-foreground"}>
-                    {selectedMember.isActive ? "Active" : "Inactive"}
-                  </b>
-                </div>
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
-                  <MapPin className="h-4 w-4" />
-                  Address
-                </h3>
-                <p className="text-sm text-muted-foreground">
-                  {selectedMember.address ? formatAddress(selectedMember.address) : "No address on file."}
-                </p>
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
-                  <Briefcase className="h-4 w-4" />
-                  Skills
-                </h3>
-                {selectedMember.skills && selectedMember.skills.length > 0 ? (
-                  <div className="flex flex-wrap gap-1.5">
-                    {selectedMember.skills.map((skill, idx) => (
-                      <Badge key={idx} variant="outline" className="text-xs">
-                        {skill}
-                      </Badge>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-sm text-muted-foreground">No skills listed.</p>
-                )}
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
-                  <GraduationCap className="h-4 w-4" />
-                  Education
-                </h3>
-                <p className="text-sm text-muted-foreground whitespace-pre-wrap">
-                  {selectedMember.education?.trim() || "No education details."}
-                </p>
-              </div>
-
-              <div>
-                <h3 className="font-semibold text-sm mb-2 flex items-center gap-2">
-                  <FileText className="h-4 w-4" />
-                  Certificates
-                </h3>
-                {selectedDocumentsLoading ? (
-                  <Loader2 className="h-5 w-5 animate-spin text-muted-foreground" />
-                ) : selectedDocuments.length === 0 &&
-                  !(selectedMember.certificateUrls && selectedMember.certificateUrls.length > 0) ? (
-                  <p className="text-sm text-muted-foreground">No certificates uploaded.</p>
-                ) : (
-                  <div className="space-y-1 max-h-56 overflow-auto">
-                    {selectedDocuments.map((doc) => {
-                      const expiry = parseCertificateExpiryDate(doc.expiryDate);
-                      const expired = expiry ? isExpiryDateInPast(expiry) : false;
-                      return (
-                        <div
-                          key={doc.id}
-                          className="flex justify-between gap-3 text-xs border-b py-2"
-                        >
-                          <div className="min-w-0">
-                            <p className="font-medium truncate">
-                              {doc.documentName || certificateFileLabel(doc.fileUrl)}
-                            </p>
-                            <p className="text-muted-foreground truncate">
-                              {certificateFileLabel(doc.fileUrl)}
-                            </p>
-                          </div>
-                          <div className="shrink-0 text-right">
-                            <p className={expired ? "text-red-700 font-semibold" : ""}>
-                              {expiry || "No expiry"}
-                            </p>
-                            {expired ? <Badge variant="destructive" className="mt-1">Expired</Badge> : null}
-                          </div>
-                        </div>
-                      );
-                    })}
-                    {(selectedMember.certificateUrls || [])
-                      .filter(
-                        (url) =>
-                          url &&
-                          !selectedDocuments.some((doc) => doc.fileUrl === url),
-                      )
-                      .map((url, idx) => (
-                        <div
-                          key={`legacy-${idx}-${url}`}
-                          className="flex justify-between gap-3 text-xs border-b py-2"
-                        >
-                          <span className="truncate">{certificateFileLabel(url)}</span>
-                          <span className="text-muted-foreground shrink-0">Legacy file</span>
-                        </div>
-                      ))}
-                  </div>
-                )}
-              </div>
-
-              <div className="flex flex-col gap-2.5 pt-2 border-t">
-                <Button
-                  variant="brand"
-                  className="w-full h-11 justify-center text-sm font-semibold shadow-sm hover:shadow-md"
-                  onClick={() => {
-                    setSelectedMemberId(null);
-                    handleOpenEdit(selectedMember);
-                  }}
-                  data-testid={`button-edit-detail-${selectedMember.id}`}
-                >
-                  <Pencil className="h-4 w-4" />
-                  Edit Profile
-                </Button>
-                <Button
-                  variant={selectedMember.isActive ? "outline" : "brand"}
-                  className={cn(
-                    "w-full h-11 justify-center text-sm font-semibold",
-                    selectedMember.isActive
-                      ? "border-rose-200 bg-rose-50 text-rose-700 hover:bg-rose-100 hover:text-rose-800 hover:border-rose-300"
-                      : "shadow-sm hover:shadow-md",
-                  )}
-                  onClick={() =>
-                    toggleStatusMutation.mutate({
-                      userId: selectedMember.id,
-                      isActive: !selectedMember.isActive,
-                    })
-                  }
-                  disabled={
-                    toggleStatusMutation.isPending || currentUser?.id === selectedMember.id
-                  }
-                  data-testid={`button-toggle-status-detail-${selectedMember.id}`}
-                >
-                  {selectedMember.isActive ? (
-                    <UserX className="h-4 w-4" />
-                  ) : (
-                    <UserCheck className="h-4 w-4" />
-                  )}
-                  {selectedMember.isActive ? "Disable Account" : "Enable Account"}
-                </Button>
-                {currentUser?.id !== selectedMember.id ? (
-                  <Button
-                    variant="ghost"
-                    className="w-full h-10 justify-center text-sm text-rose-600 hover:bg-rose-50 hover:text-rose-700"
-                    onClick={() => setMemberPendingDelete(selectedMember)}
-                    disabled={deleteMutation.isPending}
-                    data-testid={`button-delete-detail-${selectedMember.id}`}
-                  >
-                    <Trash2 className="h-4 w-4" />
-                    Delete permanently
-                  </Button>
-                ) : null}
-              </div>
-            </div>
-          )}
-        </SheetContent>
-      </Sheet>
+        onEdit={(member) => {
+          const user = teamMembers?.find((item) => item.id === member.id);
+          if (!user) return;
+          setSelectedMemberId(null);
+          handleOpenEdit(user);
+        }}
+        onToggleStatus={(member) =>
+          toggleStatusMutation.mutate({
+            userId: member.id,
+            isActive: member.isActive === false,
+          })
+        }
+        onDelete={(member) => {
+          const user = teamMembers?.find((item) => item.id === member.id) ?? null;
+          setMemberPendingDelete(user);
+        }}
+      />
 
       {/* Create/Edit Dialog */}
       <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>

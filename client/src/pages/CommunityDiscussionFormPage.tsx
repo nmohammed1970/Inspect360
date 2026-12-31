@@ -68,11 +68,11 @@ export default function CommunityDiscussionFormPage() {
         }}
       >
         <FormSection title="Discussion">
-          <div>
+          <div className="md:col-span-2">
             <Label required>Title</Label>
             <Input value={title} onChange={(e) => setTitle(e.target.value)} required />
           </div>
-          <div>
+          <div className="md:col-span-2">
             <Label>Body</Label>
             <Textarea value={body} onChange={(e) => setBody(e.target.value)} rows={6} />
           </div>

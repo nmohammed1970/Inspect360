@@ -224,14 +224,8 @@ async function throwIfResNotOk(res: Response): Promise<void> {
 
     // Trial/credits lock — surface to UI; do not treat as session logout
     if (code === "TRIAL_EXPIRED" || code === "CREDITS_EXPIRED") {
+      // The server words this for the person: tenants are not told about credits or payment.
       notifyEntitlementLock(code);
-      if (code === "CREDITS_EXPIRED") {
-        errorMessage =
-          "Your credits have expired. Please contact your administration to buy credits to unlock the app again.";
-      } else {
-        errorMessage =
-          "Your trial has ended. Please contact your administration to buy credits to unlock the app again.";
-      }
     } else if (res.status === 401 || res.status === 403) {
       // Provide user-friendly messages for authentication errors
       if (res.url?.includes('/api/login')) {

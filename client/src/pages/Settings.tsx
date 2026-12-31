@@ -18,15 +18,17 @@ import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import { useToast } from "@/hooks/use-toast";
 import { apiRequest, queryClient } from "@/lib/queryClient";
-import { Settings as SettingsIcon, Tags, Users, Plus, Edit2, Trash2, Plug, UsersIcon, Building2, Upload, X, FileText, ClipboardList, ChevronUp, ChevronDown, Award, Image as ImageIcon, ExternalLink, Calendar, Pencil, DoorOpen, Bell, SlidersHorizontal, Loader2, Palette, RotateCcw, BookOpen, UserCog } from "lucide-react";
-import { insertInspectionCategorySchema, insertComplianceDocumentTypeSchema, insertComplianceDocumentSchema, type InspectionCategory, type ComplianceDocumentType, type ComplianceDocument, type Organization, type User, type OrganizationTrademark } from "@shared/schema";
+import { Settings as SettingsIcon, Tags, Users, Plus, Edit2, Trash2, Plug, UsersIcon, Building2, Upload, X, FileText, ClipboardList, ChevronUp, ChevronDown, Award, Image as ImageIcon, ExternalLink, Calendar, Pencil, DoorOpen, Bell, SlidersHorizontal, Loader2, Palette, RotateCcw, BookOpen, UserCog, Handshake, Sparkles } from "lucide-react";
+import { insertComplianceDocumentTypeSchema, insertComplianceDocumentSchema, type ComplianceDocumentType, type ComplianceDocument, type Organization, type User, type OrganizationTrademark } from "@shared/schema";
 import InspectionTemplatesContent from "./InspectionTemplates";
 import CompletionChecklistsContent from "./CompletionChecklists";
 import { z } from "zod";
 import Team from "./Team";
 import FixfloIntegrationSettings from "@/components/FixfloIntegrationSettings";
 import ReapitIntegrationSettings from "@/components/ReapitIntegrationSettings";
+import WhatsAppIntegrationSettings from "@/components/WhatsAppIntegrationSettings";
 import SettingsTeamsPanel from "@/components/SettingsTeamsPanel";
+import RepairTypesSettings from "@/components/RepairTypesSettings";
 import SettingsMaintenancePriceBookPanel from "@/components/SettingsMaintenancePriceBookPanel";
 import SettingsMaintenanceAdminPanel from "@/components/SettingsMaintenanceAdminPanel";
 import { ObjectUploader } from "@/components/ObjectUploader";
@@ -37,6 +39,7 @@ import { useModules } from "@/hooks/use-modules";
 import { useCompanyModules } from "@/hooks/useCompanyModules";
 import { CompanyModulesSettings } from "@/components/CompanyModulesSettings";
 import { isCompanyModuleEnabled } from "@shared/companyModules";
+import IvySettings from "@/pages/ivy/IvySettings";
 import { Tooltip, TooltipContent, TooltipProvider, TooltipTrigger } from "@/components/ui/tooltip";
 import { DeleteConfirmDialog } from "@/components/DeleteConfirmDialog";
 import { cn } from "@/lib/utils";
@@ -60,18 +63,13 @@ const PALETTE_ROLE_LABELS: Array<{ key: keyof ReportBrandPalette; label: string 
   { key: "border", label: "Border" },
 ];
 
-const categoryFormSchema = insertInspectionCategorySchema.extend({
-  name: z.string().min(1, "Category name is required"),
-  sortOrder: z.coerce.number().min(0, "Sort order must be 0 or greater"),
-});
-
-type CategoryFormValues = z.infer<typeof categoryFormSchema>;
-
-type SettingsSection = 'branding' | 'internal-modules' | 'templates' | 'completion-checklists' | 'categories' | 'document-types' | 'teams' | 'price-book' | 'maintenance-admin' | 'team' | 'integrations' | 'tenant-portal' | 'late-rent' | 'tenant-sms';
+type SettingsSection = 'import' | 'branding' | 'internal-modules' | 'ivy' | 'partner-programme' | 'templates' | 'completion-checklists' | 'categories' | 'document-types' | 'teams' | 'price-book' | 'maintenance-admin' | 'team' | 'integrations' | 'tenant-portal' | 'late-rent' | 'tenant-sms';
 
 const SETTINGS_SECTIONS: SettingsSection[] = [
   "branding",
   "internal-modules",
+  "ivy",
+  "partner-programme",
   "templates",
   "completion-checklists",
   "categories",
@@ -93,11 +91,20 @@ function isSettingsSection(value: string | null): value is SettingsSection {
 const settingsMenuItems: { id: SettingsSection; label: string; icon: React.ComponentType<{ className?: string }>; href?: string }[] = [
   { id: 'branding', label: 'Company Branding', icon: Building2 },
   { id: 'internal-modules', label: 'Internal Modules', icon: SlidersHorizontal },
+  { id: 'ivy', label: 'IVY Settings', icon: Sparkles },
+  {
+    id: 'partner-programme',
+    label: 'Partner Programme',
+    icon: Handshake,
+    href: '/settings/partner-programme',
+  },
   { id: 'templates', label: 'Inspection Templates', icon: ClipboardList },
   { id: 'completion-checklists', label: 'Completion Checklists', icon: ClipboardList },
   { id: 'document-types', label: 'Compliance Documents', icon: FileText },
   { id: 'team', label: 'Team Members', icon: Users },
+  { id: 'import', label: 'Import', icon: Upload, href: '/settings/import' },
   { id: 'teams', label: 'Maintenance Team', icon: UsersIcon },
+  { id: 'categories', label: 'Repair Types', icon: Tags },
   { id: 'price-book', label: 'Price Book', icon: BookOpen },
   { id: 'maintenance-admin', label: 'Maintenance Admin', icon: UserCog },
   { id: 'integrations', label: 'Integrations', icon: Plug },
@@ -135,10 +142,7 @@ export default function Settings() {
     const qs = params.toString();
     setLocation(qs ? `/settings?${qs}` : "/settings");
   };
-  const [isCreateDialogOpen, setIsCreateDialogOpen] = useState(false);
-  const [editingCategory, setEditingCategory] = useState<InspectionCategory | null>(null);
   const [trademarkToDelete, setTrademarkToDelete] = useState<OrganizationTrademark | null>(null);
-  const [categoryToDelete, setCategoryToDelete] = useState<InspectionCategory | null>(null);
 
   const [logoUrl, setLogoUrl] = useState<string | null>(null);
   const [trademarkUrl, setTrademarkUrl] = useState<string | null>(null);
@@ -449,121 +453,6 @@ export default function Settings() {
     }
   };
 
-  // Fetch inspection categories
-  const { data: categories, isLoading: categoriesLoading } = useQuery<InspectionCategory[]>({
-    queryKey: ["/api/inspection-categories"],
-  });
-
-  // Create category mutation
-  const createMutation = useMutation({
-    mutationFn: async (data: CategoryFormValues) => {
-      return await apiRequest("POST", "/api/inspection-categories", data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/inspection-categories"] });
-      toast({
-        title: "Success",
-        description: "Inspection category created successfully",
-      });
-      setIsCreateDialogOpen(false);
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to create category",
-      });
-    },
-  });
-
-  // Update category mutation
-  const updateMutation = useMutation({
-    mutationFn: async ({ id, data }: { id: string; data: Partial<CategoryFormValues> }) => {
-      return await apiRequest("PATCH", `/api/inspection-categories/${id}`, data);
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/inspection-categories"] });
-      toast({
-        title: "Success",
-        description: "Inspection category updated successfully",
-      });
-      setEditingCategory(null);
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to update category",
-      });
-    },
-  });
-
-  // Delete category mutation
-  const deleteMutation = useMutation({
-    mutationFn: async (id: string) => {
-      const res = await apiRequest("DELETE", `/api/inspection-categories/${id}`);
-      // DELETE endpoints typically return 204 No Content with empty body
-      // Only parse JSON if there's content
-      if (res.status === 204 || res.headers.get("content-length") === "0") {
-        return null;
-      }
-      const text = await res.text();
-      return text ? JSON.parse(text) : null;
-    },
-    onSuccess: () => {
-      queryClient.invalidateQueries({ queryKey: ["/api/inspection-categories"] });
-      toast({
-        title: "Success",
-        description: "Inspection category deleted successfully",
-      });
-      setCategoryToDelete(null);
-    },
-    onError: (error: Error) => {
-      toast({
-        variant: "destructive",
-        title: "Error",
-        description: error.message || "Failed to delete category",
-      });
-    },
-  });
-
-  const createForm = useForm<CategoryFormValues>({
-    resolver: zodResolver(categoryFormSchema),
-    defaultValues: {
-      name: "",
-      description: "",
-      sortOrder: 0,
-    },
-  });
-
-  const editForm = useForm<CategoryFormValues>({
-    resolver: zodResolver(categoryFormSchema),
-    defaultValues: {
-      name: "",
-      description: "",
-      sortOrder: 0,
-    },
-  });
-
-  // Update edit form when editingCategory changes
-  if (editingCategory && editForm.getValues().name !== editingCategory.name) {
-    editForm.reset({
-      name: editingCategory.name,
-      description: editingCategory.description ?? "",
-      sortOrder: editingCategory.sortOrder ?? 0,
-    });
-  }
-
-  const onCreateSubmit = (data: CategoryFormValues) => {
-    createMutation.mutate(data);
-  };
-
-  const onEditSubmit = (data: CategoryFormValues) => {
-    if (editingCategory) {
-      updateMutation.mutate({ id: editingCategory.id, data });
-    }
-  };
-
   const getUploadParameters = async () => {
     const response = await apiRequest("POST", "/api/upload/generate-upload-url", {
       folder: "branding",
@@ -592,7 +481,7 @@ export default function Settings() {
   };
 
   return (
-    <div className={cn("container mx-auto min-w-0 bg-background min-h-screen", pagePad)}>
+    <div className={cn("container mx-auto min-w-0", pagePad)}>
       <PageHeader
         className="mb-4 md:mb-6"
         icon={SettingsIcon}
@@ -610,7 +499,8 @@ export default function Settings() {
                   .filter((item) => {
                     if (item.id === "document-types") return complianceModuleOn;
                     if (item.id === "late-rent") return rentalsModuleOn;
-                    if (item.id === "price-book" || item.id === "maintenance-admin") {
+                    if (item.id === "import") return user?.role === "owner";
+                    if (item.id === "price-book" || item.id === "maintenance-admin" || item.id === "categories") {
                       return maintenanceModuleOn;
                     }
                     return true;
@@ -657,7 +547,7 @@ export default function Settings() {
         <div className="flex-1 min-w-0">
           {activeSection === 'branding' && (
             <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader>
                   <CardTitle className="text-2xl">Company Branding</CardTitle>
                   <CardDescription className="mt-2">
@@ -1188,7 +1078,7 @@ export default function Settings() {
 
           {activeSection === 'internal-modules' && (
             <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+              <Card className="surface-glass-panel shadow-card">
                 <CardHeader>
                   <CardTitle className="text-2xl">Internal Modules</CardTitle>
                   <CardDescription className="mt-2">
@@ -1199,6 +1089,12 @@ export default function Settings() {
                   <CompanyModulesSettings />
                 </CardContent>
               </Card>
+            </div>
+          )}
+
+          {activeSection === 'ivy' && (
+            <div className="space-y-6">
+              <IvySettings embedded />
             </div>
           )}
 
@@ -1214,193 +1110,7 @@ export default function Settings() {
             </div>
           )}
 
-          {activeSection === 'categories' && (
-            <div className="space-y-6">
-              <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
-                <CardHeader>
-                  <div className="flex items-center justify-between">
-                    <div>
-                      <CardTitle className="text-2xl">Inspection Categories</CardTitle>
-                      <CardDescription className="mt-2">
-                        Manage inspection item categories for consistent reporting
-                      </CardDescription>
-                    </div>
-                    <Dialog open={isCreateDialogOpen} onOpenChange={setIsCreateDialogOpen}>
-                      <DialogTrigger asChild>
-                        <Button className="gap-2" data-testid="button-create-category">
-                          <Plus className="w-4 h-4" />
-                          Add Category
-                        </Button>
-                      </DialogTrigger>
-                      <DialogContent className={cn(dialogContentBase, "max-w-lg")}>
-                        <DialogHeader>
-                          <DialogTitle>Create Inspection Category</DialogTitle>
-                          <DialogDescription>
-                            Add a new category for organizing inspection items
-                          </DialogDescription>
-                        </DialogHeader>
-                        <Form {...createForm}>
-                          <form onSubmit={createForm.handleSubmit(onCreateSubmit)} className="space-y-4">
-                            <FormField
-                              control={createForm.control}
-                              name="name"
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Category Name</FormLabel>
-                                  <FormControl>
-                                    <Input placeholder="e.g., Kitchen, Bathroom, Living Room" {...field} data-testid="input-category-name" />
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                            <FormField
-                              control={createForm.control}
-                              name="description"
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Description (Optional)</FormLabel>
-                                  <FormControl>
-                                    <Input placeholder="Brief description of this category" {...field} value={field.value ?? ""} data-testid="input-category-description" />
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                            <FormField
-                              control={createForm.control}
-                              name="sortOrder"
-                              render={({ field }) => (
-                                <FormItem>
-                                  <FormLabel>Sort Order</FormLabel>
-                                  <FormControl>
-                                    <Input type="number" placeholder="0" {...field} data-testid="input-category-sort-order" />
-                                  </FormControl>
-                                  <FormMessage />
-                                </FormItem>
-                              )}
-                            />
-                            <DialogFooter>
-                              <Button type="submit" disabled={createMutation.isPending} data-testid="button-submit-category">
-                                {createMutation.isPending ? "Creating..." : "Create Category"}
-                              </Button>
-                            </DialogFooter>
-                          </form>
-                        </Form>
-                      </DialogContent>
-                    </Dialog>
-                  </div>
-                </CardHeader>
-                <CardContent>
-                  {categoriesLoading ? (
-                    <div className="text-center py-12 text-muted-foreground">Loading categories...</div>
-                  ) : !categories || categories.length === 0 ? (
-                    <div className="text-center py-12">
-                      <Tags className="w-12 h-12 mx-auto mb-4 text-muted-foreground/40" />
-                      <p className="text-muted-foreground">No inspection categories yet</p>
-                      <p className="text-sm text-muted-foreground/60 mt-1">
-                        Create categories to organize your inspection items
-                      </p>
-                    </div>
-                  ) : (
-                    <div className="grid gap-4">
-                      {categories
-                        .sort((a, b) => (a.sortOrder || 0) - (b.sortOrder || 0))
-                        .map((category) => (
-                          <Card key={category.id} className="rounded-lg border-border/80 bg-muted/30 shadow-sm" data-testid={`category-card-${category.id}`}>
-                            <CardContent className="p-4">
-                              <div className="flex items-center justify-between">
-                                <div className="flex-1">
-                                  <h3 className="font-semibold text-lg">{category.name}</h3>
-                                  {category.description && (
-                                    <p className="text-sm text-muted-foreground mt-1">{category.description}</p>
-                                  )}
-                                  <p className="text-xs text-muted-foreground/60 mt-1">Sort Order: {category.sortOrder || 0}</p>
-                                </div>
-                                <div className="flex items-center gap-2">
-                                  <Dialog open={editingCategory?.id === category.id} onOpenChange={(open) => !open && setEditingCategory(null)}>
-                                    <DialogTrigger asChild>
-                                      <Button variant="ghost" size="sm" onClick={() => setEditingCategory(category)} data-testid={`button-edit-category-${category.id}`}>
-                                        <Edit2 className="w-4 h-4" />
-                                      </Button>
-                                    </DialogTrigger>
-                                    <DialogContent className={cn(dialogContentBase, "max-w-lg")}>
-                                      <DialogHeader>
-                                        <DialogTitle>Edit Inspection Category</DialogTitle>
-                                        <DialogDescription>
-                                          Update the category details
-                                        </DialogDescription>
-                                      </DialogHeader>
-                                      <Form {...editForm}>
-                                        <form onSubmit={editForm.handleSubmit(onEditSubmit)} className="space-y-4">
-                                          <FormField
-                                            control={editForm.control}
-                                            name="name"
-                                            render={({ field }) => (
-                                              <FormItem>
-                                                <FormLabel>Category Name</FormLabel>
-                                                <FormControl>
-                                                  <Input {...field} data-testid="input-edit-category-name" />
-                                                </FormControl>
-                                                <FormMessage />
-                                              </FormItem>
-                                            )}
-                                          />
-                                          <FormField
-                                            control={editForm.control}
-                                            name="description"
-                                            render={({ field }) => (
-                                              <FormItem>
-                                                <FormLabel>Description (Optional)</FormLabel>
-                                                <FormControl>
-                                                  <Input {...field} value={field.value ?? ""} data-testid="input-edit-category-description" />
-                                                </FormControl>
-                                                <FormMessage />
-                                              </FormItem>
-                                            )}
-                                          />
-                                          <FormField
-                                            control={editForm.control}
-                                            name="sortOrder"
-                                            render={({ field }) => (
-                                              <FormItem>
-                                                <FormLabel>Sort Order</FormLabel>
-                                                <FormControl>
-                                                  <Input type="number" {...field} data-testid="input-edit-category-sort-order" />
-                                                </FormControl>
-                                                <FormMessage />
-                                              </FormItem>
-                                            )}
-                                          />
-                                          <DialogFooter>
-                                            <Button type="submit" disabled={updateMutation.isPending} data-testid="button-update-category">
-                                              {updateMutation.isPending ? "Updating..." : "Update Category"}
-                                            </Button>
-                                          </DialogFooter>
-                                        </form>
-                                      </Form>
-                                    </DialogContent>
-                                  </Dialog>
-                                  <Button
-                                    variant="ghost"
-                                    size="sm"
-                                    onClick={() => setCategoryToDelete(category)}
-                                    disabled={deleteMutation.isPending}
-                                    data-testid={`button-delete-category-${category.id}`}
-                                  >
-                                    <Trash2 className="w-4 h-4 text-destructive" />
-                                  </Button>
-                                </div>
-                              </div>
-                            </CardContent>
-                          </Card>
-                        ))}
-                    </div>
-                  )}
-                </CardContent>
-              </Card>
-            </div>
-          )}
+          {activeSection === 'categories' && <RepairTypesSettings />}
 
           {activeSection === 'document-types' && (
             <ComplianceDocumentsPanel />
@@ -1425,6 +1135,7 @@ export default function Settings() {
           {activeSection === 'integrations' && (
             <div className="space-y-6">
               {maintenanceModuleOn && <FixfloIntegrationSettings />}
+              <WhatsAppIntegrationSettings />
               <ReapitIntegrationSettings />
             </div>
           )}
@@ -1464,19 +1175,6 @@ export default function Settings() {
         }}
       />
 
-      <DeleteConfirmDialog
-        open={!!categoryToDelete}
-        onOpenChange={(open) => {
-          if (!open) setCategoryToDelete(null);
-        }}
-        title="Delete category?"
-        description="This cannot be undone. You are about to delete"
-        itemName={categoryToDelete?.name}
-        isPending={deleteMutation.isPending}
-        onConfirm={() => {
-          if (categoryToDelete) deleteMutation.mutate(categoryToDelete.id);
-        }}
-      />
     </div>
   );
 }
@@ -1546,7 +1244,7 @@ function TenantPortalConfiguration({
 
   return (
     <div className="space-y-6">
-      <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+      <Card className="surface-glass-panel shadow-card">
         <CardHeader>
           <CardTitle className="text-2xl">Tenant Portal Configuration</CardTitle>
           <CardDescription className="mt-2">
@@ -1596,9 +1294,9 @@ function TenantPortalConfiguration({
 
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 border rounded-lg min-w-0">
               <div className="flex-1">
-                <Label className="text-base font-medium">AI Chatbot</Label>
+                <Label className="text-base font-medium">IVY</Label>
                 <p className="text-sm text-muted-foreground mt-1">
-                  Enable the AI chatbot assistant to help tenants with questions and maintenance issues
+                  Enable IVY so tenants can ask about their own property, maintenance, and tenancy
                 </p>
               </div>
               <div className="flex items-center gap-2">
@@ -1838,9 +1536,9 @@ function ComplianceDocumentsPanel() {
     if (daysUntilExpiry < 0) {
       return <Badge variant="destructive">Expired</Badge>;
     } else if (daysUntilExpiry <= 30) {
-      return <Badge variant="outline" className="border-[color:var(--brand-warning)]/40 text-[color:var(--brand-slate)]">Due Soon</Badge>;
+      return <Badge variant="warning">Due Soon</Badge>;
     } else {
-      return <Badge variant="outline" className="border-[color:var(--brand-success)]/30 text-[color:var(--brand-success)]">Current</Badge>;
+      return <Badge variant="success">Current</Badge>;
     }
   };
 
@@ -1885,7 +1583,7 @@ function ComplianceDocumentsPanel() {
 
   return (
     <>
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <div className="flex items-center justify-between">
           <div>
@@ -2029,12 +1727,12 @@ function ComplianceDocumentsPanel() {
                       </div>
                       {doc.expiryDate && (
                         <p className="text-sm text-muted-foreground">
-                          Expires: {formatDate(new Date(doc.expiryDate.toString()), 'PPP')}
+                          Expires: {formatDate(new Date(doc.expiryDate.toString()), 'd MMM yyyy')}
                         </p>
                       )}
                       {doc.createdAt && (
                         <p className="text-xs text-muted-foreground mt-1">
-                          Uploaded: {formatDate(new Date(doc.createdAt.toString()), 'PPP')}
+                          Uploaded: {formatDate(new Date(doc.createdAt.toString()), 'd MMM yyyy')}
                         </p>
                       )}
                     </div>
@@ -2212,7 +1910,7 @@ function LateRentNotificationSettings() {
   }
 
   return (
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <CardTitle className="text-2xl">Late Rent Notification</CardTitle>
         <CardDescription className="mt-2">
@@ -2405,7 +2103,7 @@ function TenantSmsNotificationSettings() {
   }
 
   return (
-    <Card className="rounded-lg border border-border/80 bg-card shadow-sm">
+    <Card className="surface-glass-panel shadow-card">
       <CardHeader>
         <CardTitle className="text-2xl">Tenant SMS Notifications</CardTitle>
         <CardDescription className="mt-2">

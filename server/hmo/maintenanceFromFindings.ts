@@ -123,6 +123,14 @@ export async function createOrReuseMaintenanceForFinding(input: {
     verificationStatus: "none",
   } as any);
 
+  void import("../maintenance/autopilotPipeline").then(({ autopilotAssignNewRepair }) =>
+    autopilotAssignNewRepair({
+      organizationId: input.organizationId,
+      maintenanceRequestId: maintenanceRequest.id,
+      createdBy: input.userId,
+    }),
+  );
+
   await notifyCriticalHmoMaintenance({
     organizationId: input.organizationId,
     propertyId: input.propertyId,
