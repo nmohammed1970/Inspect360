@@ -459,6 +459,56 @@ export function registerIvyRoutes(app: Express) {
     },
   );
 
+  // What IVY has done (newest first), in plain sentences.
+  app.get(
+    "/api/ivy/activity",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { getIvyActivityFeed, safeTimeZone } = await import("./activityService");
+        const policy = await getCurrentPolicy(req.ivyUser.organizationId);
+        const before = req.query.before ? new Date(String(req.query.before)) : null;
+        res.json(
+          await getIvyActivityFeed(req.ivyUser.organizationId, {
+            before,
+            area: req.query.area ? String(req.query.area) : null,
+            actor: req.query.actor === "ivy" || req.query.actor === "person" ? req.query.actor : null,
+            record: req.query.record ? String(req.query.record).slice(0, 120) : null,
+            timeZone: safeTimeZone(req.query.tz, policy.briefingTimezone),
+          }),
+        );
+      } catch (e: any) {
+        console.error("[ivy] activity feed failed", e);
+        res.status(500).json({ message: "Could not load IVY's activity" });
+      }
+    },
+  );
+
+  // What IVY is doing right now, what is waiting, and her schedule.
+  app.get(
+    "/api/ivy/activity/now",
+    isAuthenticated,
+    requireRole(...ivyRoles),
+    requireIvyUser,
+    async (req: any, res) => {
+      try {
+        const { getIvyActivityNow, safeTimeZone } = await import("./activityService");
+        const policy = await getCurrentPolicy(req.ivyUser.organizationId);
+        res.json(
+          await getIvyActivityNow(
+            req.ivyUser.organizationId,
+            safeTimeZone(req.query.tz, policy.briefingTimezone),
+          ),
+        );
+      } catch (e: any) {
+        console.error("[ivy] activity status failed", e);
+        res.status(500).json({ message: "Could not load what IVY is doing" });
+      }
+    },
+  );
+
   app.get(
     "/api/ivy/audit",
     isAuthenticated,

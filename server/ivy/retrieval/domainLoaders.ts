@@ -149,7 +149,7 @@ export async function loadInspectionFindings(
         notes: i.notes,
         photoUrl: i.photoUrl,
         updatedAt: iso(i.createdAt),
-        href: `/inspections/${i.inspectionId}`,
+        href: `/inspections/${i.inspectionId}/capture`,
       })),
       ...poorResponses.slice(0, 30).map((r) => ({
         id: r.id,
@@ -159,7 +159,7 @@ export async function loadInspectionFindings(
         notes: r.notes,
         photoUrl: r.photoUrl,
         updatedAt: iso(r.updatedAt || r.createdAt),
-        href: `/inspections/${r.inspectionId}`,
+        href: `/inspections/${r.inspectionId}/capture`,
       })),
     ];
 

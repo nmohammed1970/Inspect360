@@ -5,6 +5,7 @@ import { useMutation, useQuery } from "@tanstack/react-query";
 import { Button } from "@/components/ui/button";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import {
+  Activity,
   ChevronDown,
   ChevronUp,
   History,
@@ -33,8 +34,9 @@ import {
   isOperatorMaintenanceLogIntent,
   type OperatorMaintenanceIntakeUi,
 } from "@/lib/operatorIvyMaintenance";
+import { IvyPanelActivity } from "@/components/ivy/IvyPanelActivity";
 import { IvyLivePriorities } from "@/components/ivy/IvyLivePriorities";
-import { defaultAskChips, type IvyPageContext } from "@/components/ivy/IvyPageContext";
+import { defaultAskChips, ivyActivityHrefForPage, type IvyPageContext } from "@/components/ivy/IvyPageContext";
 import type { DockAttentionItem } from "@/components/ivy/ivyDockQueue";
 import { useSidebar } from "@/components/ui/sidebar";
 import { cn } from "@/lib/utils";
@@ -114,6 +116,8 @@ export function IvyDigitalEmployeePanel({
   const [uploadedImage, setUploadedImage] = useState<string | null>(null);
   const [toolsOpen, setToolsOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  /** Shows IVY's activity in the panel in place of the chat. */
+  const [activityOpen, setActivityOpen] = useState(false);
   /** While chatting, attention stays as a compact bar so it never covers messages. */
   const [attentionExpanded, setAttentionExpanded] = useState(false);
   const [preview, setPreview] = useState<any>(null);
@@ -357,6 +361,7 @@ export function IvyDigitalEmployeePanel({
   const submitMessage = (raw: string) => {
     const text = raw.trim();
     if (!text) return;
+    setActivityOpen(false);
 
     const forbiddenDomain = detectForbiddenCrudDomain(text);
     if (forbiddenDomain) {
@@ -491,6 +496,7 @@ export function IvyDigitalEmployeePanel({
   if (!open) return null;
 
   const chips = defaultAskChips(page.pageKey || page.contextType);
+  const activityHref = ivyActivityHrefForPage(page);
   const reviewItems = attentionItems;
   const reviewTotal = Math.max(attentionTotal ?? 0, reviewItems.length);
   const hasReviewItems = reviewItems.length > 0;
@@ -513,6 +519,7 @@ export function IvyDigitalEmployeePanel({
   const panelCharState = moodToCharacterState(panelMood);
 
   const startNewChat = () => {
+    setActivityOpen(false);
     setMessages([]);
     setConversationId(undefined);
     setMaintenanceIntake(null);
@@ -543,17 +550,28 @@ export function IvyDigitalEmployeePanel({
       aria-label="IVY Digital Employee"
     >
       {/* Header — Charlie-clean */}
-      <div className="flex items-start justify-between gap-2 border-b border-border/60 bg-background px-4 py-3">
+      <div className="flex items-center justify-between gap-2 border-b border-border/60 bg-background px-4 py-2.5">
         <div className="flex min-w-0 items-center gap-2.5">
           <IvyCharacter state={panelCharState} size="md" />
           <div className="min-w-0">
-            <div className="flex flex-wrap items-baseline gap-1.5">
-              <h2 className="text-[15px] font-semibold tracking-tight text-foreground">IVY</h2>
-              <span className="text-xs font-medium text-primary">Digital Employee</span>
+            <div className="flex items-center gap-1.5">
+              <h2 className="text-base font-semibold leading-tight tracking-tight text-foreground">IVY</h2>
+              <span
+                className="h-2 w-2 shrink-0 rounded-full bg-emerald-500"
+                title={
+                  asksToday != null
+                    ? `Online · ${asksToday} ask${asksToday === 1 ? "" : "s"} today`
+                    : "Online"
+                }
+                aria-label="Online"
+              />
             </div>
-            <p className="text-[11px] text-muted-foreground mt-0.5">
-              Online · Ready to help
-              {asksToday != null ? ` · ${asksToday} ask${asksToday === 1 ? "" : "s"} today` : ""}
+            <p
+              className="mt-0.5 truncate text-xs text-muted-foreground"
+              title={page.blurb || undefined}
+              data-testid="ivy-looking-at"
+            >
+              {page.label}
             </p>
           </div>
         </div>
@@ -562,9 +580,35 @@ export function IvyDigitalEmployeePanel({
             type="button"
             variant="ghost"
             size="icon"
+            className={cn("h-8 w-8 text-muted-foreground", activityOpen && "bg-primary/10 text-primary")}
+            title={
+              activityOpen
+                ? "Back to chat"
+                : activityHref.includes("?")
+                  ? `What IVY has done: ${page.label}`
+                  : "What IVY has done"
+            }
+            aria-label={activityOpen ? "Back to chat" : "IVY activity for this page"}
+            aria-pressed={activityOpen}
+            onClick={() => {
+              setHistoryOpen(false);
+              setToolsOpen(false);
+              setActivityOpen((v) => !v);
+            }}
+            data-testid="button-ivy-activity"
+          >
+            <Activity className="h-4 w-4" />
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon"
             className="h-8 w-8 text-muted-foreground"
             title="Past conversations"
-            onClick={() => setHistoryOpen((v) => !v)}
+            onClick={() => {
+              setActivityOpen(false);
+              setHistoryOpen((v) => !v);
+            }}
             data-testid="button-ivy-history"
           >
             <History className="h-4 w-4" />
@@ -615,22 +659,6 @@ export function IvyDigitalEmployeePanel({
             <X className="h-4 w-4" />
           </Button>
         </div>
-      </div>
-
-      {/* Looking at */}
-      <div className="flex items-start justify-between gap-3 border-b border-border/50 bg-background px-4 py-2">
-        <button
-          type="button"
-          className="text-left text-[12px] text-muted-foreground hover:text-primary min-w-0"
-          data-testid="ivy-looking-at"
-        >
-          Looking at: <span className="font-semibold text-foreground">{page.label}</span>
-        </button>
-        {page.blurb ? (
-          <p className="max-w-[55%] text-right text-[11px] leading-snug text-muted-foreground shrink-0">
-            {page.blurb}
-          </p>
-        ) : null}
       </div>
 
       {showEmailOffer ? (
@@ -746,6 +774,17 @@ export function IvyDigitalEmployeePanel({
         </div>
       ) : null}
 
+      {activityOpen ? (
+        <IvyPanelActivity
+          href={activityHref}
+          pageLabel={page.label?.trim() || "this page"}
+          onBack={() => setActivityOpen(false)}
+          onNavigate={() => setActivityOpen(false)}
+        />
+      ) : null}
+
+      {/* Chat stays mounted while activity is shown, so the conversation and scroll position survive. */}
+      <div className={activityOpen ? "hidden" : "contents"}>
       {/* Messages */}
       <ScrollArea className="flex-1 bg-muted/30 px-4 py-4" ref={scrollRef}>
         {messages.length === 0 ? (
@@ -989,6 +1028,7 @@ export function IvyDigitalEmployeePanel({
                   : undefined
           }
         />
+      </div>
       </div>
     </div>
   );

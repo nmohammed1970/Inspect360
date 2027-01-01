@@ -437,7 +437,10 @@ export async function tickIvyBriefings() {
 
 let autonomyOperationsTickRunning = false;
 
-/** Reconcile compliance and rent coordination from domain sources of truth. */
+/**
+ * Keep compliance obligations up to date. Overdue rent is chased by the rent reminder
+ * job (one a day per overdue rent period), not from here.
+ */
 export async function tickIvyAutonomyOperations(now = new Date()) {
   if (autonomyOperationsTickRunning) return { skipped: true };
   autonomyOperationsTickRunning = true;
@@ -447,16 +450,12 @@ export async function tickIvyAutonomyOperations(now = new Date()) {
       .from(organizations)
       .where(eq(organizations.ivyEnabled, true));
     const { monitorComplianceObligations } = await import("./complianceService");
-    const { proposeEligibleRentReminders } = await import(
-      "./portfolioCoordinationService"
-    );
     let failed = 0;
     for (const org of orgs) {
       // Isolate per-org failures so one tenant's error does not abort the tick
       // for every other organization.
       try {
         await monitorComplianceObligations(org.id, now);
-        await proposeEligibleRentReminders(org.id, now);
       } catch (e) {
         failed += 1;
         console.error(`[ivy] autonomy operations failed for org ${org.id}`, e);
@@ -468,34 +467,58 @@ export async function tickIvyAutonomyOperations(now = new Date()) {
   }
 }
 
+type IvyRoutineKey = "jobs" | "briefings" | "outbox" | "monitor" | "emergency" | "operations" | "emails";
+type IvyRoutineState = {
+  running: boolean;
+  lastStartedAt: number | null;
+  lastFinishedAt: number | null;
+  lastError: string | null;
+};
+
+const routineStates: Record<IvyRoutineKey, IvyRoutineState> = {
+  jobs: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  briefings: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  outbox: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  monitor: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  emergency: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  operations: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+  emails: { running: false, lastStartedAt: null, lastFinishedAt: null, lastError: null },
+};
+
+/** When each background routine last ran on this server, for the Activity page. Kept in memory only. */
+export function getIvyRoutineStates(): Record<IvyRoutineKey, IvyRoutineState> {
+  return routineStates;
+}
+
+/** Runs one round of a routine and notes when it ran and whether it failed. Behaviour is unchanged. */
+function runRoutine(key: IvyRoutineKey, label: string, tick: () => Promise<unknown>) {
+  const state = routineStates[key];
+  state.running = true;
+  state.lastStartedAt = Date.now();
+  tick()
+    .then(() => {
+      state.lastError = null;
+    })
+    .catch((e) => {
+      state.lastError = e?.message || String(e);
+      console.error(`[ivy] ${label} tick failed`, e);
+    })
+    .finally(() => {
+      state.running = false;
+      state.lastFinishedAt = Date.now();
+    });
+}
+
 export function startIvyWorkers() {
   if (started) return;
   started = true;
-  setInterval(() => {
-    tickIvyJobs().catch((e) => console.error("[ivy] job tick failed", e));
-  }, 15_000);
-  setInterval(() => {
-    tickIvyBriefings().catch((e) => console.error("[ivy] briefing tick failed", e));
-  }, 60_000);
-  setInterval(() => {
-    tickIvyOutbox().catch((e) => console.error("[ivy] outbox tick failed", e));
-  }, 20_000);
-  setInterval(() => {
-    tickIvyMonitor().catch((e) => console.error("[ivy] monitor tick failed", e));
-  }, 5 * 60_000);
-  setInterval(() => {
-    tickEmergencyEscalations().catch((e) =>
-      console.error("[ivy] emergency escalation tick failed", e),
-    );
-  }, 15_000);
-  setInterval(() => {
-    tickIvyAutonomyOperations().catch((e) =>
-      console.error("[ivy] autonomy operations tick failed", e),
-    );
-  }, 5 * 60_000);
-  setInterval(() => {
-    tickIvyEmails().catch((e) => console.error("[ivy] email digest tick failed", e));
-  }, 5 * 60_000);
+  setInterval(() => runRoutine("jobs", "job", tickIvyJobs), 15_000);
+  setInterval(() => runRoutine("briefings", "briefing", tickIvyBriefings), 60_000);
+  setInterval(() => runRoutine("outbox", "outbox", tickIvyOutbox), 20_000);
+  setInterval(() => runRoutine("monitor", "monitor", tickIvyMonitor), 5 * 60_000);
+  setInterval(() => runRoutine("emergency", "emergency escalation", tickEmergencyEscalations), 15_000);
+  setInterval(() => runRoutine("operations", "autonomy operations", tickIvyAutonomyOperations), 5 * 60_000);
+  setInterval(() => runRoutine("emails", "email digest", tickIvyEmails), 5 * 60_000);
   console.log(
     "✅ IVY workers initialized (jobs/emergency 15s, briefing 60s, outbox 20s, monitor/operations/emails 5m)",
   );

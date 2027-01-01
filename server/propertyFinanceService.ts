@@ -26,6 +26,7 @@ import {
 import { billingCurrencySymbol } from "@shared/billingCurrencies";
 import { computeRentPeriodWindows as computeWindows } from "@shared/rentPeriodMath";
 import { isCompanyModuleEnabled } from "@shared/companyModules";
+import { ivyRentReminderSuppressions } from "@shared/ivySchema";
 
 const DEFAULT_TEMPLATES = {
   reminder1Subject: "Rent reminder: payment due in {days_until_due} days",
@@ -774,7 +775,7 @@ function buildTemplateVars(
   };
 }
 
-/** Hourly: reconcile periods + send pre-due / overdue reminders. */
+/** Hourly: reconcile periods + send pre-due reminders and one overdue reminder a day. */
 export async function processRentFinanceJobs(): Promise<void> {
   try {
     await reconcileRentPeriods();
@@ -833,6 +834,18 @@ export async function processScheduledRentReminders(): Promise<void> {
           .from(rentReminderLog)
           .where(and(eq(rentReminderLog.organizationId, settings.organizationId), eq(rentReminderLog.reminderType, PAST_WHEN_IMPORTED)))
       ).map((row) => row.id),
+    );
+
+    // Rent in dispute, or covered by a payment arrangement, is not chased until that ends.
+    const paused = new Set(
+      (
+        await db
+          .select({ id: ivyRentReminderSuppressions.rentPeriodId, activeUntil: ivyRentReminderSuppressions.activeUntil })
+          .from(ivyRentReminderSuppressions)
+          .where(eq(ivyRentReminderSuppressions.organizationId, settings.organizationId))
+      )
+        .filter((row) => !row.activeUntil || row.activeUntil > new Date())
+        .map((row) => row.id),
     );
 
     const propCache = new Map<string, string>();
@@ -905,9 +918,9 @@ export async function processScheduledRentReminders(): Promise<void> {
         }
       }
 
-      // Overdue: every other day from due date
+      // Overdue: one reminder a day until it is paid. The log allows only one per rent period per day.
       if (item.isOverdue && item.daysOverdue >= 0) {
-        if (item.daysOverdue % 2 === 0) {
+        if (!paused.has(item.id)) {
           const claim = await claimReminderLog({
             organizationId: settings.organizationId,
             rentPeriodId: item.id,

@@ -27,7 +27,6 @@ import { createSignatureValue, parseSignatureValue } from "@shared/signature";
 import { PageHeader } from "@/components/PageHeader";
 import { JobMaterials } from "@/pages/block-management/inventory/JobMaterials";
 import { LinkedCasesPanel } from "@/components/communications/LinkedCasesPanel";
-import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { JobOffers } from "@/components/JobOffers";
 import { WorkOrderCertificatePanel } from "@/components/WorkOrderCertificatePanel";
 import {
@@ -650,12 +649,9 @@ const WorkOrderDetailPage = () => {
       />
 
       <div
-        className="flex flex-col gap-3 surface-glass rounded-card p-3 sm:flex-row sm:items-center sm:justify-between"
+        className="flex flex-col gap-3 surface-glass rounded-card p-3 sm:flex-row sm:items-center sm:justify-end"
         data-testid="work-order-detail-actions"
       >
-        {workOrderId ? (
-          <IvyCueStrip contextType="work_order" contextId={workOrderId} className="min-w-0 flex-1" />
-        ) : null}
         <div className="flex flex-wrap gap-2 sm:justify-end">
           {canScheduleWorkOrder && !isClosed && canVisitAct(workOrder.authorisationStatus) && (
             <Button

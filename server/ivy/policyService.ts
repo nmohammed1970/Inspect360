@@ -261,10 +261,14 @@ export function effectiveAutonomy(policy: {
   return normalizeAutonomyLevel(policy.autonomyLevel);
 }
 
+/** Never allowed, even where an older policy still lists them. */
+const NEVER_PERMITTED = new Set(["delete_property", "delete_block"]);
+
 export function isActionPermitted(
   policy: { permittedActionsJson?: unknown },
   actionType: string,
 ): boolean {
+  if (NEVER_PERMITTED.has(actionType)) return false;
   const list = policy.permittedActionsJson;
   if (!Array.isArray(list) || list.length === 0) return false;
   return list.includes(actionType);

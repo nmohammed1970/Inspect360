@@ -29,7 +29,6 @@ import {
   communicationCaseStatusTone,
   priorityTone,
 } from "@shared/statusPriorityStyles";
-import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { IvyEntityLiveFlow } from "@/components/ivy/IvyEntityLiveFlow";
 
 type CaseDetail = {
@@ -434,12 +433,7 @@ export default function CaseWorkspace() {
 
   return (
     <div className={cn("container mx-auto min-w-0 space-y-5 md:space-y-6", pagePad)}>
-      <div className="space-y-3 surface-glass-panel p-3">
-        <IvyCueStrip
-          contextType="communications"
-          contextId={c.id}
-          paramOverlay={{ version: c.version, ownerUserId: user?.id }}
-        />
+      <div className="space-y-3 surface-glass-panel p-3 empty:hidden">
         <IvyEntityLiveFlow communicationCaseId={c.id} />
       </div>
       <PageHeader
@@ -884,7 +878,7 @@ export default function CaseWorkspace() {
                     </Link>
                   ) : l.entityType === "inspection" ? (
                     <Link
-                      href={`/inspections/${l.entityId}`}
+                      href={`/inspections/${l.entityId}/capture`}
                       className="text-primary underline-offset-2 hover:underline"
                     >
                       Inspection

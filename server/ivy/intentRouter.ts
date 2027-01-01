@@ -33,6 +33,8 @@ import {
 } from "@shared/ivyInspectionCarryOut";
 
 const FORBIDDEN_ACTION_TYPES = new Set([
+  "delete_property",
+  "delete_block",
   "create_contact",
   "update_contact",
   "delete_contact",
@@ -75,9 +77,11 @@ export function routeCuePayload(payload: unknown): RoutedIntent {
   const parsed = cuePayloadSchema.parse(payload);
   if (FORBIDDEN_ACTION_TYPES.has(parsed.actionType)) {
     const err: any = new Error(
-      parsed.actionType.includes("contact")
-        ? formatForbiddenCrudReply("contacts")
-        : formatForbiddenCrudReply("team"),
+      parsed.actionType === "delete_property" || parsed.actionType === "delete_block"
+        ? formatForbiddenCrudReply("deleting")
+        : parsed.actionType.includes("contact")
+          ? formatForbiddenCrudReply("contacts")
+          : formatForbiddenCrudReply("team"),
     );
     err.status = 403;
     throw err;
@@ -241,14 +245,10 @@ export async function routeInstruction(input: {
   if (crudCreateProperty) return crudCreateProperty;
   const crudUpdateProperty = tryRouteUpdateProperty(input.instruction, hint, propRows, blocks);
   if (crudUpdateProperty) return crudUpdateProperty;
-  const crudDeleteProperty = tryRouteDeleteProperty(input.instruction, hint, propRows);
-  if (crudDeleteProperty) return crudDeleteProperty;
   const crudBlock = tryRouteCreateBlock(input.instruction, hint);
   if (crudBlock) return crudBlock;
   const crudUpdateBlock = tryRouteUpdateBlock(input.instruction, hint, blocks);
   if (crudUpdateBlock) return crudUpdateBlock;
-  const crudDeleteBlock = tryRouteDeleteBlock(input.instruction, hint, blocks);
-  if (crudDeleteBlock) return crudDeleteBlock;
   const crudMaintenance = tryRouteCreateMaintenance(input.instruction, hint, propRows, blocks);
   if (crudMaintenance) return crudMaintenance;
   const crudInspection = tryRouteCreateInspection(input.instruction, hint, propRows, blocks);
@@ -626,75 +626,6 @@ export function tryRouteCreateBlock(
   return finalize("create_block", paramDraft);
 }
 
-/** @internal exported for unit tests */
-export function tryRouteDeleteBlock(
-  instruction: string,
-  hint: Record<string, unknown>,
-  blocks: BlockRow[],
-): RoutedIntent | null {
-  const raw = instruction.trim();
-  const text = raw.toLowerCase();
-  if (!/\b(delete|remove)\b/.test(text)) return null;
-  if (!/\b(block|building)\b/.test(text)) return null;
-
-  let blockId = hint.blockId != null ? String(hint.blockId) : "";
-  if (!blockId) {
-    const blockMatch =
-      raw.match(/\b(?:delete|remove)\s+(?:the\s+)?block\s+["']?([^"'.,\n]+?)["']?\s*$/i) ||
-      raw.match(/\bblock\s+["']?([^"'.,\n]+?)["']?\s*$/i);
-    const blockNameHint =
-      (hint.blockName != null ? String(hint.blockName).trim() : "") ||
-      (blockMatch?.[1] ? stripTrailingPunct(blockMatch[1]) : "");
-    if (blockNameHint) {
-      const found = findBlockByName(blocks, blockNameHint);
-      if (found) {
-        blockId = found.id;
-      } else {
-        return {
-          actionType: "delete_block",
-          params: {},
-          title: "Delete block",
-          rationale: "Block not found",
-          affected: [],
-          confidence: 0.7,
-          needsInput: [
-            {
-              field: "blockId",
-              label: "Block",
-              hint: `No block named “${blockNameHint}”. Reply with the exact block name.`,
-            },
-          ],
-          clarificationMessage: `I couldn't find a block named “${blockNameHint}”. Which block should I delete?`,
-        };
-      }
-    }
-  }
-
-  if (!blockId) {
-    return {
-      actionType: "delete_block",
-      params: {},
-      title: "Delete block",
-      rationale: "Need block identity",
-      affected: [],
-      confidence: 0.7,
-      needsInput: [{ field: "blockId", label: "Block", hint: "Name of the block to delete" }],
-      clarificationMessage: "Which block should I delete? Reply with the exact block name.",
-    };
-  }
-
-  const found = blocks.find((b) => b.id === blockId);
-  const intent = finalize("delete_block", { blockId });
-  if (found) {
-    intent.title = `Delete block “${found.name}”`;
-    intent.affected = [
-      { type: "block", id: found.id, label: found.name, href: `/blocks/${found.id}` },
-    ];
-    intent.rationale = `Delete block “${found.name}” if it has no properties, pending inspections, or active tenants`;
-  }
-  return intent;
-}
-
 type PropertyRow = {
   id: string;
   name: string;
@@ -850,63 +781,6 @@ export function tryRouteUpdateProperty(
   }
 
   return finalize("update_property", draftParams);
-}
-
-/** @internal exported for unit tests */
-export function tryRouteDeleteProperty(
-  instruction: string,
-  hint: Record<string, unknown>,
-  properties: PropertyRow[],
-): RoutedIntent | null {
-  const raw = instruction.trim();
-  const text = raw.toLowerCase();
-  if (!/\b(delete|remove)\b/.test(text)) return null;
-  if (!/\b(unit|property|flat)\b/.test(text)) return null;
-  if (/\bblock\b/.test(text) && !/\b(unit|property|flat)\b/.test(text)) return null;
-
-  const resolved = resolveNamedProperty(raw, hint, properties);
-  if ("needsName" in resolved) {
-    return {
-      actionType: "delete_property",
-      params: {},
-      title: "Delete property (unit)",
-      rationale: "Need property identity",
-      affected: [],
-      confidence: 0.7,
-      needsInput: [{ field: "propertyId", label: "Unit / property name" }],
-      clarificationMessage: "Which unit/property should I delete?",
-    };
-  }
-  if ("notFound" in resolved) {
-    return {
-      actionType: "delete_property",
-      params: {},
-      title: "Delete property (unit)",
-      rationale: "Property not found",
-      affected: [],
-      confidence: 0.7,
-      needsInput: [
-        {
-          field: "propertyId",
-          label: "Unit / property",
-          hint: `Couldn't find “${resolved.notFound}”.`,
-        },
-      ],
-      clarificationMessage: `I couldn't find a unit/property named “${resolved.notFound}”. Which one should I delete?`,
-    };
-  }
-
-  const intent = finalize("delete_property", { propertyId: resolved.propertyId });
-  intent.title = `Delete property/unit “${resolved.label}”`;
-  intent.affected = [
-    {
-      type: "property",
-      id: resolved.propertyId,
-      label: resolved.label,
-      href: `/properties/${resolved.propertyId}`,
-    },
-  ];
-  return intent;
 }
 
 /** @internal exported for unit tests */

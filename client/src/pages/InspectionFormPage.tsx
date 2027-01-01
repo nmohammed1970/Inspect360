@@ -142,7 +142,7 @@ function EditInspectionForm({ inspectionId }: { inspectionId: string }) {
   const locale = useLocale();
   const { tenanciesEnabled } = useCompanyModules();
   const [, navigate] = useLocation();
-  const backHref = useBackHref(`/inspections/${inspectionId}`);
+  const backHref = useBackHref(`/inspections/${inspectionId}/capture`);
   const [assigneeKind, setAssigneeKind] = useState<"" | "team" | "tenant">("");
 
   const { data: inspection, isLoading } = useQuery<any>({
@@ -216,7 +216,7 @@ function EditInspectionForm({ inspectionId }: { inspectionId: string }) {
       queryClient.invalidateQueries({ queryKey: ["/api/inspections/my"] });
       queryClient.invalidateQueries({ queryKey: ["/api/inspections"] });
       toast({ title: "Success", description: "Inspection updated successfully" });
-      navigate(`/inspections/${inspectionId}`);
+      navigate(`/inspections/${inspectionId}/capture`);
     },
     onError: (error: any) => {
       toast({
@@ -571,7 +571,7 @@ function CreateInspectionForm() {
       toast({ title: "Success", description: "Inspection created successfully" });
       try {
         const created = await res.json();
-        navigate(created?.id ? `/inspections/${created.id}` : backHref);
+        navigate(created?.id ? `/inspections/${created.id}/capture` : backHref);
       } catch {
         navigate(backHref);
       }

@@ -1285,7 +1285,7 @@ export default function AssetInventoryFormPage() {
                           <span className="font-medium">{row.sectionRef || "Entry"}</span>
                           {row.inspectionId ? (
                             <Link
-                              href={`/inspections/${row.inspectionId}`}
+                              href={`/inspections/${row.inspectionId}/capture`}
                               className="text-xs text-primary hover:underline"
                             >
                               Open inspection

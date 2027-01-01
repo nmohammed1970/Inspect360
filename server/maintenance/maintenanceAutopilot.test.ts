@@ -17,14 +17,15 @@ import {
   requiredFieldsMissing,
 } from "./intakeCollector";
 
-function at(isoLocal: string) {
-  return new Date(isoLocal);
+/** December dates: UK time is the same as UTC, so these are UK clock times. */
+function at(iso: string) {
+  return new Date(iso);
 }
 
 // --- Availability ---
 {
-  const mondayNine = at("2026-12-21T09:30:00"); // Monday
-  assert.equal(mondayNine.getDay(), 1);
+  const mondayNine = at("2026-12-21T09:30:00Z"); // Monday
+  assert.equal(mondayNine.getUTCDay(), 1);
   assert.equal(
     isInsideWorkingWindow(mondayNine, {
       weekday: 1,
@@ -35,7 +36,7 @@ function at(isoLocal: string) {
     true,
   );
   assert.equal(
-    isInsideWorkingWindow(at("2026-12-21T18:00:00"), {
+    isInsideWorkingWindow(at("2026-12-21T18:00:00Z"), {
       weekday: 1,
       startTime: "09:00",
       endTime: "17:00",
@@ -47,8 +48,8 @@ function at(isoLocal: string) {
 
 {
   // Overnight Friday 22:00–06:00
-  const fridayNight = at("2026-12-18T23:00:00");
-  assert.equal(fridayNight.getDay(), 5);
+  const fridayNight = at("2026-12-18T23:00:00Z");
+  assert.equal(fridayNight.getUTCDay(), 5);
   assert.equal(
     isInsideWorkingWindow(fridayNight, {
       weekday: 5,
@@ -58,7 +59,7 @@ function at(isoLocal: string) {
     }),
     true,
   );
-  const saturdayMorning = at("2026-12-19T05:30:00");
+  const saturdayMorning = at("2026-12-19T05:30:00Z");
   assert.equal(
     isInsideWorkingWindow(saturdayMorning, {
       weekday: 5,
@@ -71,9 +72,23 @@ function at(isoLocal: string) {
 }
 
 {
-  const none = isMemberAvailableAt({ slots: [], unavailability: [], now: at("2026-12-21T10:00:00") });
-  assert.equal(none.available, false);
-  assert.equal(none.reason, "no_availability_configured");
+  // No working hours set: can be offered a job at any time, unless they are off.
+  const none = isMemberAvailableAt({ slots: [], unavailability: [], now: at("2026-12-21T10:00:00Z") });
+  assert.equal(none.available, true);
+  const off = isMemberAvailableAt({
+    slots: [],
+    unavailability: [{ startsAt: "2026-12-21T00:00:00Z", endsAt: "2026-12-22T00:00:00Z", fullDay: true, kind: "temporary" }],
+    now: at("2026-12-21T10:00:00Z"),
+  });
+  assert.equal(off.available, false);
+  assert.equal(off.reason, "unavailable");
+}
+
+{
+  // Summer: 16:30 UTC is 17:30 in the UK, so a 9-to-5 day has ended. Monday 6 July 2026.
+  const nineToFive = [{ weekday: 1, startTime: "09:00", endTime: "17:00", isAvailable: true }];
+  assert.equal(isMemberAvailableAt({ slots: nineToFive, unavailability: [], now: new Date("2026-07-06T16:30:00Z") }).available, false);
+  assert.equal(isMemberAvailableAt({ slots: nineToFive, unavailability: [], now: new Date("2026-07-06T08:30:00Z") }).available, true);
 }
 
 {
@@ -81,13 +96,13 @@ function at(isoLocal: string) {
     slots: [{ weekday: 1, startTime: "09:00", endTime: "17:00", isAvailable: true }],
     unavailability: [
       {
-        startsAt: "2026-12-21T00:00:00",
-        endsAt: "2026-12-22T00:00:00",
+        startsAt: "2026-12-21T00:00:00Z",
+        endsAt: "2026-12-22T00:00:00Z",
         fullDay: true,
         kind: "temporary",
       },
     ],
-    now: at("2026-12-21T10:00:00"),
+    now: at("2026-12-21T10:00:00Z"),
   });
   assert.equal(blocked.available, false);
   assert.equal(blocked.reason, "unavailable");
@@ -97,16 +112,16 @@ function at(isoLocal: string) {
   const outside = isMemberAvailableAt({
     slots: [{ weekday: 1, startTime: "09:00", endTime: "17:00", isAvailable: true }],
     unavailability: [],
-    now: at("2026-12-21T20:00:00"),
+    now: at("2026-12-21T20:00:00Z"),
   });
   assert.equal(outside.available, false);
   assert.equal(outside.reason, "outside_working_hours");
 }
 
 assert.equal(
-  overlapsUnavailability(at("2026-12-21T12:00:00"), {
-    startsAt: "2026-12-21T11:00:00",
-    endsAt: "2026-12-21T13:00:00",
+  overlapsUnavailability(at("2026-12-21T12:00:00Z"), {
+    startsAt: "2026-12-21T11:00:00Z",
+    endsAt: "2026-12-21T13:00:00Z",
   }),
   true,
 );

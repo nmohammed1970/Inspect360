@@ -96,6 +96,13 @@ export async function generateBriefing(input: {
     changeDigest = null;
   }
 
+  try {
+    const { expireStaleDecisions } = await import("./decisionService");
+    await expireStaleDecisions(input.organizationId);
+  } catch (error) {
+    console.error("[ivy] failed to expire stale decisions", error);
+  }
+
   const pendingDecisions = await db
     .select()
     .from(ivyDecisions)

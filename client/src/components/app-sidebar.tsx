@@ -22,6 +22,7 @@ import {
   PoundSterling,
   Landmark,
   Sparkles,
+  Activity,
 } from "lucide-react";
 import {
   Sidebar,
@@ -185,7 +186,10 @@ export function AppSidebar() {
     {
       title: "IVY",
       icon: Sparkles,
-      items: [{ title: "IVY", url: "/ivy", icon: Sparkles, roles: ["owner", "compliance", "maintenance_admin"] }],
+      items: [
+        { title: "IVY", short: "Decision Centre", url: "/ivy", icon: Sparkles, roles: ["owner", "compliance", "maintenance_admin"] },
+        { title: "IVY Activity", short: "Activity", url: "/ivy/activity", icon: Activity, roles: ["owner", "compliance", "maintenance_admin"] },
+      ],
     },
     {
       title: "Inbox",

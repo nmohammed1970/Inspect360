@@ -157,6 +157,7 @@ import { AIChatbot } from "@/components/AIChatbot";
 import { IvyChatbot } from "@/components/IvyChatbot";
 import IvyWorkspace from "@/pages/ivy/IvyWorkspace";
 import IvyDecisions from "@/pages/ivy/IvyDecisions";
+import IvyActivity from "@/pages/ivy/IvyActivity";
 import IvyReports from "@/pages/ivy/IvyReports";
 import IvyWatch from "@/pages/ivy/IvyWatch";
 import { LocaleProvider } from "@/contexts/LocaleContext";
@@ -823,6 +824,7 @@ function AppContent() {
             <main className="app-canvas flex-1 overflow-auto min-w-0">
               <Switch>
                 <Route path="/ivy/decisions" component={IvyDecisions} />
+                <Route path="/ivy/activity" component={IvyActivity} />
                 <Route path="/ivy/settings">
                   {() => <FieldRoleRedirect to="/settings?tab=ivy" />}
                 </Route>

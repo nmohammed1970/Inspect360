@@ -131,7 +131,7 @@ function useOpenInspection() {
   const [location, navigate] = useLocation();
   return (inspection: any, screen: "" | "/capture" | "/report" = "") =>
     navigateWithContext(navigate, {
-      href: `/inspections/${inspection.id}${screen}`,
+      href: `/inspections/${inspection.id}${screen || "/capture"}`,
       fromPath: location,
       fromLabel: "Inspections",
     });

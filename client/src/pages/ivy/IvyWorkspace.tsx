@@ -70,6 +70,9 @@ export default function IvyWorkspace() {
               <Link href="/ivy/decisions">Decision Centre</Link>
             </Button>
             <Button variant="outline" asChild>
+              <Link href="/ivy/activity">Activity</Link>
+            </Button>
+            <Button variant="outline" asChild>
               <Link href="/settings?tab=ivy">Manage IVY</Link>
             </Button>
           </div>

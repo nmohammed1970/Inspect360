@@ -120,16 +120,6 @@ export const ConversationListPanel = ({
   return (
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <div className={cn("space-y-3 border-b bg-white/40", compact ? "p-2" : "p-4")}>
-        {!compact ? (
-          <div>
-            <p className="text-sm font-semibold text-[color:var(--brand-navy)]">Inbox</p>
-            <p className="text-xs text-muted-foreground">
-              {listCategory === "maintenance"
-                ? "Discussions linked to maintenance requests"
-                : "Direct chats with people in your organisation"}
-            </p>
-          </div>
-        ) : null}
         <div
           className="grid grid-cols-2 gap-1 rounded-lg bg-muted p-1"
           role="tablist"
@@ -189,7 +179,7 @@ export const ConversationListPanel = ({
               className="pl-8"
               placeholder={
                 listCategory === "maintenance"
-                  ? "Search by issue, property, or reference"
+                  ? "Search by issue or property"
                   : "Search conversations"
               }
               value={listQuery}
@@ -227,7 +217,6 @@ export const ConversationListPanel = ({
             const avatarUser = other[0];
             const isMr = conv.type === "maintenance";
             const status = conv.maintenanceRequest?.status;
-            const reference = conv.maintenanceRequest?.reference;
             const requestMissing = isMr && !conv.maintenanceRequest;
             const selected = activeId === conv.id;
             return (
@@ -237,13 +226,13 @@ export const ConversationListPanel = ({
                 onClick={() => onSelectConversation(conv.id)}
                 aria-current={selected ? "true" : undefined}
                 className={cn(
-                  "flex w-full items-start gap-3 border-b border-l-[3px] border-l-transparent text-left transition-colors hover:bg-muted/60",
-                  compact ? "px-2 py-2.5" : "px-4 py-3.5",
+                  "flex w-full items-center gap-3 border-b border-border/60 border-l-[3px] border-l-transparent text-left transition-colors hover:bg-muted/60",
+                  compact ? "px-2 py-2.5" : "px-4 py-3",
                   selected && "border-l-[color:var(--brand-navy)] bg-[#E4F8F6]",
                 )}
                 data-testid={`button-conversation-${conv.id}`}
               >
-                <Avatar className={cn("mt-0.5", compact ? "h-9 w-9" : "h-10 w-10")}>
+                <Avatar className={cn("shrink-0", compact ? "h-9 w-9" : "h-10 w-10")}>
                   <AvatarImage src={conversationAvatarSrc(conv, avatarUser)} />
                   <AvatarFallback>
                     {conversationAvatarFallback(conv, avatarUser)}
@@ -261,36 +250,29 @@ export const ConversationListPanel = ({
                     </span>
                   </div>
                   {isMr ? (
-                    <div className="mt-1.5 space-y-1">
-                      {requestMissing ? (
-                        <p className="truncate text-xs text-muted-foreground">
-                          Request details unavailable
-                        </p>
-                      ) : (
-                        <>
-                          <p className="truncate text-xs text-muted-foreground">
-                            {conv.maintenanceRequest?.propertyLabel || "No property linked"}
-                          </p>
-                          <div className="flex min-w-0 items-center gap-2">
-                            {reference ? (
-                              <span className="truncate text-[11px] font-medium text-[color:var(--brand-navy)]">
-                                {reference}
-                              </span>
-                            ) : null}
-                            {status ? (
-                              <StatusPill
-                                tone={maintenanceRequestStatusTone(status)}
-                                className="shrink-0"
-                              >
-                                {humanizeMaintenanceStatus(status)}
-                              </StatusPill>
-                            ) : null}
-                          </div>
-                        </>
-                      )}
+                    <div className="mt-0.5 flex min-w-0 items-center gap-2">
+                      <p className="min-w-0 truncate text-xs text-muted-foreground">
+                        {requestMissing
+                          ? "Request details unavailable"
+                          : conv.maintenanceRequest?.propertyLabel || "No property linked"}
+                      </p>
+                      {status && !requestMissing ? (
+                        <StatusPill
+                          tone={maintenanceRequestStatusTone(status)}
+                          className="shrink-0"
+                        >
+                          {humanizeMaintenanceStatus(status)}
+                        </StatusPill>
+                      ) : null}
                     </div>
                   ) : null}
-                  <div className="mt-1.5 flex items-center gap-2">
+                  {/* A maintenance row with no messages already says enough; skip the empty preview line. */}
+                  <div
+                    className={cn(
+                      "mt-0.5 flex items-center gap-2",
+                      isMr && !conv.lastMessage && conv.unreadCount <= 0 && "hidden",
+                    )}
+                  >
                     <p
                       className={cn(
                         "truncate text-xs",

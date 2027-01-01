@@ -403,6 +403,15 @@ export async function monitorComplianceObligations(
         )
         .returning({ id: ivyComplianceObligations.id });
       if (!changed) continue;
+      await writeIvyAudit({
+        organizationId,
+        entityType: "compliance_obligation",
+        entityId: obligation.id,
+        action: "compliance.obligation.expired",
+        actorType: "ivy",
+        before: { state: obligation.state },
+        after: { state: "expired", obligationType: obligation.obligationType },
+      }).catch((error) => console.error("[ivy] could not note the expired obligation", error));
     }
     await ensureComplianceAttentionCase(obligation.id);
   }

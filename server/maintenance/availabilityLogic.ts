@@ -30,8 +30,31 @@ export function isValidAvailabilitySlot(slot: Partial<AvailabilitySlot>): boolea
   return true;
 }
 
-function minutesOfDay(date: Date): number {
-  return date.getHours() * 60 + date.getMinutes();
+/** Working hours are UK clock times, whatever time zone the server runs in. */
+export const WORKING_TIME_ZONE = "Europe/London";
+
+const clockParts = new Intl.DateTimeFormat("en-GB", {
+  timeZone: WORKING_TIME_ZONE,
+  weekday: "short",
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+
+/** The day and time on a UK clock at this moment. `day` is YYYY-MM-DD. */
+export function ukClock(date: Date): { weekday: number; minutes: number; hour: number; day: string } {
+  const parts = Object.fromEntries(clockParts.formatToParts(date).map((part) => [part.type, part.value]));
+  const hour = Number(parts.hour);
+  return {
+    weekday: WEEKDAYS.indexOf(parts.weekday),
+    hour,
+    minutes: hour * 60 + Number(parts.minute),
+    day: `${parts.year}-${parts.month}-${parts.day}`,
+  };
 }
 
 /** Overnight windows (end < start) span midnight into the next calendar day. */
@@ -40,8 +63,7 @@ export function isInsideWorkingWindow(now: Date, slot: AvailabilitySlot): boolea
   const start = parseTimeToMinutes(slot.startTime);
   const end = parseTimeToMinutes(slot.endTime);
   if (start == null || end == null) return false;
-  const weekday = now.getDay();
-  const minutes = minutesOfDay(now);
+  const { weekday, minutes } = ukClock(now);
 
   if (start === end) {
     return weekday === slot.weekday;
@@ -68,28 +90,28 @@ export function overlapsUnavailability(now: Date, block: UnavailabilityBlock): b
   if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime())) return false;
 
   if (block.kind === "recurring" && Number.isInteger(block.weekday)) {
-    if (now.getDay() !== block.weekday) return false;
+    const clock = ukClock(now);
+    if (clock.weekday !== block.weekday) return false;
     if (block.fullDay) return true;
-    const minutes = minutesOfDay(now);
-    const startMin = start.getHours() * 60 + start.getMinutes();
-    const endMin = end.getHours() * 60 + end.getMinutes();
+    const minutes = clock.minutes;
+    const startMin = ukClock(start).minutes;
+    const endMin = ukClock(end).minutes;
     if (startMin <= endMin) return minutes >= startMin && minutes < endMin;
     return minutes >= startMin || minutes < endMin;
   }
 
   if (block.fullDay) {
-    const dayStart = new Date(now);
-    dayStart.setHours(0, 0, 0, 0);
-    const dayEnd = new Date(dayStart);
-    dayEnd.setDate(dayEnd.getDate() + 1);
-    return start < dayEnd && end > dayStart;
+    // Any part of today, by the UK calendar. The end moment itself is not included.
+    const today = ukClock(now).day;
+    return ukClock(start).day <= today && ukClock(new Date(end.getTime() - 1)).day >= today;
   }
 
   return now >= start && now < end;
 }
 
 /**
- * Membership alone is not availability. A member with no configured slots is not auto-available.
+ * A member with no working hours set can be offered a job at any time: most teams never fill
+ * them in, and leaving them out must not stop jobs being offered. Time off still counts.
  */
 export function isMemberAvailableAt(input: {
   slots: AvailabilitySlot[];
@@ -101,10 +123,7 @@ export function isMemberAvailableAt(input: {
   if (input.certificatesExpired) {
     return { available: false, reason: "certificate_expired" };
   }
-  if (!input.slots.length) {
-    return { available: false, reason: "no_availability_configured" };
-  }
-  const inHours = input.slots.some((slot) => isInsideWorkingWindow(now, slot));
+  const inHours = !input.slots.length || input.slots.some((slot) => isInsideWorkingWindow(now, slot));
   if (!inHours) {
     return { available: false, reason: "outside_working_hours" };
   }

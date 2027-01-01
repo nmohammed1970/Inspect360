@@ -87,7 +87,19 @@ function missingComplianceHref(input: AttentionHrefInput): string | null {
 }
 
 /** Turn a list-page href into a link that opens the specific record. */
+/** Inspection links open the capture screen, including links saved before that became the rule. */
+function toInspectionCapture(href: string): string {
+  const [path, query = ""] = href.split("?");
+  const match = path.match(/^\/inspections\/([^/#]+)$/);
+  if (!match || match[1] === "new") return href;
+  return query ? `${path}/capture?${query}` : `${path}/capture`;
+}
+
 export function resolveAttentionHref(input: AttentionHrefInput): string {
+  return toInspectionCapture(resolveAttentionHrefInner(input));
+}
+
+function resolveAttentionHrefInner(input: AttentionHrefInput): string {
   const href = rewriteEditOrCreateHref(String(input.href || "/ivy"));
   const recordType = String(input.recordType || "");
   const recordId = String(input.recordId || "");
@@ -180,12 +192,12 @@ export function resolveAttentionHref(input: AttentionHrefInput): string {
   }
   if (recordType === "overdue_obligation") {
     if (href.startsWith("/inspections")) {
-      return hrefHasRecord(href, recordId) ? href : `/inspections/${encodeURIComponent(recordId)}`;
+      return hrefHasRecord(href, recordId) ? href : `/inspections/${encodeURIComponent(recordId)}/capture`;
     }
     return `/compliance?documentId=${encodeURIComponent(recordId)}`;
   }
   if (recordType === "inspection" && !hrefHasRecord(href, recordId)) {
-    return `/inspections/${encodeURIComponent(recordId)}`;
+    return `/inspections/${encodeURIComponent(recordId)}/capture`;
   }
   if (recordType === "work_order" && !hrefHasRecord(href, recordId)) {
     return `/maintenance/work-orders/${encodeURIComponent(recordId)}`;

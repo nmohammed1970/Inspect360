@@ -1,5 +1,5 @@
 import { createHash } from "crypto";
-import { and, desc, eq } from "drizzle-orm";
+import { and, desc, eq, gt, inArray, isNull, or, sql } from "drizzle-orm";
 import { db } from "../db";
 import {
   ivyActionProposals,
@@ -80,7 +80,7 @@ async function persistProposal(input: {
   ];
   let key = idempotencyKey(keyParts);
 
-  const [existing] = await db
+  const [first] = await db
     .select()
     .from(ivyActionProposals)
     .where(
@@ -90,6 +90,36 @@ async function persistProposal(input: {
       ),
     )
     .limit(1);
+  const stillOpen = (p: typeof ivyActionProposals.$inferSelect) =>
+    p.status === "approved" ||
+    ((p.status === "pending" || p.status === "draft") &&
+      (!p.expiresAt || p.expiresAt.getTime() > Date.now()));
+  let existing = first;
+  if (!first || !stillOpen(first)) {
+    // The first request is gone, finished or expired. A later copy of the same request may still be
+    // open; use that one, so repeating the request does not pile up duplicates.
+    const affectedIds = input.affected.map((a) => a.id).sort().join(",");
+    const later = await db
+      .select()
+      .from(ivyActionProposals)
+      .where(
+        and(
+          eq(ivyActionProposals.organizationId, input.organizationId),
+          eq(ivyActionProposals.actionType, input.actionType),
+          inArray(ivyActionProposals.status, ["pending", "draft", "approved"]),
+          or(isNull(ivyActionProposals.expiresAt), gt(ivyActionProposals.expiresAt, new Date())),
+          sql`${ivyActionProposals.paramsJson} = ${JSON.stringify(input.params)}::jsonb`,
+        ),
+      )
+      .orderBy(desc(ivyActionProposals.createdAt))
+      .limit(20);
+    existing =
+      later.find(
+        (p) =>
+          stillOpen(p) &&
+          (p.affectedRecordsJson || []).map((a) => a.id).sort().join(",") === affectedIds,
+      ) || first;
+  }
   if (existing?.status === "approved") {
     const err: any = new Error("That change is already approved and waiting to run.");
     err.status = 409;

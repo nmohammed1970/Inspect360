@@ -1,4 +1,5 @@
 import type { MatchedRoute, ResourceMeta, ShellKind, BreadcrumbItem } from "./types";
+import { ADMIN_NAV } from "@/components/admin-nav";
 
 /**
  * Paths that never show breadcrumbs (auth, public tokens, onboarding, 404).
@@ -447,7 +448,7 @@ function buildStaffHierarchy(
     const nested = path.match(/\/(capture|review|report|edit)$/);
     crumbs.push({
       label: inspLabel,
-      href: nested ? `/inspections/${params.inspectionId}` : undefined,
+      href: nested && nested[1] !== "capture" ? `/inspections/${params.inspectionId}/capture` : undefined,
       current: !nested,
     });
     if (nested) {
@@ -697,17 +698,21 @@ function buildTenantHierarchy(
   return finalizeCurrent(crumbs);
 }
 
+/** The name the admin menu gives this page, so the breadcrumb says the same thing. */
+const adminPageTitle = (url: string) =>
+  ADMIN_NAV.flatMap((group) => group.items).find((item) => item.url === url)?.title;
+
 function buildAdminHierarchy(
   path: string,
   params: Record<string, string>,
   meta: ResourceMeta,
 ): BreadcrumbItem[] {
   const crumbs: BreadcrumbItem[] = [
-    { label: "Dashboard", href: "/admin/dashboard" },
+    { label: "Customer accounts", href: "/admin/dashboard" },
   ];
 
   if (path === "/admin/dashboard") {
-    return [{ label: "Dashboard", current: true }];
+    return [{ label: "Customer accounts", current: true }];
   }
 
   if (params.feedbackId) {
@@ -719,7 +724,7 @@ function buildAdminHierarchy(
   if (path.startsWith("/admin/feedback/")) {
     crumbs.push({ label: "Feedback", href: "/admin/feedback" });
     const tail = path.replace("/admin/feedback/", "");
-    crumbs.push({ label: segmentLabel(tail), current: true });
+    crumbs.push({ label: adminPageTitle(path) ?? segmentLabel(tail), current: true });
     return finalizeCurrent(crumbs);
   }
 
@@ -728,7 +733,7 @@ function buildAdminHierarchy(
     const href = "/admin/" + parts.slice(0, i + 1).join("/");
     const isLast = i === parts.length - 1;
     crumbs.push({
-      label: segmentLabel(seg),
+      label: adminPageTitle(href) ?? segmentLabel(seg),
       href: isLast ? undefined : href,
       current: isLast,
     });

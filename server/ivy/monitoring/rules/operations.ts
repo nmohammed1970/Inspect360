@@ -324,7 +324,7 @@ export async function scanInspections(ctx: ScanContext): Promise<MonitorCandidat
 
   for (const row of rows) {
     const place = propertyLabel(ctx, row.propertyId);
-    const href = `/inspections/${row.id}`;
+    const href = `/inspections/${row.id}/capture`;
     const scheduled = asDate(row.scheduledDate);
     const base = {
       recordType: "inspection",
@@ -499,7 +499,7 @@ export async function scanInspections(ctx: ScanContext): Promise<MonitorCandidat
       title: `Inspection template missing at ${place}`,
       reason: "A scheduled inspection refers to a template that is missing or inactive.",
       recommendedAction: "Assign an active inspection template.",
-      href: `/inspections/${row.id}`,
+      href: `/inspections/${row.id}/capture`,
       status: row.status,
       relatedLabel: place,
       propertyId: row.propertyId,
@@ -525,7 +525,7 @@ export async function scanInspections(ctx: ScanContext): Promise<MonitorCandidat
         title: `Overdue HMO inspection at ${place}`,
         reason: "An HMO inspection is past its scheduled date.",
         recommendedAction: "Complete or reschedule the HMO inspection.",
-        href: `/inspections/${row.id}`,
+        href: `/inspections/${row.id}/capture`,
         status: row.status,
         relatedLabel: place,
         propertyId: row.propertyId,

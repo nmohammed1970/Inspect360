@@ -576,7 +576,7 @@ export async function loadIvyOrgContext(
       type: "inspection",
       id: i.id,
       label: `Unassigned inspection · ${placeName(i)}`,
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
     });
   }
@@ -585,7 +585,7 @@ export async function loadIvyOrgContext(
       type: "inspection",
       id: i.id,
       label: `Overdue inspection · ${placeName(i)}`,
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
     });
   }
@@ -803,7 +803,7 @@ export async function loadIvyOrgContext(
       inspectorId: i.inspectorId || null,
       tenantId: i.tenantId || null,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate),
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
     })),
     unassignedInspectionsList: unassignedInspections.slice(0, 15).map((i) => ({
       id: i.id,
@@ -815,7 +815,7 @@ export async function loadIvyOrgContext(
       inspectorId: i.inspectorId || null,
       tenantId: i.tenantId || null,
       updatedAt: toIso((i as any).updatedAt || i.scheduledDate || i.createdAt),
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
     })),
     expiredComplianceList: expiredCompliance.slice(0, 15).map((d) => ({
       id: d.id,
