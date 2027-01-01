@@ -34,6 +34,7 @@ import {
   memberSkills,
 } from "./availabilityService";
 import { pickAssignmentCandidate, type AssignmentCandidate } from "./assignmentMatcher";
+import { skillMatchesCategory } from "./availabilityLogic";
 import { notifyAssignmentEvent } from "./assignmentNotifications";
 import { baseAppUrl, escapeHtml, repairContacts, tellInApp } from "./notifyMaintenanceAdmins";
 
@@ -143,7 +144,9 @@ async function sendOffer(
   if (!email && !phone) return "No email address or phone number";
 
   const property = request.propertyId ? await storage.getProperty(request.propertyId) : null;
-  const propertyName = property?.name || undefined;
+  const block = request.blockId ? await storage.getBlock(request.blockId).catch(() => null) : null;
+  const propertyName = property?.name || block?.name || undefined;
+  const organization = await storage.getOrganization(workOrder.organizationId).catch(() => null);
   const { rawToken, tokenRow } = await createAcceptTokenForMember({ organizationId: workOrder.organizationId, workOrderId: workOrder.id, member });
   const acceptUrl = workOrderAcceptUrl(rawToken);
   const problems: string[] = [];
@@ -164,6 +167,10 @@ async function sendOffer(
           maintenanceDescription: request.description || undefined,
           priority: request.priority,
           propertyName,
+          address: property?.address || block?.address || undefined,
+          category: request.category || undefined,
+          reportedAt: request.createdAt || null,
+          companyName: organization?.brandingName || organization?.name || undefined,
           photoUrls: Array.isArray(request.photoUrls) ? request.photoUrls : [],
           slaDue: workOrder.slaDue || null,
           costEstimate: workOrder.costEstimate || null,
@@ -236,7 +243,7 @@ export async function offerWorkOrderToNextMember(input: {
   newRound?: boolean;
   /** Managers are not emailed for each step, only when nobody is left. */
   quiet?: boolean;
-}): Promise<{ offered: boolean; teamMemberId?: string; reason?: string }> {
+}): Promise<{ offered: boolean; teamMemberId?: string; memberName?: string; reason?: string }> {
   const workOrder = await storage.getWorkOrder(input.workOrderId);
   if (!workOrder || workOrder.organizationId !== input.organizationId) {
     return { offered: false, reason: "work_order_not_found" };
@@ -252,7 +259,7 @@ export async function offerWorkOrderToNextMember(input: {
         workOrderId: workOrder.id,
         maintenanceRequestId: workOrder.maintenanceRequestId,
         title: "Work order needs manual assignment",
-        detail: "No team mapped for this request category.",
+        detail: "No team covers this type of repair, so it could not be offered automatically. Please assign it yourself.",
       });
     }
     return { offered: false, reason: "no_team" };
@@ -306,7 +313,7 @@ export async function offerWorkOrderToNextMember(input: {
           maintenanceRequestId: workOrder.maintenanceRequestId,
           title: request.title,
           priority: request.priority,
-          detail: "No available team member matched skill, hours, or certificates. Manual assignment is required.",
+          detail: "Nobody in the team is free for this job right now, because of their skills, working hours or certificates. Please assign it yourself.",
         });
       }
       return { offered: false, reason: "no_eligible_member" };
@@ -332,12 +339,15 @@ export async function offerWorkOrderToNextMember(input: {
         detail: `Offer sent to ${memberDisplayName(member)}.`,
       });
     }
-    return { offered: true, teamMemberId: member.id };
+    return { offered: true, teamMemberId: member.id, memberName: memberDisplayName(member) };
   }
 }
 
-/** Asks everyone in the team at once. The first to accept gets the job. */
-export async function offerWorkOrderToTeam(input: { organizationId: string; workOrderId: string; newRound?: boolean; now?: Date }) {
+/**
+ * Asks everyone in the team who can take the job, at once. The first to accept gets it.
+ * The same rules as asking one at a time: the right skills, in working hours, not off, certificates in date.
+ */
+export async function offerWorkOrderToTeam(input: { organizationId: string; workOrderId: string; newRound?: boolean; now?: Date; quiet?: boolean }) {
   const workOrder = await storage.getWorkOrder(input.workOrderId);
   if (!workOrder?.teamId || workOrder.organizationId !== input.organizationId) return { offered: false, reason: "no_team" };
   const request = await storage.getMaintenanceRequest(workOrder.maintenanceRequestId);
@@ -345,12 +355,17 @@ export async function offerWorkOrderToTeam(input: { organizationId: string; work
   const now = input.now ?? new Date();
   const replyMs = await replyTimeMs(input.organizationId, request.priority);
   const members = (await storage.getTeamMembers(workOrder.teamId)) as TeamMemberOfferRow[];
+  const canTake = new Set(
+    (await buildCandidatesForTeam({ teamId: workOrder.teamId, excludedMemberIds: [], now: input.now }))
+      .filter((candidate) => candidate.available && skillMatchesCategory(candidate.skills, request.category))
+      .map((candidate) => candidate.teamMemberId),
+  );
 
   const step = await lockOffers(workOrder.id, async (tx, current, attempts) => {
     if (!current || !needsSomeone(current)) return { stop: "already_assigned" };
     if (attempts.some((a) => isOpen(a, now))) return { stop: "waiting" };
     const refused = new Set(attempts.filter((a) => a.status === "rejected").map((a) => a.teamMemberId));
-    const ask = members.filter((member) => !refused.has(member.id));
+    const ask = members.filter((member) => !refused.has(member.id) && canTake.has(member.id));
     if (!ask.length) return { stop: "no_eligible_member" };
     await closeOverdue(tx, attempts, now);
     await revokeActiveAcceptTokens(current.id, tx);
@@ -359,7 +374,26 @@ export async function offerWorkOrderToTeam(input: { organizationId: string; work
     await tx.update(workOrders).set({ offerAlertSentAt: null, updatedAt: new Date() }).where(eq(workOrders.id, current.id));
     return { added };
   });
-  if (!step.added) return { offered: false, reason: step.stop };
+  if (!step.added) {
+    if (step.stop === "no_eligible_member" && !input.quiet) {
+      await appendWorkOrderEvent({
+        organizationId: input.organizationId,
+        workOrderId: workOrder.id,
+        eventType: "manual_assignment_required",
+        payload: { reason: "no_eligible_member" },
+      });
+      await notifyAssignmentEvent({
+        organizationId: input.organizationId,
+        event: "no_available_member",
+        workOrderId: workOrder.id,
+        maintenanceRequestId: workOrder.maintenanceRequestId,
+        title: request.title,
+        priority: request.priority,
+        detail: "Nobody in the team is free for this job right now, because of their skills, working hours or certificates. Please assign it yourself.",
+      });
+    }
+    return { offered: false, reason: step.stop };
+  }
 
   for (const attempt of step.added) {
     await deliver(workOrder, request, members.find((m) => m.id === attempt.teamMemberId)!, attempt);
@@ -518,11 +552,39 @@ export async function listOffers(workOrderId: string, now = new Date()) {
   };
 }
 
+export type OfferSummary = {
+  /** waiting: someone can still answer. no_answer: everyone asked has declined or run out of time. */
+  state: "waiting" | "no_answer";
+  /** Who is being waited for, or who was last asked. */
+  names: string[];
+  /** The earliest time an open offer runs out. */
+  replyBy: Date | null;
+};
+
+/** For lists of jobs: who each unassigned job has been offered to, and until when. */
+export async function offerSummaries(workOrderIds: string[], now = new Date()): Promise<Map<string, OfferSummary>> {
+  const summaries = new Map<string, OfferSummary>();
+  if (!workOrderIds.length) return summaries;
+  const attempts = await db.select().from(attemptsTable).where(inArray(attemptsTable.workOrderId, workOrderIds)).orderBy(attemptsTable.createdAt);
+  const byJob = new Map<string, WorkOrderAssignmentAttempt[]>();
+  for (const attempt of attempts) byJob.set(attempt.workOrderId, [...(byJob.get(attempt.workOrderId) ?? []), attempt]);
+  for (const [workOrderId, list] of byJob) {
+    const open = list.filter((attempt) => isOpen(attempt, now));
+    const shown = open.length ? open : list.filter((attempt) => attempt.round === latestRound(list));
+    summaries.set(workOrderId, {
+      state: open.length ? "waiting" : "no_answer",
+      names: Array.from(new Set(shown.map((attempt) => attempt.memberName || "Team member"))),
+      replyBy: open.length ? new Date(Math.min(...open.map((attempt) => attempt.respondBy!.getTime()))) : null,
+    });
+  }
+  return summaries;
+}
+
 /** Starts again with everyone who has not said no. Returns a message for the screen when that is not possible. */
 export async function askAgain(organizationId: string, workOrderId: string): Promise<string | null> {
   const [last] = await db.select({ mode: attemptsTable.mode }).from(attemptsTable).where(eq(attemptsTable.workOrderId, workOrderId)).orderBy(desc(attemptsTable.createdAt)).limit(1);
   const options = { organizationId, workOrderId, newRound: Boolean(last) };
-  const result = last?.mode === "one" ? await offerWorkOrderToNextMember({ ...options, quiet: true }) : await offerWorkOrderToTeam(options);
+  const result = last?.mode === "one" ? await offerWorkOrderToNextMember({ ...options, quiet: true }) : await offerWorkOrderToTeam({ ...options, quiet: true });
   if (result.offered) return null;
   switch ("reason" in result ? result.reason : undefined) {
     case "waiting":

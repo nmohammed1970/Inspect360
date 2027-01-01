@@ -105,8 +105,11 @@ export default function IvyDecisions() {
       queryClient.invalidateQueries({ queryKey: ["/api/ivy/jobs"] });
       toast({ title: "Decision recorded" });
     },
-    onError: (e: any) =>
-      toast({ variant: "destructive", title: "Resolve failed", description: e.message }),
+    onError: (e: any) => {
+      // The server may have closed the item (e.g. it expired), so reload the queue.
+      queryClient.invalidateQueries({ queryKey: ["/api/ivy/decisions"] });
+      toast({ variant: "destructive", title: "Resolve failed", description: e.message });
+    },
   });
 
   const bulkMut = useMutation({
@@ -163,9 +166,14 @@ export default function IvyDecisions() {
               <p className="text-[11px] text-muted-foreground -mt-1">Looking at: Decision Centre</p>
             </div>
           </div>
-          <Button variant="outline" asChild>
-            <Link href="/ivy?view=watch">Portfolio Watch</Link>
-          </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" asChild>
+              <Link href="/ivy/activity">Activity</Link>
+            </Button>
+            <Button variant="outline" asChild>
+              <Link href="/ivy?view=watch">Portfolio Watch</Link>
+            </Button>
+          </div>
         </div>
       </div>
 

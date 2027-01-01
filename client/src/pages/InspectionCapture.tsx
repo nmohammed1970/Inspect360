@@ -314,6 +314,17 @@ export default function InspectionCapture() {
     queryKey: ["/api/inspections", id],
   });
 
+  // A finished inspection opens as its report, not as a capture form.
+  // Skipped when it is finished on this screen, so the closing steps here can run.
+  const completedHereRef = useRef(false);
+  useEffect(() => {
+    if (!id || !user || isTenantPerformer || completedHereRef.current) return;
+    const status = String(inspection?.status || "");
+    if (status === "completed" || status === "reviewed") {
+      navigate(`/inspections/${id}/report${window.location.search}`, { replace: true });
+    }
+  }, [id, user, isTenantPerformer, inspection?.status, navigate]);
+
   const { data: completionChecklist } = useInspectionCompletionChecklist(id);
   const hasCompletionChecklist = !!completionChecklist?.snapshot;
   const checklistRequiredIncomplete =
@@ -2420,6 +2431,7 @@ export default function InspectionCapture() {
 
   // Complete inspection
   const markInspectionComplete = async (sendToTenantForReview = false) => {
+    completedHereRef.current = true;
     const response = await fetch(`/api/inspections/${id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },

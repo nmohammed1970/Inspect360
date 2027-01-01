@@ -1,9 +1,106 @@
-import { and, count, desc, eq, inArray } from "drizzle-orm";
+import { and, count, desc, eq, inArray, lt } from "drizzle-orm";
 import { db } from "../db";
 import { ivyActionProposals, ivyDecisions, ivyExecutions, ivyJobs, ivyPolicies } from "@shared/ivySchema";
 import { getCurrentPolicy, isActionPermitted, isIvyEnabledForOrg, sameDecisionRules } from "./policyService";
 import { writeIvyAudit } from "./audit";
 import { createHash } from "crypto";
+
+const OPEN_STATUSES = ["pending", "info_requested"];
+
+/**
+ * A decision whose proposal has run past its approval window can no longer be
+ * approved, so it leaves the open queue: decision and proposal become "expired"
+ * and the waiting job is cancelled. Returns how many decisions were closed.
+ */
+export async function expireStaleDecisions(organizationId: string): Promise<number> {
+  const now = new Date();
+  const stale = await db
+    .select({
+      id: ivyDecisions.id,
+      proposalId: ivyDecisions.proposalId,
+      caseId: ivyDecisions.caseId,
+      status: ivyDecisions.status,
+    })
+    .from(ivyDecisions)
+    .innerJoin(ivyActionProposals, eq(ivyActionProposals.id, ivyDecisions.proposalId))
+    .where(
+      and(
+        eq(ivyDecisions.organizationId, organizationId),
+        inArray(ivyDecisions.status, OPEN_STATUSES),
+        lt(ivyActionProposals.expiresAt, now),
+      ),
+    );
+  if (!stale.length) return 0;
+
+  let closed = 0;
+  for (let i = 0; i < stale.length; i += 500) {
+    const batch = stale.slice(i, i + 500);
+    const expired = await db
+      .update(ivyDecisions)
+      .set({
+        status: "expired",
+        decisionReason: "Approval window passed before anyone decided",
+        decidedAt: now,
+        updatedAt: now,
+      })
+      .where(
+        and(
+          inArray(ivyDecisions.id, batch.map((d) => d.id)),
+          inArray(ivyDecisions.status, OPEN_STATUSES),
+        ),
+      )
+      .returning({ id: ivyDecisions.id, proposalId: ivyDecisions.proposalId });
+    if (!expired.length) continue;
+    closed += expired.length;
+
+    const proposalIds = expired.map((d) => d.proposalId).filter((id): id is string => !!id);
+    if (proposalIds.length) {
+      await db
+        .update(ivyActionProposals)
+        .set({ status: "expired", updatedAt: now })
+        .where(
+          and(
+            inArray(ivyActionProposals.id, proposalIds),
+            inArray(ivyActionProposals.status, ["pending", "draft"]),
+          ),
+        );
+      await db
+        .update(ivyExecutions)
+        .set({ status: "cancelled", completedAt: now })
+        .where(
+          and(
+            inArray(ivyExecutions.proposalId, proposalIds),
+            eq(ivyExecutions.status, "waiting_approval"),
+          ),
+        );
+      await db
+        .update(ivyJobs)
+        .set({ status: "cancelled", completedAt: now, updatedAt: now })
+        .where(and(inArray(ivyJobs.proposalId, proposalIds), eq(ivyJobs.status, "waiting_approval")));
+    }
+  }
+
+  if (closed) {
+    await writeIvyAudit({
+      organizationId,
+      actorType: "system",
+      action: "ivy.decision.expired",
+      entityType: "ivy_decision",
+      after: { count: closed, decisionIds: stale.slice(0, 200).map((d) => d.id) },
+      rationale: "Approval window passed before anyone decided",
+    });
+  }
+  return closed;
+}
+
+/** The sweep must never stop the queue from loading. */
+async function expireStaleDecisionsSafely(organizationId: string) {
+  try {
+    await expireStaleDecisions(organizationId);
+  } catch (error) {
+    console.error("[ivy] failed to expire stale decisions", error);
+  }
+}
 
 export async function listDecisions(
   organizationId: string,
@@ -16,6 +113,7 @@ export async function listDecisions(
     q?: string;
   },
 ) {
+  await expireStaleDecisionsSafely(organizationId);
   const rows = await db
     .select()
     .from(ivyDecisions)
@@ -59,6 +157,7 @@ export async function listDecisions(
 /** How many decisions still wait for a person. Null when IVY is off for this company. */
 export async function countOpenDecisions(organizationId: string): Promise<number | null> {
   if (!(await isIvyEnabledForOrg(organizationId))) return null;
+  await expireStaleDecisionsSafely(organizationId);
   const [row] = await db
     .select({ total: count() })
     .from(ivyDecisions)
@@ -169,7 +268,8 @@ async function resolveDecisionInternal(input: {
       throw err;
     }
     if (proposal.expiresAt && new Date(proposal.expiresAt).getTime() < Date.now()) {
-      const err: any = new Error("Proposal expired — regenerate before approving");
+      await expireStaleDecisionsSafely(input.organizationId);
+      const err: any = new Error("This request expired and has been removed from the queue.");
       err.status = 409;
       throw err;
     }

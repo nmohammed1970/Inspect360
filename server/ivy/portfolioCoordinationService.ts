@@ -12,11 +12,7 @@ import {
   ivyRentReminderSuppressions,
 } from "@shared/ivySchema";
 import { createOperationalCase } from "./workflowService";
-import {
-  affectedAssignmentsForSharedAsset,
-  rentReminderEligibility,
-} from "./portfolioCoordinationRules";
-import { previewCueProposal } from "./proposalService";
+import { affectedAssignmentsForSharedAsset } from "./portfolioCoordinationRules";
 import { writeIvyAudit } from "./audit";
 
 export async function createSharedAssetCase(input: {
@@ -195,88 +191,4 @@ export async function createRentReminderSuppression(input: {
     }, tx);
     return row;
   });
-}
-
-export async function proposeEligibleRentReminders(
-  organizationId: string,
-  now = new Date(),
-) {
-  const [owner] = await db
-    .select({ id: users.id })
-    .from(users)
-    .where(
-      and(
-        eq(users.organizationId, organizationId),
-        inArray(users.role, ["owner", "maintenance_admin"]),
-        eq(users.isActive, true),
-      ),
-    )
-    .limit(1);
-  if (!owner) return { examined: 0, proposed: 0, suppressed: 0 };
-
-  const periods = await db
-    .select()
-    .from(rentPeriods)
-    .where(
-      and(
-        eq(rentPeriods.organizationId, organizationId),
-        inArray(rentPeriods.status, ["due", "partial"]),
-        lt(rentPeriods.dueDate, now),
-      ),
-    )
-    .orderBy(asc(rentPeriods.dueDate))
-    .limit(500);
-  let proposed = 0;
-  let suppressed = 0;
-  for (const period of periods) {
-    const suppressionRows = await db
-      .select({ kind: ivyRentReminderSuppressions.kind })
-      .from(ivyRentReminderSuppressions)
-      .where(
-        and(
-          eq(ivyRentReminderSuppressions.organizationId, organizationId),
-          eq(ivyRentReminderSuppressions.rentPeriodId, period.id),
-          eq(
-            ivyRentReminderSuppressions.tenantAssignmentId,
-            period.tenantAssignmentId,
-          ),
-          or(
-            isNull(ivyRentReminderSuppressions.activeUntil),
-            gt(ivyRentReminderSuppressions.activeUntil, now),
-          ),
-        ),
-      );
-    const eligibility = rentReminderEligibility(
-      period,
-      suppressionRows.map((row) => ({
-        kind: row.kind as "dispute" | "payment_arrangement",
-        active: true,
-      })),
-      now,
-    );
-    if (!eligibility.eligible) {
-      if (
-        eligibility.reason === "dispute" ||
-        eligibility.reason === "payment_arrangement"
-      ) {
-        suppressed++;
-      }
-      continue;
-    }
-    await previewCueProposal({
-      organizationId,
-      userId: owner.id,
-      cue: {
-        actionType: "propose_rent_reminder",
-        title: "Review overdue rent reminder",
-        params: {
-          propertyId: period.propertyId,
-          amountMinor: Math.round(eligibility.outstanding * 100),
-          note: `Reconciled rent period ${period.id}; proposal only, no outbound message.`,
-        },
-      },
-    });
-    proposed++;
-  }
-  return { examined: periods.length, proposed, suppressed };
 }

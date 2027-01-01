@@ -2,8 +2,12 @@
 
 ## Safe defaults
 - `organizations.ivy_enabled` defaults **true**; owners can disable per organisation.
-- Autonomy default for new policies: **Employee** (schema + Contabo SQL default `employee`; user-directed Act for low-risk allowlisted actions).
-- **Product-copy lock (G03):** Feature-list wording that said “Assistant default” is **superseded**. Selectable levels are **Assistant → Employee → Autopilot** (Observer removed); **new orgs / new policies = Employee**. Legacy `observer` normalizes to `assistant`. Pause forces `assistant`.
+- Autonomy levels are **Employee** and **Autopilot** only (Assistant and Observer removed; any other stored value is read as Employee, an empty value as Autopilot). New policies are created as **Autopilot** by `policyService` (the column default is still `employee`). Pausing automation stops Act writes.
+- **Autopilot covers repairs only:** it opens a job for a new repair request and offers it to the matching team. Inspections, compliance, rent and the inbox behave the same in both levels.
+- **IVY never deletes a property or block.** There is no `delete_property` / `delete_block` action, `isActionPermitted` refuses both even if a policy lists them, and a typed request gets a refusal that points to the Properties page.
+- **Rent reminders** are sent by the rent reminder job (`processScheduledRentReminders`), one a day per overdue rent period, only for organisations with rent reminders switched on. Periods with an active IVY pause (dispute or payment arrangement) are skipped. IVY no longer raises "review rent reminder" proposals.
+- **Rent actions:** `propose_rent_reminder` sends the reminder for the oldest overdue period; `rent_change` opens a rent review (the rent changes only when the review is completed); `payment_arrangement` pauses reminders for the overdue periods (default 30 days, maximum 180). All three need Decision Centre approval.
+- **Tenant updates on repairs** (`rulesJson.stage1_tenant_coordination`, switch in IVY Settings): the tenant gets a portal notification and an email when a repair is logged; the team is reminded in-app after `stage1_routine_follow_up_hours`.
 - Money / legal / safety / emergency always require Decision Centre (cannot be suppressed by autonomy).
 - Expenditure (`estimatedCostMinor > 0`) always requires human approval.
 - Act preview is **rejected** when `estimatedCostMinor > maxSpendMinor`.

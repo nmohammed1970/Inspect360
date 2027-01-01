@@ -932,7 +932,7 @@ export async function getOverview(organizationId: string, propertyId: string) {
       kind: "inspection",
       title: insp.templateName || (insp.type === "hmo" ? "HMO" : "HMO inspection"),
       detail: insp.displayStatus,
-      link: `/inspections/${insp.id}`,
+      link: `/inspections/${insp.id}/capture`,
     });
   }
   complianceTimeline.sort((a, b) => new Date(b.at).getTime() - new Date(a.at).getTime());

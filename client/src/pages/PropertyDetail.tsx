@@ -94,7 +94,6 @@ import {
 } from "@shared/propertyRooms";
 import { PropertyOverviewFacts } from "@/components/property/PropertyOverviewFacts";
 import { PropertyPulsePanel } from "@/components/ivy/PropertyPulsePanel";
-import { IvyCueStrip } from "@/components/ivy/IvyCueStrip";
 import { PropertyFloorPlanPanel } from "@/components/property/PropertyFloorPlanPanel";
 import {
   PropertyRoomsAreas,
@@ -932,9 +931,6 @@ export default function PropertyDetail() {
 
         {/* Overview Tab */}
         <TabsContent value="overview" className="space-y-6" data-testid="tab-content-overview">
-          <div className="surface-glass-panel p-3">
-            <IvyCueStrip contextType="property" contextId={property.id} />
-          </div>
           <PropertyPulsePanel propertyId={property.id} />
           <div className="grid items-stretch gap-4 lg:grid-cols-5">
             <PropertyOverviewFacts

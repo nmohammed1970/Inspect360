@@ -68,12 +68,14 @@ export function AdminProfileMenu() {
       <DropdownMenuTrigger asChild>
         <Button
           variant="ghost"
-          className="relative h-9 w-9 rounded-full"
+          className="h-9 gap-2 rounded-full px-1 sm:pr-3"
+          aria-label="Your account"
           data-testid="button-admin-profile-menu"
         >
-          <Avatar className="h-9 w-9">
-            <AvatarFallback>{getInitials()}</AvatarFallback>
+          <Avatar className="h-7 w-7">
+            <AvatarFallback className="text-xs">{getInitials()}</AvatarFallback>
           </Avatar>
+          <span className="max-w-[10rem] truncate text-sm font-medium max-sm:hidden">{getDisplayName()}</span>
         </Button>
       </DropdownMenuTrigger>
       <DropdownMenuContent align="end" className="w-56">
@@ -95,7 +97,7 @@ export function AdminProfileMenu() {
           data-testid="button-admin-logout"
         >
           <LogOut className="mr-2 h-4 w-4" />
-          <span>Logout</span>
+          <span>Sign out</span>
         </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>

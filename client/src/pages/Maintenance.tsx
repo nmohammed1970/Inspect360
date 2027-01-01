@@ -39,6 +39,7 @@ import {
   priorityTone as sharedPriorityTone,
   toneClass,
   workOrderStatusTone,
+  type SemanticTone,
 } from "@shared/statusPriorityStyles";
 import { StatusBadge } from "@/components/StatusBadge";
 import {
@@ -158,6 +159,61 @@ interface WorkOrder {
     name?: string;
     email?: string;
   } | null;
+  /** Managers only: who an unassigned job has been offered to. */
+  offer?: { state: "waiting" | "no_answer"; names: string[]; replyBy: string | null } | null;
+}
+
+type WorkOrderStage = { label: string; detail?: string; tone: SemanticTone };
+
+const namedPerson = (workOrder: WorkOrder): string => {
+  const user = [workOrder.assignedToUser?.firstName, workOrder.assignedToUser?.lastName].filter(Boolean).join(" ").trim();
+  if (user) return user;
+  const contractor = [workOrder.contractor?.firstName, workOrder.contractor?.lastName].filter(Boolean).join(" ").trim();
+  return contractor || workOrder.contractor?.companyName || "";
+};
+
+const listNames = (names: string[]) =>
+  names.length <= 2 ? names.join(" and ") : `${names[0]}, ${names[1]} and ${names.length - 2} more`;
+
+/** Where a job has got to, in words: who it is waiting on, who has it, or what is needed next. */
+function workOrderStage(workOrder: WorkOrder): WorkOrderStage {
+  const who = namedPerson(workOrder);
+  switch (workOrder.status) {
+    case "completed":
+      return { label: "Completed", detail: who ? `Done by ${who}` : undefined, tone: "success" };
+    case "rejected":
+      return { label: "Rejected", tone: "critical" };
+    case "in_progress":
+      return { label: "In progress", detail: who ? `${who} is working on it` : undefined, tone: "warning" };
+    case "waiting_parts":
+      return { label: "Waiting for parts", detail: who || undefined, tone: "action" };
+    case "assigned":
+      return { label: "Accepted", detail: who ? `${who} has the job` : undefined, tone: "info" };
+    case "pending_acceptance": {
+      const offer = workOrder.offer;
+      if (offer?.state === "waiting") {
+        const by = offer.replyBy
+          ? new Date(offer.replyBy).toLocaleString("en-GB", { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" })
+          : "";
+        return {
+          label: "Awaiting acceptance",
+          detail: `Offered to ${listNames(offer.names)}${by ? `. Reply due ${by}` : ""}`,
+          tone: "warning",
+        };
+      }
+      if (offer?.state === "no_answer") {
+        return { label: "Nobody accepted", detail: "Ask again or assign someone yourself", tone: "critical" };
+      }
+      if (who) return { label: "Awaiting acceptance", detail: `Offered to ${who}`, tone: "warning" };
+      return {
+        label: "Needs assigning",
+        detail: workOrder.team?.name ? `Not offered to ${workOrder.team.name} yet` : "No team or person chosen",
+        tone: "critical",
+      };
+    }
+    default:
+      return { label: formatWorkOrderStatus(workOrder.status), tone: workOrderStatusTone(workOrder.status) };
+  }
 }
 
 const workOrderAssigneeLabel = (workOrder: WorkOrder): string | null => {
@@ -172,7 +228,7 @@ const workOrderAssigneeLabel = (workOrder: WorkOrder): string | null => {
     .trim();
   if (contractorName) return contractorName;
   if (workOrder.contractor?.companyName) return workOrder.contractor.companyName;
-  if (workOrder.status === "pending_acceptance") return "Awaiting team acceptance";
+  if (workOrder.status === "pending_acceptance") return "Awaiting acceptance";
   return null;
 };
 
@@ -481,12 +537,36 @@ export default function Maintenance() {
 
   const runPipelineMutation = useMutation({
     mutationFn: async (requestId: string) => {
-      return apiRequest("POST", `/api/maintenance/${requestId}/run-assignment-pipeline`, {});
+      const res = await apiRequest("POST", `/api/maintenance/${requestId}/run-assignment-pipeline`, {});
+      return (await res.json()) as { offered?: boolean; memberName?: string; reason?: string };
     },
-    onSuccess: () => {
+    onSuccess: (result) => {
       queryClient.invalidateQueries({ queryKey: ["/api/work-orders"] });
       queryClient.invalidateQueries({ queryKey: ["/api/maintenance"] });
-      toast({ title: "Assignment pipeline ran" });
+      if (result.offered) {
+        toast({
+          title: result.memberName ? `Job offered to ${result.memberName}` : "Job offered",
+          description: "They have been emailed and texted. You'll be told if nobody accepts.",
+        });
+        return;
+      }
+      const why: Record<string, { title: string; description: string }> = {
+        no_team: {
+          title: "No team covers this type of repair",
+          description: "A job has been opened, but nobody was asked. Open it and choose who should do it.",
+        },
+        no_eligible_member: {
+          title: "Nobody in the team is free right now",
+          description: "A job has been opened, but nobody was asked. Open it and assign someone yourself.",
+        },
+        already_assigned: { title: "This job already has someone", description: "Nobody new was asked." },
+        waiting: { title: "Someone has already been asked", description: "They still have time to answer." },
+      };
+      const message = why[result.reason || ""] ?? {
+        title: "The job could not be offered",
+        description: "A job has been opened. Open it and assign someone yourself.",
+      };
+      toast({ ...message, variant: result.reason === "already_assigned" || result.reason === "waiting" ? "default" : "destructive" });
     },
     onError: (error: Error) => {
       toast({ title: "Could not assign", description: error.message, variant: "destructive" });
@@ -1260,7 +1340,7 @@ export default function Maintenance() {
   const workOrderStatusTabs = [
     { id: "all", label: "All", count: workOrderCounts.all },
     { id: "open", label: "Open", count: workOrderCounts.open },
-    { id: "pending_acceptance", label: "Pending", count: workOrderCounts.pending_acceptance },
+    { id: "pending_acceptance", label: "Awaiting acceptance", count: workOrderCounts.pending_acceptance },
     { id: "assigned", label: "Assigned", count: workOrderCounts.assigned },
     { id: "in_progress", label: "In progress", count: workOrderCounts.in_progress },
     { id: "waiting_parts", label: "Waiting parts", count: workOrderCounts.waiting_parts },
@@ -2014,7 +2094,7 @@ export default function Maintenance() {
                     <PortfolioTableHead className="h-9">Status</PortfolioTableHead>
                     <PortfolioTableHead className="h-9">Property</PortfolioTableHead>
                     <PortfolioTableHead className="h-9">Age</PortfolioTableHead>
-                    <PortfolioTableHead className="h-9">Assignee</PortfolioTableHead>
+                    <PortfolioTableHead className="h-9">Job</PortfolioTableHead>
                     <PortfolioTableHead className="h-9 text-right">Actions</PortfolioTableHead>
                   </PortfolioTableRow>
                 </PortfolioTableHeader>
@@ -2103,9 +2183,25 @@ export default function Maintenance() {
                           {daysOpenLabel(request.createdAt)}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5 text-sm">
-                          {request.assignedToUser
-                            ? `${request.assignedToUser.firstName} ${request.assignedToUser.lastName}`
-                            : "—"}
+                          {linkedWorkOrder ? (
+                            (() => {
+                              const stage = workOrderStage(linkedWorkOrder);
+                              return (
+                                <div className="min-w-[9rem] max-w-[15rem]" data-testid={`text-job-stage-${request.id}`}>
+                                  <StatusPill tone={stage.tone}>{stage.label}</StatusPill>
+                                  {stage.detail ? (
+                                    <p className="mt-1 text-xs text-muted-foreground">{stage.detail}</p>
+                                  ) : null}
+                                </div>
+                              );
+                            })()
+                          ) : request.assignedToUser ? (
+                            `${request.assignedToUser.firstName} ${request.assignedToUser.lastName}`
+                          ) : request.status === "completed" || request.status === "closed" ? (
+                            "—"
+                          ) : (
+                            <span className="text-xs text-muted-foreground">No job opened yet</span>
+                          )}
                         </PortfolioTableCell>
                         <PortfolioTableCell className="py-2.5">
                           <div className="flex flex-wrap items-center justify-end gap-y-1 gap-x-0.5">
@@ -2171,6 +2267,7 @@ export default function Maintenance() {
                                 className="ml-1 h-8 rounded-full px-3 text-xs"
                                 disabled={runPipelineMutation.isPending}
                                 onClick={() => runPipelineMutation.mutate(request.id)}
+                                title="Opens a job and offers it to the best available person in the matching team"
                                 data-testid={`button-auto-assign-${request.id}`}
                               >
                                 Auto-assign
@@ -2699,6 +2796,11 @@ export default function Maintenance() {
                               <CardDescription className="line-clamp-2">
                                 {workOrder.maintenanceRequest.description || "No description provided"}
                               </CardDescription>
+                              {workOrderStage(workOrder).detail ? (
+                                <p className="mt-2 text-sm font-medium text-foreground" data-testid={`text-work-order-stage-${workOrder.id}`}>
+                                  {workOrderStage(workOrder).detail}
+                                </p>
+                              ) : null}
                             </div>
                             <div className="flex items-center gap-1 shrink-0">
                               {(user?.role === "owner" ||
@@ -2716,10 +2818,12 @@ export default function Maintenance() {
                                 </Button>
                               )}
                               <StatusBadge
-                                tone={workOrderStatusTone(workOrder.status)}
+                                tone={workOrderStage(workOrder).tone}
                                 appearance="soft"
+                                className="normal-case"
+                                testId={`badge-work-order-stage-${workOrder.id}`}
                               >
-                                {formatWorkOrderStatus(workOrder.status)}
+                                {workOrderStage(workOrder).label}
                               </StatusBadge>
                               {(workOrder as any).authorisationStatus === "quote_required" ? (
                                 <Badge variant="outline" className="bg-amber-50 text-amber-900 border-amber-200">
@@ -3356,11 +3460,11 @@ function WorkOrderForm({
                     <RadioGroupItem value="auto" id="assign-auto" className="mt-1" />
                     <div className="space-y-0.5">
                       <Label htmlFor="assign-auto" className="font-medium cursor-pointer">
-                        Auto-assign to available team member
+                        Offer to the whole team
                       </Label>
                       <p className="text-sm text-muted-foreground">
-                        Notify all team members. The first member to accept will be assigned the
-                        work order.
+                        Everyone in the team who is free and has the right skills is emailed and
+                        texted. The first to accept gets the job.
                       </p>
                     </div>
                   </div>

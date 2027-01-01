@@ -171,6 +171,8 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
   const [notifyCriticalInApp, setNotifyCriticalInApp] = useState(true);
   const [notifyBriefingInApp, setNotifyBriefingInApp] = useState(true);
   const [emailDigestsEnabled, setEmailDigestsEnabled] = useState(false);
+  const [tenantFollowUp, setTenantFollowUp] = useState(false);
+  const [followUpHours, setFollowUpHours] = useState(24);
   const [morningEnabled, setMorningEnabled] = useState(false);
   const [urgentEnabled, setUrgentEnabled] = useState(false);
   const [morningHourEmail, setMorningHourEmail] = useState(8);
@@ -228,6 +230,8 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
     setNotifyCriticalInApp(rules.notifyCriticalInApp !== false);
     setNotifyBriefingInApp(rules.notifyBriefingInApp !== false);
     setEmailDigestsEnabled(rules.emailDigestsEnabled === true);
+    setTenantFollowUp(rules.stage1_tenant_coordination === true);
+    setFollowUpHours(Number(rules.stage1_routine_follow_up_hours) || 24);
   }, [status?.policy]);
 
   const { data: emailSettings } = useQuery<any>({
@@ -291,6 +295,8 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             notifyCriticalInApp,
             notifyBriefingInApp,
             emailDigestsEnabled,
+            stage1_tenant_coordination: tenantFollowUp,
+            stage1_routine_follow_up_hours: Math.max(1, Math.floor(followUpHours) || 24),
           },
         })
       ).json(),
@@ -750,8 +756,9 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             <CardHeader className={cn(ivyShellHeader, "px-4 py-3")}>
               <CardTitle className="text-base">Autonomy & limits</CardTitle>
               <CardDescription className="text-xs">
-                Employee or Autopilot. Autopilot is the default. Money, legal, and safety always go
-                to Decision Centre.
+                Autopilot (the default) assigns new repairs for you; Employee leaves that to staff.
+                Everything else works the same in both. Money, legal, and safety always go to
+                Decision Centre.
               </CardDescription>
             </CardHeader>
             <CardContent className="grid gap-4 p-4 md:grid-cols-2">
@@ -764,8 +771,8 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                     <SelectValue />
                   </SelectTrigger>
                   <SelectContent>
-                    <SelectItem value="autopilot">Autopilot (default)</SelectItem>
-                    <SelectItem value="employee">Employee</SelectItem>
+                    <SelectItem value="autopilot">Autopilot: repairs are assigned for you (default)</SelectItem>
+                    <SelectItem value="employee">Employee: staff assign repairs</SelectItem>
                   </SelectContent>
                 </Select>
               </Field>
@@ -885,6 +892,38 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
                   placeholder="e.g. Owner → Compliance for spend above limit"
                 />
               </Field>
+              <div className="space-y-3 md:col-span-2">
+                <SettingRow
+                  title="Tenant updates on repairs"
+                  description="When a tenant reports a repair, IVY tells them it has arrived (portal and email) and reminds your team if it is still open later. Press Save to apply."
+                  tip="Off by default. Applies to repairs reported from the tenant portal."
+                  control={
+                    <Switch
+                      checked={tenantFollowUp}
+                      onCheckedChange={setTenantFollowUp}
+                      disabled={disabled}
+                      aria-label="Send tenants an acknowledgement and remind the team about open repairs"
+                      data-testid="switch-ivy-tenant-follow-up"
+                    />
+                  }
+                />
+                {tenantFollowUp ? (
+                  <Field
+                    label="Remind the team after (hours)"
+                    tip="If the repair is still open after this many hours, the people who look after repairs get a notification."
+                  >
+                    <Input
+                      type="number"
+                      min={1}
+                      value={followUpHours}
+                      onChange={(e) => setFollowUpHours(Number(e.target.value) || 24)}
+                      disabled={disabled}
+                      className="max-w-[10rem]"
+                      data-testid="input-ivy-follow-up-hours"
+                    />
+                  </Field>
+                ) : null}
+              </div>
             </CardContent>
           </Card>
         </TabsContent>

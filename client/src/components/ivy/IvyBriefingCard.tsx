@@ -2,6 +2,7 @@ import type { ReactNode } from "react";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { Link } from "wouter";
 import {
+  Activity,
   CalendarClock,
   CheckCircle2,
   ChevronRight,
@@ -119,7 +120,7 @@ function SideSection({ title, children, testId }: { title: string; children: Rea
 }
 
 const sideRow =
-  "-mx-2 flex items-center justify-between gap-3 rounded-lg px-2 py-2 text-sm transition-colors hover:bg-primary/5";
+  "mt-2 flex items-center justify-between gap-3 rounded-lg border border-border bg-background/60 px-3 py-2 text-sm transition-colors hover:border-primary/40 hover:bg-primary/5";
 
 export function IvyBriefingCard() {
   const { toast } = useToast();
@@ -306,6 +307,14 @@ export function IvyBriefingCard() {
           </div>
         </div>
         <div className="flex items-center gap-1">
+          {enabled ? (
+            <Button size="sm" variant="ghost" className="h-9 text-muted-foreground" asChild>
+              <Link href="/ivy/activity" data-testid="link-ivy-activity">
+                <Activity className="mr-1.5 h-4 w-4" />
+                What IVY did
+              </Link>
+            </Button>
+          ) : null}
           {briefing?.id ? (
             <Button size="sm" variant="ghost" className="h-9 text-muted-foreground" asChild>
               <a href="/api/ivy/briefing/export?format=md" download="ivy-briefing.md">
@@ -333,9 +342,13 @@ export function IvyBriefingCard() {
           Press Refresh to try again. Your lists below are not affected.
         </p>
       ) : (
-        <div className="grid gap-x-6 gap-y-5 px-4 pb-5 pt-4 sm:px-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
-          <section data-testid="ivy-briefing-items" className="min-w-0">
-            <h3 className="mb-2 text-sm font-semibold text-foreground">Start with these</h3>
+        <>
+        {/* The title sits above both columns, so the first row and the side box start level. */}
+        <h3 id="ivy-briefing-items-title" className="px-4 pt-4 text-sm font-semibold text-foreground sm:px-6">
+          Start with these
+        </h3>
+        <div className="grid gap-x-6 gap-y-5 px-4 pb-5 pt-2 sm:px-6 lg:grid-cols-[minmax(0,1.8fr)_minmax(0,1fr)]">
+          <section data-testid="ivy-briefing-items" aria-labelledby="ivy-briefing-items-title" className="min-w-0">
             {isLoading ? (
               <div className="space-y-2">
                 {Array.from({ length: 5 }).map((_, i) => (
@@ -423,6 +436,7 @@ export function IvyBriefingCard() {
             </div>
           )}
         </div>
+        </>
       )}
     </section>
   );

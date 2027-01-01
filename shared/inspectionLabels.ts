@@ -57,7 +57,7 @@ const MAINTENANCE_STATUS_LABELS: Record<string, string> = {
 };
 
 const WORK_ORDER_STATUS_LABELS: Record<string, string> = {
-  pending_acceptance: "Awaiting team acceptance",
+  pending_acceptance: "Awaiting acceptance",
   assigned: "Assigned",
   in_progress: "In progress",
   waiting_parts: "Waiting parts",

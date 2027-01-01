@@ -53,6 +53,30 @@ export function resolveIvyPageContext(location: string): IvyPageContext {
   };
 }
 
+/** Link to IVY's activity for the page the user is on: one record's steps, else that area, else everything. */
+export function ivyActivityHrefForPage(page: IvyPageContext): string {
+  const recordTypes = ["maintenance", "work_order", "inspection", "property", "communications"];
+  if (page.contextId && recordTypes.includes(page.contextType)) {
+    return `/ivy/activity?record=${page.contextType}:${encodeURIComponent(page.contextId)}`;
+  }
+  const area = ivyActivityAreaForPage(page);
+  return area ? `/ivy/activity?area=${area}` : "/ivy/activity";
+}
+
+/** Which filter of the IVY Activity page matches the page the user is on ("" = show everything). */
+export function ivyActivityAreaForPage(page: IvyPageContext): string {
+  const where = `${page.pageKey || ""} ${page.contextType || ""} ${page.path || ""}`.toLowerCase();
+  if (/inventory|asset|stock/.test(where)) return "stock";
+  if (/compliance|hmo/.test(where)) return "compliance";
+  if (/maintenance|work[_-]?order/.test(where)) return "repairs";
+  if (/inspection|comparison/.test(where)) return "inspections";
+  if (/rent|finance|arrears/.test(where)) return "rent";
+  if (/communication|inbox/.test(where)) return "messages";
+  if (/decision/.test(where)) return "decisions";
+  if (/watch/.test(where)) return "alerts";
+  return "";
+}
+
 /** Default Ask suggestion chips for a page context / key. */
 export function defaultAskChips(contextTypeOrKey: string): string[] {
   // Prefer matching by resolving a synthetic path from known types

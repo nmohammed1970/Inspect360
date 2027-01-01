@@ -608,12 +608,12 @@ export const ChatThread = ({
     <div className={cn("flex min-h-0 flex-1 flex-col", className)}>
       <header
         className={cn(
-          "flex items-start gap-2 border-b bg-white/70",
-          compact ? "px-2 py-2" : "flex-wrap gap-3 px-4 py-3",
+          "flex gap-2 border-b bg-white/70",
+          compact ? "items-start px-2 py-2" : "flex-wrap items-center gap-3 px-5 py-3",
         )}
       >
         {headerLeading}
-        <Avatar className={cn("mt-0.5", compact ? "h-8 w-8" : "h-10 w-10")}>
+        <Avatar className={cn("shrink-0", compact ? "mt-0.5 h-8 w-8" : "h-10 w-10")}>
           <AvatarImage
             src={conversationAvatarSrc(activeConversation, peers[0])}
           />
@@ -628,46 +628,34 @@ export const ChatThread = ({
             </p>
           ) : (
             <>
-              {!compact ? (
-                <p className="text-xs font-semibold text-muted-foreground">
-                  {isMaintenanceThread ? "Maintenance discussion" : "Direct chat"}
+              <div className="flex min-w-0 items-center gap-2">
+                <p
+                  className={cn(
+                    "min-w-0 truncate font-semibold text-[color:var(--brand-navy)]",
+                    compact ? "text-sm" : "text-[15px]",
+                  )}
+                >
+                  {activeConversation?.title || "Conversation"}
                 </p>
-              ) : null}
-              <p
-                className={cn(
-                  "text-sm font-semibold text-[color:var(--brand-navy)]",
-                  compact ? "truncate" : "line-clamp-2",
-                )}
-              >
-                {activeConversation?.title || "Conversation"}
-              </p>
+                {isMaintenanceThread && !compact && maintenanceMeta?.status ? (
+                  <StatusPill
+                    tone={maintenanceRequestStatusTone(maintenanceMeta.status)}
+                    className="shrink-0"
+                  >
+                    {humanizeMaintenanceStatus(maintenanceMeta.status)}
+                  </StatusPill>
+                ) : null}
+              </div>
               {typingLabel ? (
                 <p className="truncate text-xs text-muted-foreground">{typingLabel}</p>
               ) : isMaintenanceThread && !compact ? (
                 maintenanceMeta ? (
-                  <div className="mt-2 flex min-w-0 flex-wrap items-center gap-x-4 gap-y-1 text-xs">
-                    <span className="min-w-0 break-words">
-                      <span className="text-muted-foreground">Property </span>
-                      <span className="font-medium text-foreground">
-                        {maintenanceMeta.propertyLabel || "No property linked"}
-                      </span>
-                    </span>
-                    {maintenanceMeta.reference ? (
-                      <span>
-                        <span className="text-muted-foreground">Reference </span>
-                        <span className="font-medium text-foreground">
-                          {maintenanceMeta.reference}
-                        </span>
-                      </span>
-                    ) : null}
-                    {maintenanceMeta.status ? (
-                      <StatusPill tone={maintenanceRequestStatusTone(maintenanceMeta.status)}>
-                        {humanizeMaintenanceStatus(maintenanceMeta.status)}
-                      </StatusPill>
-                    ) : null}
-                  </div>
+                  <p className="mt-0.5 truncate text-xs text-muted-foreground">
+                    {maintenanceMeta.propertyLabel || "No property linked"}
+                    {maintenanceMeta.reference ? ` · ${maintenanceMeta.reference}` : ""}
+                  </p>
                 ) : (
-                  <p className="mt-1 text-xs text-muted-foreground">
+                  <p className="mt-0.5 text-xs text-muted-foreground">
                     Request details unavailable
                   </p>
                 )
@@ -819,21 +807,14 @@ export const ChatThread = ({
               <Loader2 className="h-5 w-5 animate-spin" />
             </div>
           ) : messages.length === 0 ? (
-            <div className="mx-auto mt-8 max-w-md rounded-xl border bg-background px-5 py-6 text-center shadow-sm">
+            <div className={cn("mx-auto max-w-sm text-center", compact ? "mt-6" : "mt-16")}>
               <p className="text-sm font-semibold text-[color:var(--brand-navy)]">
                 No messages yet
               </p>
               <p className="mt-1 text-sm text-muted-foreground">
                 {isMaintenanceThread
-                  ? `Use this discussion for ${activeConversation?.title || "this request"}${
-                      maintenanceMeta?.propertyLabel
-                        ? ` at ${maintenanceMeta.propertyLabel}`
-                        : ""
-                    }. Everyone in the conversation can read the messages.`
+                  ? "Write the first message about this request below. Everyone in the conversation can read it."
                   : "Start the conversation with a short hello."}
-              </p>
-              <p className="mt-2 text-xs text-muted-foreground">
-                Type in the message box at the bottom, then send.
               </p>
             </div>
           ) : (
@@ -1095,9 +1076,10 @@ export const ChatThread = ({
       <div
         className={cn(
           "border-t bg-white/70",
-          compact ? "p-2" : "px-4 py-3",
+          compact ? "p-2" : "px-5 py-3",
           dragOver && "bg-primary/5 ring-2 ring-inset ring-primary/30",
         )}
+        data-messaging-composer
         onDragOver={(e) => {
           e.preventDefault();
           setDragOver(true);

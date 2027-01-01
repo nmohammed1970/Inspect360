@@ -12,8 +12,6 @@ const {
   tryRouteCreateInspection,
   tryRouteCreateMaintenance,
   tryRouteCreateProperty,
-  tryRouteDeleteBlock,
-  tryRouteDeleteProperty,
   tryRouteUpdateProperty,
 } = await import("./intentRouter");
 const { evaluateAskGuardrails, isCrudActIntent } = await import("./askGuardrails");
@@ -57,7 +55,7 @@ const properties = [
   assert.ok(isActCrudIntent("add unit for me in the block A, with name TEmp unit"));
   assert.ok(isActCrudIntent("create maintenance for unit Flat 2 titled boiler leak"));
   assert.ok(isActCrudIntent("schedule check in inspection for block A"));
-  assert.ok(isActCrudIntent("delete block b"));
+  assert.ok(!isActCrudIntent("delete block b"));
   assert.ok(!isActCrudIntent("How many units are vacant?"));
   assert.ok(!isActCrudIntent("add a contact"));
   assert.ok(isCrudActIntent("raise repair on property Flat 2"));
@@ -74,10 +72,8 @@ const properties = [
   for (const t of [
     "create_property",
     "update_property",
-    "delete_property",
     "create_block",
     "update_block",
-    "delete_block",
     "create_maintenance",
     "create_inspection",
   ]) {
@@ -134,10 +130,14 @@ const properties = [
 }
 
 {
-  const routed = tryRouteDeleteProperty("delete unit TEmp unit", {}, properties);
-  assert.ok(routed);
-  assert.equal(routed!.needsInput, undefined);
-  assert.equal(routed!.params.propertyId, "prop-1");
+  // IVY never deletes a property or block: it refuses and there is no action for it.
+  assert.equal(detectForbiddenCrudDomain("delete unit TEmp unit"), "deleting");
+  assert.equal(detectForbiddenCrudDomain("please remove the empty block B"), "deleting");
+  assert.equal(detectForbiddenCrudDomain("delete the inspection for Flat 2"), null);
+  assert.equal(getActionDefinition("delete_property"), undefined);
+  assert.equal(getActionDefinition("delete_block"), undefined);
+  const { isActionPermitted } = await import("./policyService");
+  assert.equal(isActionPermitted({ permittedActionsJson: ["delete_block"] }, "delete_block"), false);
 }
 
 {
@@ -157,12 +157,6 @@ const properties = [
   const routed = tryRouteCreateBlock("create block named North Wing", {});
   assert.ok(routed);
   assert.ok(routed!.needsInput?.some((f) => f.field === "address"));
-}
-
-{
-  const routed = tryRouteDeleteBlock("delete block b", {}, blocks);
-  assert.ok(routed);
-  assert.equal(routed!.params.blockId, "block-b-id");
 }
 
 {

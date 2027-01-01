@@ -17,6 +17,43 @@ import {
   requireWorkOrderInOrg,
 } from "./orgGuard";
 import type { ActionDefinition } from "./types";
+import { and, asc, eq, inArray, lt } from "drizzle-orm";
+import { db } from "../../db";
+import { rentPeriods } from "@shared/schema";
+import { ivyRentReminderSuppressions } from "@shared/ivySchema";
+
+/** Unpaid rent that is past its due date, oldest first. */
+async function overdueRentPeriods(organizationId: string, where: { propertyId?: string; rentPeriodId?: string }) {
+  if (!where.propertyId && !where.rentPeriodId) {
+    throw new ActionDeniedError("Say which property the rent is for", 400);
+  }
+  return db
+    .select()
+    .from(rentPeriods)
+    .where(
+      and(
+        eq(rentPeriods.organizationId, organizationId),
+        inArray(rentPeriods.status, ["due", "partial"]),
+        lt(rentPeriods.dueDate, new Date()),
+        where.rentPeriodId ? eq(rentPeriods.id, where.rentPeriodId) : eq(rentPeriods.propertyId, where.propertyId!),
+      ),
+    )
+    .orderBy(asc(rentPeriods.dueDate));
+}
+
+/** Rent in dispute or under a payment arrangement is not chased. */
+async function rentReminderPaused(organizationId: string, rentPeriodId: string) {
+  const rows = await db
+    .select({ activeUntil: ivyRentReminderSuppressions.activeUntil })
+    .from(ivyRentReminderSuppressions)
+    .where(
+      and(
+        eq(ivyRentReminderSuppressions.organizationId, organizationId),
+        eq(ivyRentReminderSuppressions.rentPeriodId, rentPeriodId),
+      ),
+    );
+  return rows.some((row) => !row.activeUntil || row.activeUntil > new Date());
+}
 import { BillingError } from "../../billing/billingErrors";
 import { validateInspectionAssignee } from "../../inspectionAssignee";
 import { withTemplateAiMeta } from "@shared/inspectionNoteSections";
@@ -171,7 +208,7 @@ export const actionDefinitions: ActionDefinition[] = [
               type: "inspection",
               id: String(p.linkedInspectionId),
               label: "Inspection",
-              href: `/inspections/${p.linkedInspectionId}`,
+              href: `/inspections/${p.linkedInspectionId}/capture`,
             }
           : null,
         p.linkedCommunicationCaseId
@@ -302,7 +339,7 @@ export const actionDefinitions: ActionDefinition[] = [
         domainRefs: context.overdueInspectionsList.map((i) => ({
           type: "inspection",
           id: String(i.id),
-          href: String(i.href || `/inspections/${i.id}`),
+          href: String(i.href || `/inspections/${i.id}/capture`),
         })),
         data: { items: context.overdueInspectionsList },
       };
@@ -563,7 +600,7 @@ export const actionDefinitions: ActionDefinition[] = [
       return {
         ok: true,
         message: `Inspection assigned to ${[validated.user.firstName, validated.user.lastName].filter(Boolean).join(" ") || validated.user.email}`,
-        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}` }],
+        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}/capture` }],
       };
     },
   },
@@ -588,7 +625,7 @@ export const actionDefinitions: ActionDefinition[] = [
       return {
         ok: true,
         message: `Inspection status → ${p.status}`,
-        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}` }],
+        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}/capture` }],
       };
     },
   },
@@ -611,7 +648,7 @@ export const actionDefinitions: ActionDefinition[] = [
       return {
         ok: true,
         message: "Inspection scheduled",
-        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}` }],
+        domainRefs: [{ type: "inspection", id: updated.id, href: `/inspections/${updated.id}/capture` }],
       };
     },
   },
@@ -931,47 +968,125 @@ export const actionDefinitions: ActionDefinition[] = [
   },
   {
     type: "propose_rent_reminder",
-    label: "Propose rent reminder",
-    description: "Create a reminder proposal only — no outbound send",
+    label: "Send rent reminder",
+    description:
+      "Email and text the tenant about overdue rent now (Decision Centre approval required). Overdue rent is also reminded once a day automatically when rent reminders are switched on.",
     risk: "financial",
     paramsSchema: z.object({
       propertyId: z.string().optional(),
+      rentPeriodId: z.string().optional(),
       tenantLabel: z.string().optional(),
       amountMinor: z.number().int().nonnegative().optional(),
       note: z.string().max(1000).optional(),
     }),
     execute: async (ctx) => {
+      const p = ctx.params as { propertyId?: string; rentPeriodId?: string };
+      const overdue = await overdueRentPeriods(ctx.organizationId, p);
+      const period = overdue[0];
+      if (!period) {
+        throw new ActionDeniedError("There is no overdue rent to remind about for this property", 409);
+      }
+      if (await rentReminderPaused(ctx.organizationId, period.id)) {
+        throw new ActionDeniedError(
+          "Reminders for this rent are paused because it is in dispute or has a payment arrangement",
+          409,
+        );
+      }
+      const { sendManualRentReminder } = await import("../../propertyFinanceService");
+      const result = await sendManualRentReminder(ctx.organizationId, period.id);
+      if (!result.ok) throw new ActionDeniedError(result.message, result.status);
       return {
         ok: true,
-        message: "Rent reminder proposal logged — no message sent",
-        data: { proposal: ctx.params, sent: false },
+        message: "Rent reminder sent to the tenant",
+        data: { sent: true, rentPeriodId: period.id },
+        domainRefs: [{ type: "property", id: period.propertyId, href: `/properties/${period.propertyId}` }],
       };
     },
   },
   {
     type: "rent_change",
     label: "Change rent",
-    description: "Rent change — Decision Centre only",
+    description:
+      "Open a rent review with the new amount (Decision Centre approval required). The rent itself only changes when the review is completed in Rent.",
     risk: "financial",
     paramsSchema: z.object({
       propertyId: z.string().min(1),
       newRentMinor: z.number().int().positive(),
+      effectiveDate: z.string().optional(),
     }),
-    execute: async () => {
-      throw new ActionDeniedError("Rent changes require Decision Centre approval and are not auto-applied", 403);
+    execute: async (ctx) => {
+      const p = ctx.params as { propertyId: string; newRentMinor: number; effectiveDate?: string };
+      const property = await requirePropertyInOrg(p.propertyId, ctx.organizationId);
+      const { rentAccounts } = await import("@shared/rentSchema");
+      const [account] = await db
+        .select({ id: rentAccounts.id })
+        .from(rentAccounts)
+        .where(
+          and(
+            eq(rentAccounts.organizationId, ctx.organizationId),
+            eq(rentAccounts.propertyId, property.id),
+            eq(rentAccounts.status, "active"),
+          ),
+        )
+        .limit(1);
+      if (!account) {
+        throw new ActionDeniedError(`“${property.name}” has no active rent account, so its rent cannot be reviewed`, 409);
+      }
+      const { createRentReview } = await import("../../rent/reviews");
+      const { review, assessment } = await createRentReview(ctx.organizationId, account.id, {
+        proposedAmountMinor: p.newRentMinor,
+        proposedEffectiveDate: p.effectiveDate,
+        actorUserId: ctx.userId,
+      });
+      return {
+        ok: true,
+        message: assessment.eligible
+          ? `Rent review opened for “${property.name}”. The rent changes only when the review is completed in Rent.`
+          : `Rent review opened for “${property.name}”, but it needs checking first: ${assessment.reasons.join("; ")}`,
+        data: { reviewId: review.id, eligible: assessment.eligible },
+        domainRefs: [{ type: "property", id: property.id, href: `/properties/${property.id}` }],
+      };
     },
   },
   {
     type: "payment_arrangement",
     label: "Payment arrangement",
-    description: "Payment arrangement — Decision Centre only",
+    description:
+      "Record a payment arrangement for overdue rent and pause rent reminders while it runs (Decision Centre approval required)",
     risk: "financial",
     paramsSchema: z.object({
       propertyId: z.string().min(1),
-      terms: z.string().min(1),
+      terms: z.string().min(1).max(1000),
+      /** How long reminders stay paused. */
+      pauseDays: z.number().int().min(1).max(180).optional(),
     }),
-    execute: async () => {
-      throw new ActionDeniedError("Payment arrangements require Decision Centre approval", 403);
+    execute: async (ctx) => {
+      const p = ctx.params as { propertyId: string; terms: string; pauseDays?: number };
+      const property = await requirePropertyInOrg(p.propertyId, ctx.organizationId);
+      const overdue = await overdueRentPeriods(ctx.organizationId, { propertyId: property.id });
+      if (!overdue.length) {
+        throw new ActionDeniedError(`“${property.name}” has no overdue rent to make an arrangement for`, 409);
+      }
+      const days = p.pauseDays ?? 30;
+      const activeUntil = new Date(Date.now() + days * 86_400_000);
+      const { createRentReminderSuppression } = await import("../portfolioCoordinationService");
+      for (const period of overdue) {
+        await createRentReminderSuppression({
+          organizationId: ctx.organizationId,
+          rentPeriodId: period.id,
+          tenantAssignmentId: period.tenantAssignmentId,
+          kind: "payment_arrangement",
+          reason: p.terms,
+          activeUntil,
+          createdByUserId: ctx.userId,
+        });
+      }
+      return {
+        ok: true,
+        message: `Payment arrangement recorded for “${property.name}”. Rent reminders are paused for ${days} days.`,
+        data: { rentPeriods: overdue.length, pausedUntil: activeUntil.toISOString() },
+        domainRefs: [{ type: "property", id: property.id, href: `/properties/${property.id}` }],
+      };
     },
   },
 
@@ -1133,62 +1248,6 @@ export const actionDefinitions: ActionDefinition[] = [
     },
   },
   {
-    type: "delete_block",
-    label: "Delete block",
-    description: "Delete an empty block/building (blocked if properties or tenants remain)",
-    risk: "low",
-    paramsSchema: z.object({
-      blockId: z.string().min(1),
-    }),
-    buildPreview: (p) => ({
-      title: "Delete block",
-      affected: [
-        {
-          type: "block",
-          id: String(p.blockId),
-          label: `Block ${p.blockId}`,
-          href: `/blocks/${p.blockId}`,
-        },
-      ],
-      rationale: "Delete block if it has no properties, pending inspections, or active tenants",
-    }),
-    execute: async (ctx) => {
-      const p = ctx.params as { blockId: string };
-      const block = await requireBlockInOrg(p.blockId, ctx.organizationId);
-      const blockProperties = await storage.getPropertiesByBlock(block.id);
-      if (blockProperties.length > 0) {
-        throw new ActionDeniedError(
-          `Block “${block.name}” has ${blockProperties.length} propert${blockProperties.length === 1 ? "y" : "ies"}. Remove them before deleting.`,
-          409,
-        );
-      }
-      const blockInspections = await storage.getInspectionsByBlock(block.id);
-      const pending = blockInspections.filter(
-        (i) => i.status === "scheduled" || i.status === "in_progress",
-      );
-      if (pending.length > 0) {
-        throw new ActionDeniedError(
-          `Block “${block.name}” has pending inspections. Complete or cancel them first.`,
-          409,
-        );
-      }
-      const tenantStats = await storage.getBlockTenantStats(block.id);
-      if (tenantStats.occupiedUnits > 0) {
-        throw new ActionDeniedError(
-          `Block “${block.name}” has active tenants. Remove tenant assignments first.`,
-          409,
-        );
-      }
-      await storage.deleteBlock(block.id);
-      return {
-        ok: true,
-        message: `Deleted block “${block.name}”`,
-        domainRefs: [{ type: "block", id: block.id, href: "/blocks" }],
-        data: { blockId: block.id, name: block.name },
-      };
-    },
-  },
-  {
     type: "update_property",
     label: "Update property (unit)",
     description: "Update safe property/unit fields (name, address, type, block, notes)",
@@ -1245,64 +1304,6 @@ export const actionDefinitions: ActionDefinition[] = [
         message: `Updated property/unit “${property.name}”`,
         domainRefs: [{ type: "property", id: property.id, href: `/properties/${property.id}` }],
         data: { propertyId: property.id },
-      };
-    },
-  },
-  {
-    type: "delete_property",
-    label: "Delete property (unit)",
-    description: "Delete a property/unit when it has no active tenants or pending inspections",
-    risk: "low",
-    paramsSchema: z.object({
-      propertyId: z.string().min(1),
-    }),
-    buildPreview: (p) => ({
-      title: "Delete property/unit",
-      affected: [
-        {
-          type: "property",
-          id: String(p.propertyId),
-          label: `Property ${p.propertyId}`,
-          href: `/properties/${p.propertyId}`,
-        },
-      ],
-      rationale: "Delete property/unit if unused",
-    }),
-    execute: async (ctx) => {
-      const p = ctx.params as { propertyId: string };
-      const property = await requirePropertyInOrg(p.propertyId, ctx.organizationId);
-      const tenantAssignments = await storage.getTenantAssignmentsByProperty(
-        property.id,
-        ctx.organizationId,
-      );
-      const activeTenants = (tenantAssignments || []).filter((ta: any) => {
-        const raw = ta?.assignment?.isActive ?? ta?.isActive ?? ta?.is_active;
-        if (raw === false || raw === 0 || raw === "false" || raw === "f") return false;
-        if (raw === true || raw === 1 || raw === "true" || raw === "t") return true;
-        return ta?.status === "active" || ta?.status === "current" || raw == null;
-      });
-      if (activeTenants.length > 0) {
-        throw new ActionDeniedError(
-          `Property/unit “${property.name}” has active tenants. Remove them before deleting.`,
-          409,
-        );
-      }
-      const inspections = await storage.getInspectionsByProperty(property.id);
-      const pending = (inspections || []).filter(
-        (i) => i.status === "scheduled" || i.status === "in_progress",
-      );
-      if (pending.length > 0) {
-        throw new ActionDeniedError(
-          `Property/unit “${property.name}” has pending inspections. Complete or cancel them first.`,
-          409,
-        );
-      }
-      await storage.deleteProperty(property.id);
-      return {
-        ok: true,
-        message: `Deleted property/unit “${property.name}”`,
-        domainRefs: [{ type: "property", id: property.id, href: "/properties" }],
-        data: { propertyId: property.id, name: property.name },
       };
     },
   },
@@ -1548,7 +1549,7 @@ export const actionDefinitions: ActionDefinition[] = [
       return {
         ok: true,
         message: `Created ${inspection.type} inspection`,
-        domainRefs: [{ type: "inspection", id: inspection.id, href: `/inspections/${inspection.id}` }],
+        domainRefs: [{ type: "inspection", id: inspection.id, href: `/inspections/${inspection.id}/capture` }],
         data: { inspectionId: inspection.id, inspectorId: validated.user.id },
       };
     },

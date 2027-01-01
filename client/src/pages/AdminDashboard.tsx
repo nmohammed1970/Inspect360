@@ -23,6 +23,7 @@ import {
   Banknote,
   MessageSquare,
   ClipboardList,
+  Settings2,
 } from "lucide-react";
 import {
   Table,
@@ -41,6 +42,7 @@ import {
   DialogFooter,
 } from "@/components/ui/dialog";
 import { Label } from "@/components/ui/label";
+import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { cn } from "@/lib/utils";
 import { reportTableClass } from "@/components/data-table";
 import { pagePad, textBreak, textTruncate, formGrid2, tabsListScroll, dialogContentBase, dialogFooterSticky } from "@/lib/responsive";
@@ -148,9 +150,36 @@ function getOrganizationLabel(instance: InstanceRow): string {
   return instance.owner?.email?.trim() || instance.brandingName?.trim() || instance.name?.trim() || "Unnamed";
 }
 
+type AccountFilter = "all" | "trial" | "expiring" | "expired" | "disabled";
+
+const ACCOUNT_FILTERS: { id: AccountFilter; label: string; hint: string }[] = [
+  { id: "all", label: "All accounts", hint: "Every company" },
+  { id: "trial", label: "On trial", hint: "Trial still running" },
+  { id: "expiring", label: "Expiring soon", hint: "Trial or credits end shortly" },
+  { id: "expired", label: "Expired", hint: "Locked until renewed" },
+  { id: "disabled", label: "Disabled", hint: "Switched off by an admin" },
+];
+
+function matchesAccountFilter(instance: InstanceRow, filter: AccountFilter): boolean {
+  const code = instance.entitlement?.code ?? "";
+  switch (filter) {
+    case "trial":
+      return code === "TRIAL_ACTIVE" || code === "TRIAL_EXPIRING";
+    case "expiring":
+      return code.endsWith("_EXPIRING");
+    case "expired":
+      return instance.entitlement?.locked === true || code.endsWith("_EXPIRED");
+    case "disabled":
+      return instance.isActive === false;
+    default:
+      return true;
+  }
+}
+
 export default function AdminDashboard() {
   const { toast } = useToast();
   const [searchQuery, setSearchQuery] = useState("");
+  const [accountFilter, setAccountFilter] = useState<AccountFilter>("all");
   const [selectedInstance, setSelectedInstance] = useState<InstanceRow | null>(null);
   const [manageOpen, setManageOpen] = useState(false);
   const [activeTab, setActiveTab] = useState("credits");
@@ -246,9 +275,21 @@ export default function AdminDashboard() {
     refetchInterval: manageOpen ? 30000 : false,
   });
 
+  // Hide orphan orgs with no owner account (e.g. leftover Acme Property test rows)
+  const ownedInstances = useMemo(
+    () => instances.filter((instance) => !!instance.owner?.id || !!instance.owner?.email),
+    [instances],
+  );
+  const filterCounts = useMemo(
+    () =>
+      Object.fromEntries(
+        ACCOUNT_FILTERS.map((f) => [f.id, ownedInstances.filter((instance) => matchesAccountFilter(instance, f.id)).length]),
+      ) as Record<AccountFilter, number>,
+    [ownedInstances],
+  );
+
   const filteredInstances = useMemo(() => {
-    // Hide orphan orgs with no owner account (e.g. leftover Acme Property test rows)
-    const withOwner = instances.filter((instance) => !!instance.owner?.id || !!instance.owner?.email);
+    const withOwner = ownedInstances.filter((instance) => matchesAccountFilter(instance, accountFilter));
     const q = searchQuery.trim().toLowerCase();
     if (!q) return withOwner;
     return withOwner.filter(
@@ -260,7 +301,7 @@ export default function AdminDashboard() {
         instance.owner?.firstName?.toLowerCase().includes(q) ||
         instance.owner?.lastName?.toLowerCase().includes(q)
     );
-  }, [instances, searchQuery]);
+  }, [ownedInstances, accountFilter, searchQuery]);
 
   const liveBalance = selectedInstance
     ? instances.find((i) => i.id === selectedInstance.id)?.creditBalance ?? selectedInstance.creditBalance
@@ -688,7 +729,7 @@ export default function AdminDashboard() {
       <div className="min-h-[50vh] flex items-center justify-center">
         <div className="text-center space-y-3">
           <Loader2 className="h-10 w-10 animate-spin mx-auto text-primary" />
-          <p className="text-muted-foreground">Loading instances…</p>
+          <p className="text-muted-foreground">Loading accounts…</p>
         </div>
       </div>
     );
@@ -699,7 +740,7 @@ export default function AdminDashboard() {
       <div className={cn("container mx-auto min-w-0", pagePad)}>
         <Alert variant="destructive">
           <AlertCircle className="h-4 w-4" />
-          <AlertTitle>Could not load instances</AlertTitle>
+          <AlertTitle>Could not load accounts</AlertTitle>
           <AlertDescription className="flex items-center justify-between gap-4 flex-wrap">
             <span className={textBreak}>{(error as Error)?.message || "Something went wrong."}</span>
             <Button variant="outline" size="sm" onClick={() => refetch()}>
@@ -716,81 +757,123 @@ export default function AdminDashboard() {
     <div className={cn("container mx-auto min-w-0 space-y-4 md:space-y-6", pagePad)}>
       <PageHeader
         icon={Building2}
-        title="Instances"
-        description="Assign credits and modules per organization. Operators can view status but cannot purchase or self-enable."
+        title="Customer accounts"
+        description="Every company using Inspect360. Open Manage to change its credits, trial, modules or pricing."
         actions={
-          <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
-            {isFetching ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
-            Refresh
-          </Button>
+          <>
+            <Popover>
+              <PopoverTrigger asChild>
+                <Button variant="outline" size="sm" data-testid="button-trial-settings">
+                  <Settings2 className="h-4 w-4 mr-2" />
+                  Trial length: {trialSetting?.days ?? defaultTrialDays} days
+                </Button>
+              </PopoverTrigger>
+              <PopoverContent align="end" className="w-80 space-y-3">
+                <div>
+                  <p className="text-sm font-semibold">Default trial length</p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    New companies start with this many days. To change one company, open Manage and add the days you want.
+                  </p>
+                </div>
+                <div className="flex items-end gap-2">
+                  <div className="space-y-1">
+                    <Label htmlFor="default-trial-days">Trial days</Label>
+                    <Input
+                      id="default-trial-days"
+                      type="number"
+                      min={1}
+                      max={365}
+                      value={defaultTrialDays}
+                      onChange={(e) => setDefaultTrialDays(e.target.value)}
+                      className="w-28"
+                      data-testid="input-default-trial-days"
+                    />
+                  </div>
+                  <Button
+                    type="button"
+                    disabled={saveDefaultTrialMutation.isPending}
+                    onClick={() => {
+                      const days = Number(defaultTrialDays);
+                      if (!Number.isInteger(days) || days < 1 || days > 365) {
+                        toast({ variant: "destructive", title: "Invalid trial length", description: "Enter a whole number from 1 to 365." });
+                        return;
+                      }
+                      saveDefaultTrialMutation.mutate(days);
+                    }}
+                    data-testid="button-save-default-trial-days"
+                  >
+                    {saveDefaultTrialMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
+                    Save
+                  </Button>
+                </div>
+              </PopoverContent>
+            </Popover>
+            <Button variant="outline" size="sm" onClick={() => refetch()} disabled={isFetching}>
+              {isFetching ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : <RefreshCw className="h-4 w-4 mr-2" />}
+              Refresh
+            </Button>
+          </>
         }
       />
 
-      <Card className="surface-glass surface-glass-hover shadow-card">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Default trial length</CardTitle>
-          <CardDescription>
-            New organizations start with this many days. To change one organization, open Manage and add the number of days you want.
-          </CardDescription>
-        </CardHeader>
-        <CardContent className="flex flex-col gap-3 sm:flex-row sm:items-end">
-          <div className="space-y-1">
-            <Label htmlFor="default-trial-days">Trial days</Label>
-            <Input
-              id="default-trial-days"
-              type="number"
-              min={1}
-              max={365}
-              value={defaultTrialDays}
-              onChange={(e) => setDefaultTrialDays(e.target.value)}
-              className="w-32"
-              data-testid="input-default-trial-days"
-            />
-          </div>
-          <Button
-            type="button"
-            disabled={saveDefaultTrialMutation.isPending}
-            onClick={() => {
-              const days = Number(defaultTrialDays);
-              if (!Number.isInteger(days) || days < 1 || days > 365) {
-                toast({ variant: "destructive", title: "Invalid trial length", description: "Enter a whole number from 1 to 365." });
-                return;
-              }
-              saveDefaultTrialMutation.mutate(days);
-            }}
-            data-testid="button-save-default-trial-days"
-          >
-            {saveDefaultTrialMutation.isPending ? <Loader2 className="h-4 w-4 mr-2 animate-spin" /> : null}
-            Save trial length
-          </Button>
-        </CardContent>
-      </Card>
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5" role="group" aria-label="Show accounts by status">
+        {ACCOUNT_FILTERS.map((f) => {
+          const selected = accountFilter === f.id;
+          return (
+            <button
+              key={f.id}
+              type="button"
+              aria-pressed={selected}
+              onClick={() => setAccountFilter(f.id)}
+              data-testid={`filter-accounts-${f.id}`}
+              className={cn(
+                "surface-glass rounded-xl border p-4 text-left shadow-card outline-none transition-colors hover:border-primary/40 focus-visible:ring-2 focus-visible:ring-ring",
+                selected ? "border-primary bg-primary/5" : "border-border",
+              )}
+            >
+              <div className="text-2xl font-semibold tabular-nums text-foreground">{filterCounts[f.id]}</div>
+              <div className="mt-1 text-sm font-medium text-foreground">{f.label}</div>
+              <div className="text-xs text-muted-foreground">{f.hint}</div>
+            </button>
+          );
+        })}
+      </div>
 
-      <Card className="surface-glass surface-glass-hover shadow-card">
-        <CardHeader className="pb-3">
-          <CardTitle className="text-base">Find an organization</CardTitle>
-          <CardDescription>Search by company name, owner name, or email</CardDescription>
-          </CardHeader>
-          <CardContent>
-          <div className="relative max-w-xl">
-            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
-              <Input
-              placeholder="Search instances…"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-                data-testid="input-search-instances"
-              />
-            </div>
-          </CardContent>
-        </Card>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="relative w-full max-w-md">
+          <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-muted-foreground" />
+          <Input
+            placeholder="Search by company, owner name or email"
+            aria-label="Search customer accounts"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            className="pl-10"
+            data-testid="input-search-instances"
+          />
+        </div>
+        <p className="text-sm text-muted-foreground" data-testid="text-account-count">
+          Showing {filteredInstances.length} of {ownedInstances.length}
+        </p>
+      </div>
 
       <Card className="surface-glass-panel shadow-card overflow-hidden">
           <CardContent className="p-0">
           {filteredInstances.length === 0 ? (
             <div className="text-center py-16 text-muted-foreground space-y-2">
               <Sparkles className="h-8 w-8 mx-auto opacity-40" />
-              <p>No instances match your search.</p>
+              <p>No accounts match. Try another search or status.</p>
+              {searchQuery || accountFilter !== "all" ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => {
+                    setSearchQuery("");
+                    setAccountFilter("all");
+                  }}
+                >
+                  Clear search and filter
+                </Button>
+              ) : null}
               </div>
             ) : (
             <Table className={cn(reportTableClass, "min-w-[960px]")}>

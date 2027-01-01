@@ -166,6 +166,26 @@ export async function disableEmailsFromToken(token: string) {
   return { ok: true, organizationId: payload.organizationId, userId: payload.userId };
 }
 
+/** Notes a sent summary for the Activity page. Never throws: a failed note must not cause a re-send. */
+async function noteDigestSent(
+  organizationId: string,
+  userId: string,
+  kind: "morning" | "urgent",
+  itemCount: number,
+) {
+  try {
+    await writeIvyAudit({
+      organizationId,
+      actorType: "ivy",
+      action: "ivy.email.digest_sent",
+      entityType: "ivy_email_settings",
+      after: { kind, userId, itemCount },
+    });
+  } catch (error) {
+    console.error("[ivy] could not note the sent email summary", error);
+  }
+}
+
 export async function processIvyEmails(now = new Date()) {
   const rows = await db
     .select()
@@ -250,6 +270,7 @@ export async function processIvyEmails(now = new Date()) {
             .where(eq(ivyEmailSettings.id, row.id));
           await sendEmail({ to: user.email, subject, html });
           sent += 1;
+          await noteDigestSent(row.organizationId, row.userId, "morning", items.length);
         } catch (e) {
           await db
             .update(ivyEmailSettings)
@@ -274,6 +295,7 @@ export async function processIvyEmails(now = new Date()) {
             .where(eq(ivyEmailSettings.id, row.id));
           await sendEmail({ to: user.email, subject, html });
           sent += 1;
+          await noteDigestSent(row.organizationId, row.userId, "urgent", items.length);
         } catch (e) {
           await db
             .update(ivyEmailSettings)

@@ -3,7 +3,7 @@
  * asks a question. Shared by the chat panel and the server so they agree.
  */
 
-export type ForbiddenCrudDomain = "contacts" | "team";
+export type ForbiddenCrudDomain = "contacts" | "team" | "deleting";
 
 const LEAD_IN =
   /^(?:(?:hi|hello|hey|ok|okay|so|and|also|please|thanks|ivy)\b[\s,.!-]*)+/;
@@ -20,6 +20,9 @@ const QUESTION_LEAD =
 
 const PORTFOLIO_NOUN =
   /\b(?:units?|propert(?:y|ies)|blocks?|buildings?|flats?|inspections?|maintenance|repairs?|work[\s-]?orders?|compliance|certificates?|tags?|cases?|liveflow)\b/;
+
+const DELETE_PLACE =
+  /\b(?:delete|remove)\s+(?:(?:the|this|that|my|our|a|an|empty|old|whole|entire)\s+)*(?:units?|propert(?:y|ies)|flats?|blocks?|buildings?)\b/;
 
 function normalise(message: string): string {
   return String(message || "")
@@ -43,7 +46,7 @@ export function isQuestionNotCommand(message: string): boolean {
   return text.endsWith("?") && !new RegExp(`^${CHANGE_VERB.source}`).test(text);
 }
 
-/** Contacts and team/staff accounts can never be changed by IVY. */
+/** Contacts and team/staff accounts can never be changed by IVY, and it never deletes a property or block. */
 export function detectForbiddenCrudDomain(message: string): ForbiddenCrudDomain | null {
   if (isQuestionNotCommand(message)) return null;
   const text = normalise(message);
@@ -52,6 +55,8 @@ export function detectForbiddenCrudDomain(message: string): ForbiddenCrudDomain 
   if (/\bcontacts?\b/.test(text) || /\b(?:address\s*book|directory)\b/.test(text)) {
     return "contacts";
   }
+  // "Delete block B", "remove the empty flat 2": deleting a property or block is for people only.
+  if (DELETE_PLACE.test(text)) return "deleting";
   if (
     /\b(?:staff|colleagues?|employees?\s+account|teams?|users?|members?|inspector\s+account|clerk\s+account|role|permissions?|password)\b/.test(
       text,
@@ -72,6 +77,9 @@ export function detectForbiddenCrudDomain(message: string): ForbiddenCrudDomain 
 export function formatForbiddenCrudReply(domain: ForbiddenCrudDomain): string {
   if (domain === "contacts") {
     return "I can't create, edit, or delete contacts. Use the Contacts page for that — it's outside what I'm allowed to change.";
+  }
+  if (domain === "deleting") {
+    return "I can't delete properties or blocks. Please delete it yourself from the Properties page, so nothing is removed by mistake.";
   }
   return "I can't manage team members, staff accounts, roles, or teams. Use Team settings for that — identity and access stay human-only.";
 }

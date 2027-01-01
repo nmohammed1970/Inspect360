@@ -189,7 +189,7 @@ export async function createOperationalCase(input: {
           ? "/maintenance"
           : input.caseType === "inspection"
             ? input.linkedInspectionId
-              ? `/inspections/${input.linkedInspectionId}`
+              ? `/inspections/${input.linkedInspectionId}/capture`
               : "/inspections"
             : input.caseType === "compliance"
               ? "/compliance"

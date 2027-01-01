@@ -693,6 +693,14 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     maintenanceDescription?: string;
     priority: string;
     propertyName?: string;
+    /** Street address of the property, or the block's when there is no property. */
+    address?: string;
+    /** The kind of repair, e.g. "Plumbing". */
+    category?: string;
+    /** When the repair was reported. */
+    reportedAt?: Date | null;
+    /** The company offering the job. */
+    companyName?: string;
     photoUrls?: string[];
     slaDue?: Date | null;
     costEstimate?: number | null;
@@ -704,7 +712,41 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
 }) {
   const { client, fromEmail } = await getUncachableResendClient();
   const { escapeHtml } = await import("./maintenance/notifyMaintenanceAdmins");
-  const subject = `Work order available: ${input.workOrder.maintenanceTitle}`.replace(/[\r\n]+/g, " ");
+  const job = input.workOrder;
+  const ukTime = (date: Date) =>
+    new Intl.DateTimeFormat("en-GB", { dateStyle: "long", timeStyle: "short", timeZone: "Europe/London" }).format(date);
+  const subject = `New job offer: ${job.maintenanceTitle}${job.propertyName ? ` at ${job.propertyName}` : ""}`.replace(/[\r\n]+/g, " ");
+  const from = job.companyName ? ` from ${job.companyName}` : "";
+  const intro = input.toWholeTeam
+    ? `A new job${from} is available for your maintenance team. The first person to accept gets it.`
+    : `You have been offered a new job${from}.`;
+  const afterDeadline = input.toWholeTeam
+    ? "After that time the offer closes."
+    : "If we don't hear from you by then, the job is offered to someone else.";
+  const priorityLabel = job.priority ? job.priority.charAt(0).toUpperCase() + job.priority.slice(1).replace(/_/g, " ") : "";
+  const facts: [string, string][] = [];
+  if (job.propertyName) facts.push(["Property", job.propertyName]);
+  if (job.address) facts.push(["Address", job.address]);
+  if (job.category) facts.push(["Type of repair", job.category]);
+  if (job.reportedAt) facts.push(["Reported", ukTime(new Date(job.reportedAt))]);
+  if (job.slaDue) facts.push(["Complete by", ukTime(new Date(job.slaDue))]);
+  if (job.costEstimate) facts.push(["Estimated cost", `£${(job.costEstimate / 100).toFixed(2)}`]);
+  const text = [
+    `Hi ${input.recipientName},`,
+    "",
+    intro,
+    `Please reply by ${input.replyBy}. ${afterDeadline}`,
+    "",
+    `Job: ${job.maintenanceTitle}`,
+    priorityLabel ? `Priority: ${priorityLabel}` : null,
+    ...facts.map(([label, value]) => `${label}: ${value}`),
+    job.maintenanceDescription ? `\nWhat needs doing:\n${job.maintenanceDescription}` : null,
+    "",
+    `See the job and accept or decline: ${input.acceptUrl}`,
+    "Opening the link does not assign the job. You must press Accept.",
+  ]
+    .filter((line) => line != null)
+    .join("\n");
   const priorityColors: Record<string, string> = {
     low: "#6b7280",
     medium: "#3b82f6",
@@ -719,7 +761,7 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     .slice(0, 4);
   const photoHtml = photos.length
     ? `<div style="margin-top:16px;">
-        <div style="font-weight:600;color:#555;margin-bottom:8px;">Photos</div>
+        <div style="font-weight:600;color:#555;margin-bottom:8px;">Photos of the problem</div>
         <div style="display:flex;flex-wrap:wrap;gap:8px;">
           ${photos
             .map(
@@ -737,25 +779,23 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
 <head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1.0"></head>
 <body style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Arial,sans-serif;line-height:1.6;color:#333;max-width:600px;margin:0 auto;padding:20px;background:#f5f5f5;">
   <div style="background:#fff;border-radius:8px;padding:32px;box-shadow:0 2px 4px rgba(0,0,0,0.1);">
-    <h1 style="margin:0 0 16px;font-size:22px;color:#1a1a1a;">Work order available</h1>
+    <h1 style="margin:0 0 16px;font-size:22px;color:#1a1a1a;">New job offer</h1>
     <p style="margin:0 0 16px;">Hi ${escapeHtml(input.recipientName)},</p>
-    <p style="margin:0 0 16px;">${input.toWholeTeam ? "A new work order is available for your maintenance team. The first member to accept will be assigned." : "You have been offered a new work order."}</p>
-    <p style="margin:0 0 24px;"><strong>Please reply by ${escapeHtml(input.replyBy)}.</strong></p>
+    <p style="margin:0 0 16px;">${escapeHtml(intro)}</p>
+    <p style="margin:0 0 24px;"><strong>Please reply by ${escapeHtml(input.replyBy)}.</strong> ${escapeHtml(afterDeadline)}</p>
     <div style="background:#f8f9fa;border-left:4px solid #00D5CC;padding:20px;border-radius:4px;margin-bottom:24px;">
-      <div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Title:</span> ${escapeHtml(input.workOrder.maintenanceTitle)}</div>
-      ${input.workOrder.maintenanceDescription ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Description:</span> ${escapeHtml(input.workOrder.maintenanceDescription)}</div>` : ""}
-      ${input.workOrder.propertyName ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Property:</span> ${escapeHtml(input.workOrder.propertyName)}</div>` : ""}
-      <div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Priority:</span>
-        <span style="display:inline-block;background:${priorityColor};color:#fff;padding:4px 12px;border-radius:4px;font-size:12px;font-weight:600;margin-left:8px;text-transform:uppercase;">${input.workOrder.priority}</span>
-      </div>
-      ${input.workOrder.slaDue ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">SLA Due:</span> ${new Date(input.workOrder.slaDue).toLocaleString()}</div>` : ""}
-      ${input.workOrder.costEstimate ? `<div><span style="font-weight:600;color:#555;">Estimated Cost:</span> £${(input.workOrder.costEstimate / 100).toFixed(2)}</div>` : ""}
+      <div style="margin-bottom:12px;font-size:17px;font-weight:600;color:#1a1a1a;">${escapeHtml(job.maintenanceTitle)}</div>
+      ${priorityLabel ? `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">Priority:</span>
+        <span style="display:inline-block;background:${priorityColor};color:#fff;padding:4px 12px;border-radius:4px;font-size:12px;font-weight:600;margin-left:8px;">${escapeHtml(priorityLabel)}</span>
+      </div>` : ""}
+      ${facts.map(([label, value]) => `<div style="margin-bottom:12px;"><span style="font-weight:600;color:#555;">${escapeHtml(label)}:</span> ${escapeHtml(value)}</div>`).join("")}
+      ${job.maintenanceDescription ? `<div style="margin-bottom:12px;"><div style="font-weight:600;color:#555;">What needs doing</div><div style="white-space:pre-wrap;">${escapeHtml(job.maintenanceDescription)}</div></div>` : ""}
       ${photoHtml}
     </div>
     <div style="text-align:center;margin:32px 0;">
-      <a href="${input.acceptUrl}" style="display:inline-block;background:linear-gradient(135deg,#00D5CC 0%,#3B7A8C 100%);color:#fff;text-decoration:none;padding:14px 32px;border-radius:6px;font-weight:600;font-size:16px;">View and reply</a>
+      <a href="${input.acceptUrl}" style="display:inline-block;background:linear-gradient(135deg,#00D5CC 0%,#3B7A8C 100%);color:#fff;text-decoration:none;padding:14px 32px;border-radius:6px;font-weight:600;font-size:16px;">See the job and reply</a>
     </div>
-    <p style="margin:0;font-size:13px;color:#888;text-align:center;">Opening the link does not assign the job — you must tap Accept.</p>
+    <p style="margin:0;font-size:13px;color:#888;text-align:center;">Opening the link does not assign the job. You must press Accept.</p>
   </div>
 </body>
 </html>`;
@@ -765,6 +805,7 @@ export async function sendWorkOrderAcceptOfferEmail(input: {
     to: input.to,
     subject,
     html,
+    text,
   });
   if (response.error) throw new Error(response.error.message || "The email was refused");
   return response;
@@ -1305,7 +1346,7 @@ export async function sendComparisonReportToFinance(
         Sent by <strong>${details.senderName}</strong> from <strong style="color: #00D5CC;">${details.companyName}</strong>
       </p>
       <p style="margin: 0 0 8px 0; font-size: 12px; color: #888;">
-        Report ID: ${details.reportId} | Generated: ${details.generatedAt}
+        Generated: ${details.generatedAt}
       </p>
       <p style="margin: 16px 0 0 0; font-size: 11px; color: #aaa; text-align: center;">
         This email was sent from Inspect360 - Your AI-Powered Building Inspection Platform
@@ -1418,11 +1459,6 @@ export async function sendQuotationRequestNotification(
       </div>
     </div>
 
-    <div style="border-top: 1px solid #e5e5e5; padding-top: 20px; margin-top: 32px;">
-      <p style="margin: 0; font-size: 13px; color: #888; text-align: center;">
-        Request ID: ${details.requestId}
-      </p>
-    </div>
   </div>
 </body>
 </html>

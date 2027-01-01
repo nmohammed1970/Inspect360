@@ -141,7 +141,7 @@ export default function MessagesPage() {
       >
       <aside
         className={cn(
-          "flex w-full flex-col border-r bg-white/50 md:w-[22rem] lg:w-[26rem]",
+          "flex w-full flex-col border-r bg-white/50 md:w-[20rem] lg:w-[22rem]",
           activeId ? "hidden md:flex" : "flex",
         )}
       >
@@ -159,6 +159,8 @@ export default function MessagesPage() {
       <section
         className={cn(
           "flex min-w-0 flex-1 flex-col",
+          // Keep the send button clear of the floating IVY button in the corner.
+          !isTenant && "[&_[data-messaging-composer]]:pr-20",
           !activeId ? "hidden md:flex" : "flex",
         )}
       >

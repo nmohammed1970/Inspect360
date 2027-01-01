@@ -62,7 +62,7 @@ export async function createLinkedWorkOrder(input: {
       maintenanceRequestId: request.id,
       title: request.title,
       priority: request.priority,
-      detail: "No active team is mapped to this category. Manual assignment is required.",
+      detail: "No active team covers this type of repair, so it could not be offered automatically. Please assign it yourself.",
     });
   }
 

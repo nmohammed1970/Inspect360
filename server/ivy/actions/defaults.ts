@@ -1,4 +1,7 @@
-/** Default Employee allowlist — keep in sync with adapters (exclude hard-gated writes). */
+/**
+ * Default Employee allowlist — keep in sync with adapters (exclude hard-gated writes).
+ * IVY never deletes a property or block: there is no action for it.
+ */
 export const EMPLOYEE_DEFAULT_ACTIONS = [
   "assign_maintenance",
   "update_maintenance_status",
@@ -29,10 +32,8 @@ export const EMPLOYEE_DEFAULT_ACTIONS = [
   "update_property_safe_fields",
   "create_property",
   "update_property",
-  "delete_property",
   "create_block",
   "update_block",
-  "delete_block",
   "create_maintenance",
   "create_inspection",
   "create_case_from_comm",

@@ -19202,6 +19202,13 @@ ${optionalNotes || "No details provided."}`;
         });
       } else {
         workOrders = await storage.getWorkOrdersByOrganization(user.organizationId);
+        // Managers see who each unassigned job is waiting on.
+        const waiting = workOrders.filter((wo: any) => wo.status === "pending_acceptance" && !wo.assignedToId);
+        if (waiting.length) {
+          const { offerSummaries } = await import("./maintenance/assignmentOfferService");
+          const offers = await offerSummaries(waiting.map((wo: any) => wo.id));
+          workOrders = workOrders.map((wo: any) => (offers.has(wo.id) ? { ...wo, offer: offers.get(wo.id) } : wo));
+        }
       }
 
       res.json(workOrders);

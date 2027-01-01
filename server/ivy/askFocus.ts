@@ -214,7 +214,7 @@ function describe(target: AskFocusTarget, data: AskFocusData) {
       label: ["Inspection", String(i.type || "").replace(/_/g, " "), shortDay(i.scheduledDate), row.name]
         .filter(Boolean)
         .join(" · "),
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
     })),
     ...tenants.slice(0, 8).map((t) => ({
       type: "tenant",

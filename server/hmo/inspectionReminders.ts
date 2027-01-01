@@ -82,7 +82,7 @@ export async function processHmoInspectionRemindersForOrg(
         userId: u.id,
         title,
         message,
-        link: `/inspections/${insp.id}`,
+        link: `/inspections/${insp.id}/capture`,
         type: "hmo_inspection",
       });
     }

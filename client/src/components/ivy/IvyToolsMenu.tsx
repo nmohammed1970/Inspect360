@@ -4,6 +4,7 @@ import {
   AlertTriangle,
   RefreshCw,
   Scale,
+  Activity,
   MessageSquare,
   Wrench,
   type LucideIcon,
@@ -73,6 +74,14 @@ export function buildIvyTools(_channelNote?: string | null): IvyToolAction[] {
       description: "Review pending approvals",
       href: "/ivy/decisions",
       icon: Scale,
+    },
+    {
+      kind: "link",
+      id: "activity",
+      label: "IVY Activity",
+      description: "See what IVY is doing and has done",
+      href: "/ivy/activity",
+      icon: Activity,
     },
     {
       kind: "instruct",

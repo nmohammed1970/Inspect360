@@ -117,7 +117,7 @@ export async function getPropertyPulse(
         kind: "inspection" as const,
         label: `Inspection ${i.type || i.id}`,
         dueAt: i.scheduledDate,
-        href: `/inspections/${i.id}`,
+        href: `/inspections/${i.id}/capture`,
         status: new Date(i.scheduledDate) < now ? "overdue" : "upcoming",
       })),
   ]
@@ -187,7 +187,7 @@ export async function getPropertyPulse(
     ...propertyInspections.slice(0, 8).map((i: any) => ({
       at: i.updatedAt || i.scheduledDate || null,
       label: `Inspection: ${i.type || i.id}`,
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
     })),
     ...cases.slice(0, 8).map((c) => ({
       at: c.updatedAt || c.openedAt || null,
@@ -240,7 +240,7 @@ export async function getPropertyPulse(
       type: i.type,
       status: i.status,
       scheduledDate: i.scheduledDate,
-      href: `/inspections/${i.id}`,
+      href: `/inspections/${i.id}/capture`,
     })),
     maintenance: propertyMaintenance.slice(0, 15).map((m: any) => ({
       id: m.id,
@@ -256,7 +256,7 @@ export async function getPropertyPulse(
         type: "inspection",
         id: i.id,
         label: `Inspection ${i.type || i.id}`,
-        href: `/inspections/${i.id}`,
+        href: `/inspections/${i.id}/capture`,
       })),
       ...expiredCompliance.slice(0, 5).map((d: any) => ({
         type: "compliance",

@@ -53,6 +53,53 @@ export function tenantAcknowledgementPayload(input: {
   };
 }
 
+/**
+ * Tells the tenant their report has arrived: a notification in their portal, and an email
+ * when they have an address. Sent counts when either one got through.
+ */
+async function sendTenantAcknowledgement(input: {
+  organizationId: string;
+  tenantUserId: string;
+  maintenanceRequestId: string;
+  title: string;
+  message: string;
+}): Promise<{ sent: boolean; error?: string | null }> {
+  const problems: string[] = [];
+  let sent = false;
+  const tenant = await storage.getUser(input.tenantUserId).catch(() => undefined);
+  if (!tenant || tenant.organizationId !== input.organizationId) {
+    return { sent: false, error: "Tenant account not found" };
+  }
+  try {
+    const { tellInApp } = await import("../maintenance/notifyMaintenanceAdmins");
+    await tellInApp(tenant, "maintenance_received", "We have your repair report", `${input.title}: ${input.message}`, input.maintenanceRequestId);
+    sent = true;
+  } catch (error: any) {
+    problems.push(`portal notification: ${error?.message || error}`);
+  }
+  if (tenant.email?.trim()) {
+    try {
+      const { sendEmail } = await import("../resend");
+      const { escapeHtml } = await import("../maintenance/notifyMaintenanceAdmins");
+      await sendEmail({
+        to: tenant.email.trim(),
+        subject: `We have your repair report: ${input.title}`.replace(/[\r\n]+/g, " "),
+        text: [`Hi ${tenant.firstName || "there"},`, "", input.message, "", `Report: ${input.title}`, "", "We will be in touch with the next step."].join("\n"),
+        html: `<div style="font-family:system-ui,-apple-system,sans-serif;line-height:1.5;color:#111">
+          <p>Hi ${escapeHtml(tenant.firstName || "there")},</p>
+          <p>${escapeHtml(input.message)}</p>
+          <p><strong>Report:</strong> ${escapeHtml(input.title)}</p>
+          <p>We will be in touch with the next step.</p>
+        </div>`,
+      });
+      sent = true;
+    } catch (error: any) {
+      problems.push(`email: ${error?.message || error}`);
+    }
+  }
+  return { sent, error: problems.length ? problems.join("; ") : null };
+}
+
 export function scheduleTenantCoordination(input: {
   organizationId: string;
   maintenanceRequestId: string;
@@ -135,6 +182,13 @@ export async function coordinateTenantMaintenance(input: {
       title: maintenance.title,
       severity: caseRow.severity,
     });
+    const outcome = await sendTenantAcknowledgement({
+      organizationId: input.organizationId,
+      tenantUserId: input.reportedByUserId,
+      maintenanceRequestId: maintenance.id,
+      title: maintenance.title,
+      message: ack.message,
+    });
     await recordProviderEffect({
       organizationId: input.organizationId,
       caseId: caseRow.id,
@@ -142,8 +196,9 @@ export async function coordinateTenantMaintenance(input: {
       channel: "tenant_portal",
       recipientRef: input.reportedByUserId,
       templateKey: caseRow.severity === "safety" ? "safety_received" : "maintenance_received",
-      payload: ack,
+      payload: { ...ack, sent: outcome.sent, deliveryMode: "live" },
       idempotencyKey: outboxIdempotency(["tenant-ack", maintenance.id]),
+      outcome,
     });
 
     await ensureFollowUpJob({
@@ -260,6 +315,18 @@ export async function processMaintenanceFollowUp(input: {
   if (["completed", "closed", "resolved", "cancelled"].includes(String(maintenance.status))) {
     return { skipped: true, reason: `source_status_${maintenance.status}` };
   }
+  // Tell the people who look after repairs, in the app, that this one is still open.
+  const { repairContacts, tellInApp } = await import("../maintenance/notifyMaintenanceAdmins");
+  let told = 0;
+  const problems: string[] = [];
+  for (const person of await repairContacts(input.organizationId)) {
+    try {
+      await tellInApp(person, "maintenance_follow_up", "A repair is still open", maintenance.title, maintenance.id);
+      told += 1;
+    } catch (error: any) {
+      problems.push(String(error?.message || error));
+    }
+  }
   const effect = await recordProviderEffect({
     organizationId: input.organizationId,
     caseId: input.caseId,
@@ -270,8 +337,10 @@ export async function processMaintenanceFollowUp(input: {
     payload: {
       maintenanceRequestId: maintenance.id,
       currentStatus: maintenance.status,
+      peopleTold: told,
     },
     idempotencyKey: outboxIdempotency(["maintenance-follow-up", input.jobId]),
+    outcome: { sent: told > 0, error: problems.length ? problems.join("; ") : told ? null : "Nobody to tell" },
   });
   return { skipped: false, effectId: effect.effect.id };
 }
