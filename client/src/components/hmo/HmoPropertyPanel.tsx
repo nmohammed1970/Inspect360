@@ -1193,7 +1193,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
             {" · "}
             {lastCompleted || nextScheduled ? (
               <Link
-                href={`/inspections/${(lastCompleted || nextScheduled)!.id}/capture`}
+                href={`/inspections/${(lastCompleted || nextScheduled)!.id}${lastCompleted ? "/report" : "/capture"}`}
                 className="text-teal-700 hover:underline"
               >
                 View
@@ -1631,7 +1631,7 @@ export function HmoPropertyPanel({ propertyId }: { propertyId: string }) {
               </h3>
               {lastCompleted || nextScheduled ? (
                 <Link
-                  href={`/inspections/${(lastCompleted || nextScheduled)!.id}/capture`}
+                  href={`/inspections/${(lastCompleted || nextScheduled)!.id}${lastCompleted ? "/report" : "/capture"}`}
                   className="text-sm font-semibold text-teal-700 hover:underline"
                 >
                   View inspection →
