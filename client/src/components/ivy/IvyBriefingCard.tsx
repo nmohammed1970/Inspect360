@@ -95,10 +95,10 @@ function Row({ item }: { item: Item }) {
     >
       <Icon className="h-[18px] w-[18px] shrink-0 text-muted-foreground" aria-hidden />
       <span className="min-w-0 flex-1">
-        <span className="block truncate text-sm font-semibold text-foreground">{item.title}</span>
+        <span className="block truncate text-sm font-medium text-foreground">{item.title}</span>
         <span className="block truncate text-xs text-muted-foreground">{item.where}</span>
       </span>
-      <StatusBadge tone={item.tone} className="shrink-0 normal-case">
+      <StatusBadge tone={item.tone} className="shrink-0 font-medium normal-case">
         {item.label}
       </StatusBadge>
       <ChevronRight
@@ -289,7 +289,7 @@ export function IvyBriefingCard() {
         <div className="flex min-w-0 flex-1 basis-60 items-center gap-3.5">
           <IvyCharacter state={charState} size="lg" className="shrink-0" />
           <div className="min-w-0">
-            <p className="text-xs font-semibold text-primary">IVY morning briefing</p>
+            <p className="text-xs font-medium text-primary">IVY morning briefing</p>
             <h2
               className="text-balance text-xl font-semibold tracking-tight text-foreground md:text-2xl"
               data-testid="ivy-briefing-status-headline"
@@ -358,7 +358,7 @@ export function IvyBriefingCard() {
                   <p className="mt-3 flex flex-wrap gap-x-4 gap-y-1 text-xs">
                     <span className="text-muted-foreground">See all:</span>
                     {counts.map((c) => (
-                      <Link key={c.one} href={c.href} className="font-semibold text-primary hover:underline">
+                      <Link key={c.one} href={c.href} className="font-medium text-primary hover:underline">
                         {plural(c.n, c.one, c.many)}
                       </Link>
                     ))}
@@ -397,7 +397,7 @@ export function IvyBriefingCard() {
                 {decisionTotal > 0 && (waiting.size !== 1 || decisionTotal > 1) ? (
                   <Link
                     href="/ivy/decisions"
-                    className="mt-1 inline-block text-xs font-semibold text-primary hover:underline"
+                    className="mt-1 inline-block text-xs font-medium text-primary hover:underline"
                   >
                     See all {decisionTotal} decisions
                   </Link>
