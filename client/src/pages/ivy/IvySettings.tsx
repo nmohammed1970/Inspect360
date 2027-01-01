@@ -478,12 +478,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
             {!embedded ? (
               <div className="flex flex-wrap items-center justify-end gap-2">
                 <Button
-                  className="shadow-none"
-                  asChild
-                >
-                  <Link href="/ivy">Workspace</Link>
-                </Button>
-                <Button
                   variant="outline"
                   className="border-teal-400 bg-teal-50 text-teal-700 hover:bg-teal-100"
                   asChild
@@ -496,9 +490,6 @@ export default function IvySettings({ embedded = false }: IvySettingsProps) {
               </div>
             ) : (
               <div className="flex flex-wrap items-center justify-end gap-2">
-                <Button variant="outline" size="sm" asChild>
-                  <Link href="/ivy">Workspace</Link>
-                </Button>
                 <Button variant="outline" size="sm" asChild>
                   <Link href="/ivy/decisions">Decisions</Link>
                 </Button>

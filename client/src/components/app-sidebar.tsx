@@ -142,20 +142,6 @@ export function AppSidebar() {
       items: [{ title: "Dashboard", url: "/dashboard", icon: LayoutDashboard, roles: ["owner", "compliance", "tenant", "maintenance_admin"] }],
     },
     {
-      title: "IVY",
-      icon: Sparkles,
-      items: [{ title: "IVY", url: "/ivy", icon: Sparkles, roles: ["owner", "compliance", "maintenance_admin"] }],
-    },
-    {
-      title: "Inbox",
-      icon: Inbox,
-      items: [
-        { title: "Inbox", url: "/communications", icon: Inbox, roles: ["owner", "clerk", "maintenance_admin"], when: communicationsEnabled },
-        { title: "Inbox Analytics", short: "Analytics", url: "/communications/analytics", icon: BarChart3, roles: ["owner", "clerk"], when: communicationsEnabled, testId: "link-analytics" },
-        { title: "Inbox settings", url: "/communications/settings", icon: Settings, roles: ["owner"], when: communicationsEnabled },
-      ],
-    },
-    {
       title: "Properties",
       icon: Building2,
       items: [
@@ -195,6 +181,20 @@ export function AppSidebar() {
       items: [
         { title: "Internal Inventory", short: "Internal", url: "/asset-inventory", icon: Package, roles: ["owner", "clerk", "compliance", "contractor"] },
         { title: "External Inventory", short: "External", url: "/block-management/inventory", icon: Warehouse, roles: ["owner", "clerk", "compliance", "maintenance_admin"], when: blockManagementEnabled && !!organization?.bmInventoryEnabled },
+      ],
+    },
+    {
+      title: "IVY",
+      icon: Sparkles,
+      items: [{ title: "IVY", url: "/ivy", icon: Sparkles, roles: ["owner", "compliance", "maintenance_admin"] }],
+    },
+    {
+      title: "Inbox",
+      icon: Inbox,
+      items: [
+        { title: "Inbox", url: "/communications", icon: Inbox, roles: ["owner", "clerk", "maintenance_admin"], when: communicationsEnabled },
+        { title: "Inbox Analytics", short: "Analytics", url: "/communications/analytics", icon: BarChart3, roles: ["owner", "clerk"], when: communicationsEnabled, testId: "link-analytics" },
+        { title: "Inbox settings", url: "/communications/settings", icon: Settings, roles: ["owner"], when: communicationsEnabled },
       ],
     },
     {
@@ -255,14 +255,13 @@ export function AppSidebar() {
     }
   }
 
-  // Every group starts open. One that was closed by hand stays closed until you go to a page inside it.
-  const [closedGroups, setClosedGroups] = useState<string[]>([]);
+  // Every group starts closed. Going to a page inside a group opens it; one opened by hand stays open.
+  const [openGroups, setOpenGroups] = useState<string[]>(currentGroup ? [currentGroup] : []);
   useEffect(() => {
-    if (currentGroup) setClosedGroups((closed) => closed.filter((t) => t !== currentGroup));
+    if (currentGroup) setOpenGroups((open) => (open.includes(currentGroup) ? open : [...open, currentGroup]));
   }, [currentGroup]);
-  const openGroups = visibleGroups.map((group) => group.title).filter((title) => !closedGroups.includes(title));
   const toggleGroup = (title: string) =>
-    setClosedGroups((closed) => (closed.includes(title) ? closed.filter((t) => t !== title) : [...closed, title]));
+    setOpenGroups((open) => (open.includes(title) ? open.filter((t) => t !== title) : [...open, title]));
 
   // Dynamic active state styling based on organization's brand color
   const getActiveStyle = (isActive: boolean) => {

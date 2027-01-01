@@ -164,7 +164,7 @@ export default function IvyDecisions() {
             </div>
           </div>
           <Button variant="outline" asChild>
-            <Link href="/ivy">Back to workspace</Link>
+            <Link href="/ivy?view=watch">Portfolio Watch</Link>
           </Button>
         </div>
       </div>
