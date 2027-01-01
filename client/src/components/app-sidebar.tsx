@@ -6,7 +6,6 @@ import {
   FileText,
   LayoutDashboard,
   Settings,
-  Upload,
   Wrench,
   Boxes,
   Clipboard,
@@ -220,7 +219,6 @@ export function AppSidebar() {
       icon: Settings,
       items: [
         { title: "Settings", short: "Company settings", url: "/settings", icon: Settings, exceptRoles: ["clerk", "contractor", "maintenance_admin"] },
-        { title: "Import", url: "/settings/import", icon: Upload, roles: ["owner", "clerk"] },
         { title: "Billing", url: "/billing", icon: CreditCard, roles: ["owner"] },
         { title: "Community", url: "/community-moderation", icon: Shield, roles: ["owner"], when: tenanciesEnabled },
         { title: "Feedback", url: "/feedback", icon: MessageSquarePlus, roles: ["owner", "compliance", "clerk", "contractor"] },
